@@ -594,7 +594,7 @@ public final class AppRunner {
         java.util.ArrayList<ProviderInfo> list = new java.util.ArrayList<>();
         for (Manifest.Component p : ordered) {
             ProviderInfo info = new ProviderInfo();
-            info.name = p.name; info.authority = p.authorities; info.packageName = Native.packageName(); info.exported = p.exported; info.metaData = p.metaData; info.grantUriPermissions = p.grantUriPermissions;
+            info.name = p.name; info.authority = Manifest.authorities(p); info.packageName = Native.packageName(); info.exported = p.exported; info.metaData = p.metaData; info.grantUriPermissions = p.grantUriPermissions;
             info.splitName = p.split;
             info.initOrder = p.initOrder;
             info.applicationInfo = android.content.pm.ApplicationInfo.self();
