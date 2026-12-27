@@ -1,0 +1,231 @@
+package megler;
+
+import android.content.ComponentName;
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * The flags of Chromium's WebView that its developer mode sets: on a phone the WebView DevTools app keeps them, and the WebView
+ * asks for them as it starts (android_webview's DeveloperModeUtils and FlagOverrideHelper, called from
+ * WebViewChromiumFactoryProvider.initialize before its library is loaded): whether the component
+ * org.chromium.android_webview.devui.DeveloperModeState of the WebView's package is enabled (PackageManager
+ * .getComponentEnabledSetting), and if so the rows of content://&lt;package&gt;.DeveloperModeContentProvider/flag-overrides,
+ * each a flag's name and its state, which it puts on its command line: --enable-features and --disable-features for a feature
+ * of Chromium's, the switch itself for a switch. Only the flags of the WebView's own list are taken
+ * (ProductionSupportedFlagList; a name it does not have ends the WebView's start), so Megler's are named here, one each.
+ *
+ * HitTestOpaqueness is off. The WebView of the Android root is AOSP's, not Google's, and a WebView that is not Chrome-branded
+ * applies Chromium's field trial testing config wherever no seed says otherwise (variations_field_trial_creator_base.cc,
+ * ShouldUseFieldTrialTestingConfig); 128's turns HitTestOpaqueness on for android_webview. With it a layer's recording is
+ * bounded by what it paints, not by the layer (cc's RecordingSource, can_use_recorded_bounds), and a page drawn in software --
+ * every WebView page on a phone of Direct3D feature level 9_3, where EGL shares no surface's texture and there is no draw
+ * functor (drivers/mg_java_webview.c) -- draws each such layer squeezed into those bounds: PictureLayerImpl's resourceless
+ * draw gives the quad the visible rectangle cut down to them and the texture coordinates of the whole visible rectangle, and
+ * SoftwareRenderer.DrawPictureQuad maps the one onto the other. A layer that paints only part of itself -- a hit area bigger
+ * than what is drawn in it, as a Material checkbox's (48 pixels round an 18-pixel box), a text field's, a floating label's --
+ * was drawn smaller about its own top left: on a Lumia 650 Google's sign-in page had its password field's label at 0.4 of its
+ * size, the password's bullets at a third and the "Show password" box at a third. Drawn on the graphics processor (an HP
+ * Elite x3's way) the recorded bounds only say which tiles have something in them, and nothing is squeezed.
+ *
+ * Megler's flags add the WebView's own diagnostics, one flag each:
+ *   webview-layer-borders        show-composited-layer-borders: a border round each of Chromium's layers
+ *   webview-verbose-logging      webview-verbose-logging: the WebView's command line and its variations' state in the log
+ *   webview-hit-test-opaqueness  HitTestOpaqueness left as the field trial testing config has it (on)
+ *
+ * And switches no flag of the list has, put on the WebView's command line by Megler itself (switches(), below): the
+ * graphics processor's memory Chromium may take, in a 32-bit process, and the extensions a page is not to be offered.
+ */
+public final class WebViewFlags {
+    private WebViewFlags() {}
+
+    /** The developer mode's state, a component of the WebView's package. */
+    public static final String STATE = "org.chromium.android_webview.devui.DeveloperModeState";
+    private static final String AUTHORITY_SUFFIX = ".DeveloperModeContentProvider", PATH = "/flag-overrides";
+    private static Map<String, Boolean> sFlags;
+
+    /**
+     * The WebView's switches Megler puts on its command line, by name, with their values; empty when there are none.
+     *
+     * In a 32-bit process the graphics processor's memory is addresses of the process's own on the phones' driver (a buffer
+     * or a texture Direct3D makes is a range of the app's 2 GB, as Mesa's are), and Chromium's budgets are a phone's that has
+     * the graphics memory apart: its tiles may take twenty times the WebView's visible area in bytes, rounded up to 5 MB
+     * (android_webview's BrowserViewRenderer, kMemoryMultiplier) -- 255 MB for a WebView of 1440x2196 on the HP Elite x3 --
+     * and its cache of decoded images 128 MB on a phone of less than 4 GB (gpu's ServiceDiscardableManager). T-Bank's WebView
+     * (0.1.0.836) took the process's graphics memory from 134 MB to 289 in twenty seconds, Chromium said "tile memory limits
+     * exceeded", the addresses ran out (115 MB free, none of the stretches over 7 MB) and Chromium ended on its own
+     * out-of-memory crash. So in a 32-bit process the tiles have 64 MB at most (some five screens of that WebView) and the
+     * images 32 MB: Chromium's own switches force-gpu-mem-available-mb and force-gpu-mem-discardable-limit-mb, which the
+     * WebView reads (they are not among its developer mode's flags, hence put on its command line here). The flag
+     * webview-gpu-full leaves Chromium's own budgets; a 64-bit process has them always.
+     *
+     * Where the display makes OpenGL ES 2 at most (Direct3D's feature level 9_3), Chromium is told of GL_OES_depth_texture,
+     * without which it takes no depth together with a stencil for there and gives no page WebGL (ndk/mg_egl.c,
+     * chromium_extensions); but no texture of depth can be read there (Direct3D has it from level 10 on), so pages are not
+     * offered WEBGL_depth_texture: Chromium's own switch disable-gl-extensions. A page that finds none draws its shadows another
+     * way, or without them.
+     */
+    public static synchronized Map<String, String> switches() {
+        if (sSwitches == null) {
+            LinkedHashMap<String, String> s = new LinkedHashMap<>();
+            if (!Abis.IS_64 && !Native.flag("webview-gpu-full")) {
+                s.put("force-gpu-mem-available-mb", "64");
+                s.put("force-gpu-mem-discardable-limit-mb", "32");
+            }
+            if (EGLNative.glesVersion() < 0x30000) s.put("disable-gl-extensions", "GL_ANGLE_depth_texture,GL_OES_depth_texture");
+            sSwitches = s;
+        }
+        return sSwitches;
+    }
+
+    private static Map<String, String> sSwitches;
+
+    /**
+     * Whether the WebView runs its renderer in a process of its own (WebViewDelegate.isMultiProcessEnabled, which Chromium's
+     * glue asks as it starts): Android 9's answer (SystemImpl.isMultiProcessDefaultEnabled) is yes on every 64-bit phone and on
+     * a 32-bit one that is not "low RAM". The renderer is then the WebView package's SandboxedProcessService0, an isolated
+     * process of the app's (megler.Services, megler.Processes.webView): a crash or an out-of-memory end there ends it alone,
+     * what it held goes back, and the app's WebViews are told onRenderProcessGone, as on Android. Else the renderer is
+     * threads of the app's process (Chromium's --single-process), as WebView's was before Android 8.
+     *
+     * Only with the app's flag webview-multiprocess for now, on every processor: it passes the WebView test app under qemu
+     * and has not been seen on a phone (docs/JAVA.md, "The WebView"). And here an app's processes are scopes of one Windows
+     * process, with one 2 GB of addresses on a 32-bit Megler: the renderer brings a second copy of libwebviewchromium.so (72
+     * MB of them) where it had shared the app's.
+     */
+    public static synchronized boolean multiProcess() {
+        if (sMulti == 0) {
+            boolean on = Native.flag("webview-multiprocess");
+            sMulti = on ? 1 : -1;
+            if (on) android.util.Log.i("Megler", "the WebView runs its renderer in a process of its own (multiprocess), as Android 9 does: the flag webview-multiprocess");
+        }
+        return sMulti > 0;
+    }
+
+    private static int sMulti;
+    private static volatile ClassLoader sLoader;
+    private static boolean sSwitchesPut;
+
+    /** The WebView's class loader, as WebViewFactory makes it, before the WebView's provider is made. */
+    public static void loaderMade(ClassLoader loader) { sLoader = loader; }
+
+    /**
+     * The WebView's command line (org.chromium.base.CommandLine), which its code obfuscates: in the WebView of the Android
+     * root, 128.0.6613.88 for every processor, it is WV.id -- c() its instance, b(String, String) appendSwitchWithValue,
+     * d(String) getSwitchValue -- and nothing is put on another version's. The switches go on when the WebView asks for its
+     * developer mode's flags (the provider's query, below): its command line is made by then (CommandLineUtil.initCommandLine,
+     * in WebViewChromiumFactoryProvider's constructor) and Chromium is not started yet, which copies it to its native side; the
+     * developer mode's flags are put on it at that moment too (FlagOverrideHelper).
+     */
+    private static final String COMMAND_LINE_VERSION = "128.0.6613.88", COMMAND_LINE_CLASS = "WV.id";
+
+    private static synchronized void putSwitches() {
+        if (sSwitchesPut) return;
+        sSwitchesPut = true;
+        Map<String, String> s = switches();
+        if (s.isEmpty()) return;
+        android.content.pm.PackageInfo p = android.webkit.WebView.getCurrentWebViewPackage();
+        String version = p != null && p.versionName != null ? p.versionName : "";
+        if (!COMMAND_LINE_VERSION.equals(version) || sLoader == null) {
+            android.util.Log.w("Megler", "the WebView's switches " + s + " are not put on its command line: its class is known in the WebView "
+                    + COMMAND_LINE_VERSION + " alone, and it is " + version + (sLoader == null ? ", its class loader not known" : ""));
+            return;
+        }
+        try {
+            Class<?> c = Class.forName(COMMAND_LINE_CLASS, false, sLoader);
+            java.lang.reflect.Method get = c.getDeclaredMethod("c"), put = c.getDeclaredMethod("b", String.class, String.class),
+                    value = c.getDeclaredMethod("d", String.class);
+            if (!java.lang.reflect.Modifier.isStatic(get.getModifiers()) || get.getReturnType() != c || put.getReturnType() != void.class
+                    || value.getReturnType() != String.class) {
+                android.util.Log.w("Megler", "the WebView's switches " + s + " are not put on its command line: " + c + " is not the command line");
+                return;
+            }
+            get.setAccessible(true);
+            put.setAccessible(true);
+            value.setAccessible(true);
+            Object line = get.invoke(null);
+            if (line == null) {
+                android.util.Log.w("Megler", "the WebView's switches " + s + " are not put on its command line: it is not made yet");
+                return;
+            }
+            StringBuilder said = new StringBuilder();
+            for (Map.Entry<String, String> e : s.entrySet()) {
+                put.invoke(line, e.getKey(), e.getValue());
+                Object back = value.invoke(line, e.getKey());
+                said.append(said.length() > 0 ? " " : "").append("--").append(e.getKey()).append('=').append(back);
+            }
+            android.util.Log.i("Megler", "the WebView's command line has " + said + " (Megler's:"
+                    + (s.containsKey("force-gpu-mem-available-mb") ? " in a 32-bit process Chromium's graphics memory, the tiles and the decoded images, is the "
+                            + "process's addresses; the flag webview-gpu-full leaves Chromium's own" : "")
+                    + (s.containsKey("disable-gl-extensions") ? (s.size() > 1 ? ";" : "") + " no texture of depth can be read where OpenGL ES is 2 at most" : "") + ")");
+        } catch (Throwable t) {
+            android.util.Log.w("Megler", "the WebView's switches " + s + " are not put on its command line: " + t);
+        }
+    }
+
+    /**
+     * The WebView's flags Megler sets, by name, in the order given; empty when there are none. Only for the WebView these names
+     * were checked against (128, the Android root's: tools/webview-fetch.sh): one that left a name out of its list would end
+     * its start on it.
+     */
+    public static synchronized Map<String, Boolean> flags() {
+        if (sFlags == null) {
+            LinkedHashMap<String, Boolean> f = new LinkedHashMap<>();
+            android.content.pm.PackageInfo p = android.webkit.WebView.getCurrentWebViewPackage();
+            String version = p != null && p.versionName != null ? p.versionName : "";
+            if (!version.startsWith("128.")) {
+                android.util.Log.w("Megler", "the WebView's developer-mode flags are not set: they were checked against its version 128, and it is " + version);
+            } else {
+                if (!Native.flag("webview-hit-test-opaqueness")) f.put("HitTestOpaqueness", false);
+                if (Native.flag("webview-layer-borders")) f.put("show-composited-layer-borders", true);
+                if (Native.flag("webview-verbose-logging")) f.put("webview-verbose-logging", true);
+                if (!f.isEmpty()) android.util.Log.i("Megler", "the WebView's developer-mode flags: " + f);
+            }
+            sFlags = f;
+        }
+        return sFlags;
+    }
+
+    private static boolean webView(String pkg) {
+        android.content.pm.PackageInfo p = android.webkit.WebView.getCurrentWebViewPackage();
+        return pkg != null && p != null && pkg.equals(p.packageName);
+    }
+
+    /**
+     * PackageManager.getComponentEnabledSetting of the WebView's developer mode: enabled while Megler sets flags, as the DevTools
+     * app enables it once a flag is set, or puts switches on the command line (which it does as the flags are asked for); -1
+     * for any other component.
+     */
+    public static int state(ComponentName c) {
+        if (c == null || !STATE.equals(c.getClassName()) || !webView(c.getPackageName())) return -1;
+        return flags().isEmpty() && switches().isEmpty() ? PackageManager.COMPONENT_ENABLED_STATE_DEFAULT : PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+    }
+
+    /** The developer mode's provider for its authority, the WebView package's name and ".DeveloperModeContentProvider"; null for any other. */
+    public static ContentProvider provider(String authority) {
+        if (authority == null || !authority.endsWith(AUTHORITY_SUFFIX)) return null;
+        return webView(authority.substring(0, authority.length() - AUTHORITY_SUFFIX.length())) ? PROVIDER : null;
+    }
+
+    private static final ContentProvider PROVIDER = new ContentProvider() {
+        @Override public boolean onCreate() { return true; }
+        @Override public Cursor query(Uri u, String[] proj, String sel, String[] args, String sort) {
+            MatrixCursor c = new MatrixCursor(new String[] { "flagName", "flagState" });
+            if (u != null && PATH.equals(u.getPath())) {
+                for (Map.Entry<String, Boolean> e : flags().entrySet()) c.addRow(new Object[] { e.getKey(), e.getValue() ? 1 : 0 });
+                putSwitches();
+            }
+            return c;
+        }
+        @Override public String getType(Uri u) { return null; }
+        @Override public Uri insert(Uri u, ContentValues v) { return null; }
+        @Override public int delete(Uri u, String sel, String[] args) { return 0; }
+        @Override public int update(Uri u, ContentValues v, String sel, String[] args) { return 0; }
+    };
+}

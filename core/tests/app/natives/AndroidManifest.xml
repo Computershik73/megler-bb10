@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test app of the Java driver that has native code (tools/build-test-app.sh, which builds jni/ with the NDK): one Activity that runs
+     its library through JNI and the NDK and says in the log, and on the screen, how each thing went. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="megler.test.natives" android:versionCode="1" android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="28" />
+    <application android:label="@string/app_name">
+        <activity android:name=".Main" android:label="@string/app_name">
+            <!-- Named as Qt's QtActivity names its library, which a NativeActivity names so too: the library has no NativeActivity entry,
+                 and the app is a Java app for all that (2GIS was taken for a NativeActivity, package 576). -->
+            <meta-data android:name="android.app.lib_name" android:value="natives" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- A NativeActivity of the app's own (Glue, jni/natives_activity.c), as KOReader's MainActivity is: started by Main after the stack's views. -->
+        <activity android:name=".Glue" android:label="@string/app_name">
+            <meta-data android:name="android.app.lib_name" android:value="natives_activity" />
+        </activity>
+    </application>
+</manifest>

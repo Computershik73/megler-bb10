@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Megler's library app for BlackBerry 10 (tools/build-library-qnx.sh fills in the version and the build). -->
+<qnx xmlns="http://www.qnx.com/schemas/application/1.0">
+  <id>megler.library</id>
+  <name>Megler</name>
+  <versionNumber>@VERSION@</versionNumber>
+  <buildId>@BUILD@</buildId>
+  <description>Android apps on BlackBerry 10</description>
+  <author>Megler</author>
+  <initialWindow>
+    <autoOrients>true</autoOrients>
+    <systemChrome>none</systemChrome>
+  </initialWindow>
+  <asset path="megler-library" entry="true" type="Qnx/Elf">megler-library</asset>
+  <asset path="megler-player" type="Qnx/Elf">megler-player</asset>
+  <asset path="megler-phonewatch" type="Qnx/Elf">megler-phonewatch</asset>
+  <asset path="megler-lib.sh">megler-lib.sh</asset>
+  <asset path="assets">assets</asset>
+  <asset path="android-root.tar">android-root.tar</asset>
+  <asset path="android-root.stamp">android-root.stamp</asset>
+  <asset path="version.txt">version.txt</asset>
+  <asset path="platform-apps">platform-apps</asset>
+  <asset path="icon.png">icon.png</asset>
+  <icon><image>icon.png</image></icon>
+  <invoke-target id="megler.library.apk">
+    <invoke-target-type>application</invoke-target-type>
+    <invoke-target-name>Megler</invoke-target-name>
+    <icon><image>icon.png</image></icon>
+    <filter>
+      <action>bb.action.OPEN</action>
+      <mime-type>application/vnd.android.package-archive</mime-type>
+      <property var="uris" value="file://"/>
+    </filter>
+    <filter>
+      <action>bb.action.OPEN</action>
+      <mime-type>*</mime-type>
+      <property var="uris" value="file://"/>
+      <property var="exts" value="apk,apks,xapk,apkm"/>
+    </filter>
+  </invoke-target>
+  <!-- An app's uninstall of another (Google Play's Uninstall): the player asks the library, which asks the user. -->
+  <invoke-target id="megler.library.uninstall">
+    <invoke-target-type>application</invoke-target-type>
+    <filter>
+      <action>bb.action.OPEN</action>
+      <mime-type>application/x-megler-uninstall</mime-type>
+    </filter>
+  </invoke-target>
+  <!-- Free Up Space: Android's Settings, Storage (the player's keyboard.c, megler:storage). -->
+  <invoke-target id="megler.library.storage">
+    <invoke-target-type>application</invoke-target-type>
+    <filter>
+      <action>bb.action.OPEN</action>
+      <mime-type>application/x-megler-storage</mime-type>
+    </filter>
+  </invoke-target>
+  <permission system="true">run_native</permission>
+  <permission>access_shared</permission>
+  <permission>access_internet</permission>
+  <permission>run_when_backgrounded</permission>
+  <env var="LD_LIBRARY_PATH" value="app/native/lib:/usr/lib/qt4/lib"/>
+  <configuration name="device">
+    <platformArchitecture>armle-v7</platformArchitecture>
+  </configuration>
+</qnx>

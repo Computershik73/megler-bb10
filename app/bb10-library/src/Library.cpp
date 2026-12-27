@@ -1,0 +1,666 @@
+#include "Library.hpp"
+
+#include <bb/cascades/Application>
+#include <bb/cascades/ScreenIdleMode>
+#include <bb/cascades/Window>
+#include <bb/data/JsonDataAccess>
+#include <bb/system/InvokeManager>
+#include <bb/system/InvokeRequest>
+#include <bb/system/InvokeTargetReply>
+#include <bb/system/SystemDialog>
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QLocale>
+#include <QTextStream>
+#include <QTimer>
+
+static const char *const SHARED = "/accounts/1000/shared/misc/megler";
+
+static QString shared(const QString &rel) { return QString(SHARED) + "/" + rel; }
+
+static QString appDir() { return QDir::currentPath() + "/app/native"; }
+
+/*
+ * What the library tells an app that handed it an APK to install (the player's install_apk: from-apps/<name>.apk, and
+ * <name>.apk.name with the name the app gave it): apps/installs/<name>.txt, "<when>\t<what>\t<why>" -- failed, declined
+ * -- which the app's installer session reads (megler_run_config.apps_dir). Done is apps.txt having the app (megler-lib.sh).
+ */
+static QString fromAppsName(const QString &path)
+{
+    QFile f(path + ".name");
+    if (f.open(QIODevice::ReadOnly)) return QString::fromUtf8(f.readAll()).trimmed();
+    return QFileInfo(path).fileName();
+}
+
+static void installOutcome(const QString &name, const QString &what, const QString &why)
+{
+    if (name.isEmpty() || name.contains('/')) return;
+    QDir().mkpath(shared("apps/installs"));
+    QFile f(shared("apps/installs/" + name + ".txt"));
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+    QString w = why;
+    w.replace('\t', ' ').replace('\n', ' ');
+    f.write(QString("%1\t%2\t%3\n").arg(QDateTime::currentMSecsSinceEpoch()).arg(what, w).toUtf8());
+}
+
+static void removeFromApps(const QString &path)
+{
+    QProcess::execute("rm", QStringList() << "-rf" << path << path + ".name");
+}
+
+Library::Library(QObject *parent)
+    : QObject(parent), m_proc(0), m_homeAll(false), m_updateAll(false), m_otaAtStart(false), m_net(0), m_otaProc(0), m_otaTimer(0), m_otaSize(0),
+      m_invoke(new bb::system::InvokeManager(this)), m_settleTimer(0), m_settleHad(0), m_freed(0), m_freeFailed(0), m_freeing(false),
+      m_compileProc(0), m_compilePercent(-1)
+{
+    m_afterUpdate = false;
+    m_compileReady = false;
+    m_compileTimer = new QTimer(this);
+    connect(m_compileTimer, SIGNAL(timeout()), this, SLOT(compileAgain()));
+    m_compileWait = new QTimer(this);
+    m_compileWait->setSingleShot(true);
+    connect(m_compileWait, SIGNAL(timeout()), this, SLOT(compileNext()));
+    m_front = false;
+    connect(QCoreApplication::instance(), SIGNAL(fullscreen()), this, SLOT(onFront()));
+    connect(QCoreApplication::instance(), SIGNAL(thumbnail()), this, SLOT(onBehind()));
+    connect(QCoreApplication::instance(), SIGNAL(invisible()), this, SLOT(onBehind()));
+    connect(QCoreApplication::instance(), SIGNAL(aboutToQuit()), this, SLOT(compileLeave()));
+    /* An APK opened with Megler from the file manager or the browser's downloads (its invoke target, bar-descriptor.xml). */
+    connect(m_invoke, SIGNAL(invoked(const bb::system::InvokeRequest &)), this, SLOT(onInvokedWith(const bb::system::InvokeRequest &)));
+    QDir().mkpath(shared("logs"));
+    QDir().mkpath(shared("inbox"));
+    log(QString("library: Megler %1 started").arg(version()));
+    loadStrings();
+    reload();
+    /* The Android root out of this package where the shared folder's is not this one's, then whatever waits in inbox/. */
+    queue("android-root", "-");
+    queue("bundled", "-");
+    queue("inbox", "-");
+    readFlags();
+    /* Megler's strings where the players read their words (permissions.c). */
+    QDir().mkpath(shared("strings"));
+    foreach (const QString &f, QDir(appDir() + "/assets/strings").entryList(QStringList() << "*.json", QDir::Files)) {
+        QString to = shared("strings/" + f);
+        if (QFileInfo(to).size() != QFileInfo(appDir() + "/assets/strings/" + f).size()) {
+            QFile::remove(to);
+            QFile::copy(appDir() + "/assets/strings/" + f, to);
+        }
+    }
+    /* Updates asked of GitHub at the start unless Megler's settings say only when asked (as W10M's, hourly at most). */
+    m_otaAtStart = setting("megler.ota") != "asked";
+}
+
+/*
+ * What an unattended run asks of the library (the test kit, tools/kit-bb10, as the W10M shell's diag flags): files in
+ * flags/ of the shared folder, each taken away as it is read --
+ *   root-check       the root check, its answer in the log
+ *   home-all         every app that can run and is not on the home screen made and installed there
+ *   update-all       Update All: the apps whose BAR an older Megler made, made again
+ *   home-<package>   that app
+ *   open-<package>   that app opened, once the library has taken in its inbox
+ *   save-logs        the logs saved into Downloads
+ */
+void Library::readFlags()
+{
+    QDir flags(shared("flags"));
+    foreach (const QString &f, flags.entryList(QDir::Files)) {
+        /* (only the library's own: the players' flags -- keep-awake, allow-permissions, gfx-times... -- stay theirs) */
+        if (f != "root-check" && f != "home-all" && f != "update-all" && f != "save-logs" && !f.startsWith("home-") && !f.startsWith("open-"))
+            continue;
+        log("library: flag " + f);
+        QFile::remove(flags.filePath(f));
+        if (f == "root-check") queue("root-check", "-");
+        else if (f == "home-all") m_homeAll = true;
+        else if (f == "update-all") m_updateAll = true;
+        else if (f.startsWith("home-")) queue("home", f.mid(5));
+        else if (f.startsWith("open-")) m_openAfterInbox << f.mid(5);
+        else if (f == "save-logs") queue("save-logs", "-");
+    }
+}
+
+QString Library::version() const
+{
+    QFile f(appDir() + "/version.txt");
+    if (f.open(QIODevice::ReadOnly)) return QString::fromUtf8(f.readAll()).trimmed();
+    return "?";
+}
+
+/* ------------------------------------------------------------------------------------------------------------ texts */
+
+void Library::loadStrings()
+{
+    bb::data::JsonDataAccess json;
+    QString chosen = setting("megler.language"), lang;
+    QStringList have;
+    have << "de" << "en" << "es" << "fr" << "pt-BR" << "ru" << "vi" << "zh-CN";
+    if (chosen.isEmpty() || chosen == "phone") {
+        QString sys = QLocale::system().name().replace('_', '-');
+        if (have.contains(sys)) lang = sys;
+        else if (have.contains(sys.section('-', 0, 0))) lang = sys.section('-', 0, 0);
+        else lang = "en";
+    } else {
+        lang = have.contains(chosen) ? chosen : "en";
+    }
+    m_language = lang;
+    QString dir = appDir() + "/assets/strings/";
+    m_english = json.load(dir + "en.json").toMap();
+    QVariantMap bbEn = json.load(dir + "bb10.en.json").toMap();
+    for (QVariantMap::const_iterator i = bbEn.constBegin(); i != bbEn.constEnd(); ++i) m_english[i.key()] = i.value();
+    m_strings = lang == "en" ? m_english : json.load(dir + lang + ".json").toMap();
+    if (lang != "en") {
+        QVariantMap bb = json.load(dir + "bb10." + lang + ".json").toMap();
+        for (QVariantMap::const_iterator i = bb.constBegin(); i != bb.constEnd(); ++i) m_strings[i.key()] = i.value();
+    }
+    log(QString("library: texts in %1 (%2 of them)").arg(lang).arg(m_strings.size()));
+}
+
+QString Library::t(const QString &key) const
+{
+    QVariant v = m_strings.value(key);
+    if (!v.isValid()) v = m_english.value(key);
+    if (!v.isValid()) return key;
+    if (v.type() == QVariant::Map) {
+        QVariantMap m = v.toMap();
+        return m.value("other", m.value("many", m.value("one"))).toString();
+    }
+    return v.toString();
+}
+
+QString Library::tf(const QString &key, const QVariantMap &args) const
+{
+    QString s = t(key);
+    for (QVariantMap::const_iterator i = args.constBegin(); i != args.constEnd(); ++i) s.replace("{" + i.key() + "}", i.value().toString());
+    return s;
+}
+
+QString Library::tn(const QString &key, int n, const QVariantMap &args) const
+{
+    QVariant v = m_strings.value(key);
+    if (!v.isValid()) v = m_english.value(key);
+    QString s;
+    if (v.type() == QVariant::Map) {
+        QVariantMap m = v.toMap();
+        QString form;
+        if (m_language == "ru") {
+            int a = n % 10, b = n % 100;
+            form = a == 1 && b != 11 ? "one" : a >= 2 && a <= 4 && (b < 12 || b > 14) ? "few" : "many";
+        } else {
+            form = n == 1 ? "one" : "other";
+        }
+        s = m.value(form, m.value("other", m.value("many", m.value("one")))).toString();
+    } else {
+        s = v.isValid() ? v.toString() : key;
+    }
+    s.replace("{n}", QString::number(n));
+    for (QVariantMap::const_iterator i = args.constBegin(); i != args.constEnd(); ++i) s.replace("{" + i.key() + "}", i.value().toString());
+    return s;
+}
+
+/* -------------------------------------------------------------------------------------------------------- the list */
+
+void Library::reload()
+{
+    bb::data::JsonDataAccess json;
+    QDir apks(shared("apks"));
+    QStringList files = apks.entryList(QStringList() << "*.apk", QDir::Files, QDir::Name);
+    QVariantList list;
+    foreach (const QString &file, files) {
+        QString pkg = file.left(file.length() - 4);
+        QVariantMap a;
+        QVariantMap r = json.load(shared("library/" + pkg + ".json")).toMap();
+        QFile home(shared("library/" + pkg + ".home"));
+        a["package"] = pkg;
+        a["label"] = r.value("label", pkg).toString().isEmpty() ? pkg : r.value("label", pkg).toString();
+        a["version"] = r.value("versionName").toString();
+        a["versionCode"] = r.value("versionCode");
+        a["minSdk"] = r.value("minSdk");
+        a["targetSdk"] = r.value("targetSdk");
+        a["engine"] = r.value("engine").toString();
+        a["abi"] = r.value("abi").toString();
+        a["activity"] = r.value("activity").toString();
+        a["nativeLibrary"] = r.value("nativeLibrary").toString();
+        a["read"] = !r.isEmpty();
+        a["ok"] = r.value("ok", false).toBool();
+        a["runnable"] = r.value("runnable", false).toBool();
+        a["reason"] = r.value("reason").toString();
+        a["splits"] = QFileInfo(shared("apks/" + pkg + ".apk.splits")).isDir();
+        QString icon = shared("library/" + pkg + ".png");
+        a["icon"] = QFile::exists(icon) ? QString("file://") + icon : QString("asset:///images/android.png");
+        a["home"] = home.exists();
+        if (home.open(QIODevice::ReadOnly)) a["homeVersion"] = QString::fromUtf8(home.readAll()).trimmed();
+        QString st;
+        if (r.isEmpty()) st = t("library.reading");
+        else if (!r.value("ok", false).toBool()) st = t("library.status.unreadable");
+        else if (!r.value("runnable", false).toBool()) st = t("library.status.cannotRun");
+        else if (home.exists()) st = t("library.installed");
+        else st = t("library.notInstalled");
+        a["state"] = st;
+        list << a;
+    }
+    m_apps = list;
+    emit appsChanged();
+}
+
+QVariantMap Library::app(const QString &package) const
+{
+    foreach (const QVariant &v, m_apps)
+        if (v.toMap().value("package").toString() == package) return v.toMap();
+    return QVariantMap();
+}
+
+QStringList Library::downloads() const
+{
+    QStringList out;
+    QStringList where;
+    where << "/accounts/1000/shared/downloads" << "/accounts/1000/shared/documents" << "/accounts/1000/removable/sdcard"
+          << "/accounts/1000/removable/sdcard/downloads";
+    foreach (const QString &d, where) {
+        QDir dir(d);
+        foreach (const QFileInfo &fi, dir.entryInfoList(QStringList() << "*.apk" << "*.apks" << "*.xapk" << "*.apkm", QDir::Files, QDir::Time))
+            out << fi.absoluteFilePath();
+    }
+    return out;
+}
+
+/* ----------------------------------------------------------------------------------------------------------- steps */
+
+void Library::refresh() { queue("inbox", "-"); }
+
+void Library::addFile(const QString &path)
+{
+    QString p = path;
+    if (p.startsWith("file://")) p = p.mid(7);
+    queue("import", p);
+}
+
+void Library::installHome(const QString &package) { queue("home", package); }
+void Library::uninstall(const QString &package) { queue("uninstall", package); }
+void Library::remove(const QString &package) { queue("remove", package); }
+void Library::clearData(const QString &package) { queue("clear-data", package); }
+void Library::clearCache(const QString &package) { queue("clear-cache", package); }
+void Library::checkRoot() { queue("root-check", "-"); }
+void Library::saveLogs() { queue("save-logs", "-"); }
+
+/* The app's own app, started by its invoke target (megler.<package>.open); made and installed first if it is not there. */
+void Library::open(const QString &package)
+{
+    QVariantMap a = app(package);
+    if (!a.value("home").toBool()) {
+        m_launchAfterHome << package;
+        installHome(package);
+        return;
+    }
+    bb::system::InvokeRequest req;
+    req.setTarget("megler." + package + ".open");
+    req.setAction("bb.action.OPEN");
+    req.setMimeType("application/x-megler");
+    bb::system::InvokeTargetReply *reply = m_invoke->invoke(req);
+    log(QString("library: open %1 (%2)").arg(package).arg(reply ? "asked" : "not asked"));
+    if (reply) {
+        reply->setParent(this);
+        reply->setProperty("megler.package", package);
+        connect(reply, SIGNAL(finished()), this, SLOT(onInvoked()));
+    } else {
+        queue("launch", package);
+    }
+}
+
+void Library::openUrl(const QString &url)
+{
+    bb::system::InvokeRequest req;
+    req.setUri(url);
+    req.setAction("bb.action.OPEN");
+    bb::system::InvokeTargetReply *reply = m_invoke->invoke(req);
+    if (reply) {
+        reply->setParent(this);
+        connect(reply, SIGNAL(finished()), reply, SLOT(deleteLater()));
+    }
+}
+
+void Library::onInvokedWith(const bb::system::InvokeRequest &request)
+{
+    /* (Android's Settings, Storage: "Free up space" -- megler:storage, the player's keyboard.c.) */
+    if (request.mimeType() == "application/x-megler-storage") {
+        log("library: asked for Free Up Space");
+        emit askFreeSpace();
+        return;
+    }
+    if (request.mimeType() == "application/x-megler-uninstall") {
+        QStringList parts = QString::fromUtf8(request.data()).split('\n');
+        askUninstall(parts.value(0).trimmed(), parts.value(1).trimmed());
+        return;
+    }
+    QString path = request.uri().toLocalFile();
+    if (path.isEmpty()) path = request.uri().toString();
+    log(QString("library: asked to open %1 (%2)").arg(path, request.mimeType()));
+    if (!path.isEmpty()) addFile(path);
+}
+
+/*
+ * An app's uninstall of another (megler_system_host.uninstall_app: the player's cards.c, for Google Play's Uninstall or an
+ * ACTION_DELETE): the user asked, as Android's package installer asks. Yes takes the app away as the app page's Remove
+ * does -- from the home screen and from the library; no is installs/<package>.uninstall.txt, "declined", which the
+ * asking app's installer reads (megler.Installs).
+ */
+void Library::askUninstall(const QString &package, const QString &by)
+{
+    QVariantMap a = app(package), b = app(by), args, byArgs;
+    log(QString("library: %1 asks to uninstall %2").arg(by.isEmpty() ? "an app" : by, package));
+    if (package.isEmpty() || package.contains('/')) return;
+    if (a.isEmpty()) {
+        installOutcome(package + ".uninstall", "failed", "Not in Megler's library");
+        return;
+    }
+    args["app"] = a.value("label").toString().isEmpty() ? package : a.value("label").toString();
+    byArgs["app"] = b.value("label").toString().isEmpty() ? (by.isEmpty() ? package : by) : b.value("label").toString();
+    bb::system::SystemDialog *d = new bb::system::SystemDialog(t("uninstall.button"), t("common.cancel"), this);
+    d->setTitle(tf("uninstall.confirm.title", args));
+    d->setBody(tf("uninstall.confirm.asked", byArgs));
+    d->setProperty("megler.package", package);
+    /* The return key is Cancel, not the confirm button (the default's default): on the Leap, 2026-12-18, an uninstall was
+       answered yes five seconds after the question came up, with no one touching the phone. */
+    d->setDefaultButton(d->cancelButton());
+    d->setProperty("megler.shown", QDateTime::currentMSecsSinceEpoch());
+    connect(d, SIGNAL(finished(bb::system::SystemUiResult::Type)), this, SLOT(onUninstallAnswered(bb::system::SystemUiResult::Type)));
+    d->show();
+}
+
+void Library::onUninstallAnswered(bb::system::SystemUiResult::Type result)
+{
+    bb::system::SystemDialog *d = qobject_cast<bb::system::SystemDialog *>(sender());
+    if (!d) return;
+    QString package = d->property("megler.package").toString();
+    qint64 shown = d->property("megler.shown").toLongLong(), after = QDateTime::currentMSecsSinceEpoch() - shown;
+    log(QString("library: uninstall %1: the question answered %2 after %3 ms").arg(package).arg((int)result).arg(after));
+    /* (a yes within the first second is no one's: the question had not been read) */
+    if (result == bb::system::SystemUiResult::ConfirmButtonSelection && after >= 1000) {
+        log("library: uninstall " + package + ": the user said yes");
+        remove(package);
+    } else {
+        log("library: uninstall " + package + ": the user said no");
+        installOutcome(package + ".uninstall", "declined", "The user said no");
+    }
+    d->deleteLater();
+}
+
+/* The navigator's answer to an open: where the app's invoke target is not known (a BAR made before Megler gave one),
+   the launcher starts it, as root. */
+void Library::onInvoked()
+{
+    bb::system::InvokeTargetReply *reply = qobject_cast<bb::system::InvokeTargetReply *>(sender());
+    if (!reply) return;
+    QString package = reply->property("megler.package").toString();
+    if (reply->error() != bb::system::InvokeReplyError::None) {
+        log(QString("library: open %1: the navigator said %2; the launcher then").arg(package).arg((int)reply->error()));
+        queue("launch", package);
+    }
+    reply->deleteLater();
+}
+
+void Library::queue(const QString &what, const QString &arg)
+{
+    Step s;
+    s.what = what;
+    s.arg = arg;
+    foreach (const Step &q, m_queue)
+        if (q.what == what && q.arg == arg) return;
+    m_queue << s;
+    if (!m_proc) next();
+}
+
+void Library::next()
+{
+    if (m_proc || m_queue.isEmpty()) {
+        if (!m_proc && !m_status.isEmpty()) {
+            m_status.clear();
+            emit statusChanged();
+        }
+        if (!m_proc) keepAwake(false);
+        /* (Update All of a new Megler done: not again for this version.) */
+        if (!m_proc && m_afterUpdate) {
+            m_afterUpdate = false;
+            setSetting("megler.afterUpdate.done", version());
+            log("library: after the update: done");
+        }
+        if (!m_proc && m_compileReady) compileMissing();
+        return;
+    }
+    m_current = m_queue.takeFirst();
+    m_out.clear();
+    m_error.clear();
+    m_proc = new QProcess(this);
+    m_proc->setProcessChannelMode(QProcess::MergedChannels);
+    QStringList env = QProcess::systemEnvironment();
+    env << "MEGLER_PLAYER=" + appDir() + "/megler-player";
+    env << "MEGLER_LANGS=" + phoneLocale().section('-', 0, 0) + ",en";
+    m_proc->setEnvironment(env);
+    connect(m_proc, SIGNAL(readyRead()), this, SLOT(onOutput()));
+    connect(m_proc, SIGNAL(finished(int, QProcess::ExitStatus)), this, SLOT(onFinished(int, QProcess::ExitStatus)));
+    log(QString("library: %1 %2").arg(m_current.what, m_current.arg));
+    m_proc->start("/bin/sh", QStringList() << appDir() + "/megler-lib.sh" << m_current.what << m_current.arg);
+    m_status = stepText("step: " + m_current.what + " " + m_current.arg);
+    emit statusChanged();
+    keepAwake(true);
+}
+
+/* The screen kept on while the library works (BB10 locks it, and stops an app that is not in front, in a minute). */
+void Library::keepAwake(bool on)
+{
+    bb::cascades::Window *w = bb::cascades::Application::instance() ? bb::cascades::Application::instance()->mainWindow() : 0;
+    if (w) w->setScreenIdleMode(on ? bb::cascades::ScreenIdleMode::KeepAwake : bb::cascades::ScreenIdleMode::Normal);
+}
+
+/* "step: unpack x.apks" said as the W10M shell says it, in the library's language. */
+QString Library::stepText(const QString &line) const
+{
+    QString rest = line.mid(6).trimmed();
+    QString verb = rest.section(' ', 0, 0), name = rest.section(' ', 1);
+    QVariantMap args;
+    args["name"] = name;
+    args["app"] = name;
+    if (verb == "copy") return tf("library.import.copying", args);
+    if (verb == "unpack") return tf("library.import.unpacking", args);
+    if (verb == "read") return tf("library.import.opening", args);
+    if (verb == "make") return t("separate.making") + " " + name;
+    if (verb == "install") return tf("bb10.installing", args);
+    if (verb == "uninstall") return t("separate.uninstalling");
+    if (verb == "android" || verb == "android-root") return t("bb10.androidRoot");
+    if (verb == "zip") return t("app.data.installing") + ": " + name.section('/', -1, -1);
+    if (verb == "probe") return t("checks.running.probe").section(QChar(0x2026), 0, 0) + QChar(0x2026);
+    if (verb == "inbox") return t("library.reading");
+    if (verb == "bundled") return t("library.reading");
+    if (verb == "self-install" || verb == "Megler") return tf("ota.summary.installing", args);
+    return rest;
+}
+
+void Library::onOutput()
+{
+    while (m_proc && m_proc->canReadLine()) {
+        QString line = QString::fromUtf8(m_proc->readLine()).trimmed();
+        if (line.isEmpty()) continue;
+        log("  " + line);
+        m_out += line + "\n";
+        if (line.startsWith("step: ")) {
+            m_status = stepText(line);
+            emit statusChanged();
+        } else if (line.startsWith("error: ")) {
+            m_error = line.mid(7);
+        } else if (line.startsWith("done: import ")) {
+            m_lastDone = line.mid(13).trimmed();
+            reload();
+        }
+    }
+}
+
+void Library::onFinished(int code, QProcess::ExitStatus status)
+{
+    onOutput();
+    QString rest = QString::fromUtf8(m_proc->readAll());
+    if (!rest.isEmpty()) {
+        log(rest.trimmed());
+        m_out += rest;
+    }
+    bool ok = status == QProcess::NormalExit && code == 0 && m_error.isEmpty();
+    Step s = m_current;
+    m_proc->deleteLater();
+    m_proc = 0;
+    log(QString("library: %1 %2 %3").arg(s.what, s.arg, ok ? "done" : "failed: " + m_error));
+    reload();
+    QString pkg = s.what == "import" ? m_lastDone : s.arg;
+    if (s.what == "root-check") emit rootChecked(ok, m_out);
+    /* An app's install (from-apps/): taken in, then onto the home screen; what failed told to the app. */
+    if (s.what == "import" && s.arg.startsWith(shared("from-apps/"))) {
+        QString name = fromAppsName(s.arg);
+        removeFromApps(s.arg);
+        if (ok && !pkg.isEmpty()) {
+            m_appInstalls[pkg] = name;
+            queue("home", pkg);
+        } else {
+            installOutcome(name, "failed", m_error.isEmpty() ? QString("Megler could not take the APK in.") : m_error);
+        }
+    }
+    if (s.what == "home" && m_appInstalls.contains(s.arg)) {
+        QString name = m_appInstalls.take(s.arg);
+        if (ok) installedFor(s.arg);
+        if (!ok) installOutcome(name, "failed", m_error.isEmpty() ? QString("Megler could not install the app.") : m_error);
+    }
+    /* (Google Play services and Play Store, taken in, go on to the home screen.) */
+    if (s.what == "import" && ok && (pkg == "com.google.android.gms" || pkg == "com.android.vending") && setting("megler.googlePlay") == "yes")
+        googlePlayTick();
+    if (s.what == "inbox") {
+        googlePlayTick();
+        if (m_otaAtStart) {
+            m_otaAtStart = false;
+            QString last = setting("megler.ota.last");
+            if (last.isEmpty() || QDateTime::fromString(last, Qt::ISODate).secsTo(QDateTime::currentDateTime()) > 3600) {
+                setSetting("megler.ota.last", QDateTime::currentDateTime().toString(Qt::ISODate));
+                checkOta();
+            }
+        }
+        if (m_updateAll) {
+            m_updateAll = false;
+            updateAll();
+        } else {
+            afterUpdateStart();
+        }
+        if (m_homeAll) {
+            m_homeAll = false;
+            foreach (const QVariant &v, m_apps) {
+                QVariantMap a = v.toMap();
+                if (a.value("runnable").toBool() && !a.value("home").toBool()) queue("home", a.value("package").toString());
+            }
+        }
+        foreach (const QString &p, m_openAfterInbox) open(p);
+        m_openAfterInbox.clear();
+        /* (The library is read: what has no compiled code gets it once there is nothing else to do.) */
+        m_compileReady = true;
+        /* (An app asks for its compile as it runs, and may be closed long after: looked at again while the library is open, in front or not.) */
+        m_compileTimer->start(300000);
+    }
+    if (s.what == "clear-cache" && ok) {
+        if (app(pkg).value("home").toBool()) settle(pkg);
+        else cacheEnded(pkg, false);
+    } else {
+        emit finished(s.what, pkg, ok, ok ? m_out : m_error);
+        if (s.what == "clear-cache" && m_freeing) cacheEnded(pkg, false);
+    }
+    if (s.what == "home" && m_launchAfterHome.contains(s.arg)) {
+        m_launchAfterHome.removeAll(s.arg);
+        if (ok) open(s.arg);
+    }
+    next();
+}
+
+/* -------------------------------------------------------------------------------------------------------- settings */
+
+QString Library::setting(const QString &key) const
+{
+    QFile f(shared("settings.ini"));
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    QTextStream in(&f);
+    in.setCodec("UTF-8");
+    while (!in.atEnd()) {
+        QString line = in.readLine();
+        if (line.startsWith(key + "=")) return line.mid(key.length() + 1).trimmed();
+    }
+    return QString();
+}
+
+void Library::setSetting(const QString &key, const QString &value)
+{
+    QFile f(shared("settings.ini"));
+    QStringList lines;
+    if (f.open(QIODevice::ReadOnly)) {
+        QTextStream in(&f);
+        in.setCodec("UTF-8");
+        while (!in.atEnd()) {
+            QString line = in.readLine();
+            if (!line.startsWith(key + "=") && !line.trimmed().isEmpty()) lines << line;
+        }
+        f.close();
+    }
+    if (!value.isEmpty()) lines << key + "=" + value;
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QTextStream out(&f);
+        out.setCodec("UTF-8");
+        foreach (const QString &l, lines) out << l << "\n";
+    }
+    log(QString("library: setting %1 = %2").arg(key, value.isEmpty() ? "(as in Megler)" : value));
+    if (key == "megler.language") loadStrings();
+}
+
+/* Every setting of one app's own. */
+void Library::forgetSettings(const QString &package)
+{
+    QFile f(shared("settings.ini"));
+    QStringList lines;
+    bool any = false;
+    if (package.isEmpty() || !f.open(QIODevice::ReadOnly)) return;
+    foreach (const QString &line, QString::fromUtf8(f.readAll()).split('\n')) {
+        bool own = line.startsWith("app." + package + ".");
+        /* (com.foo's are not com.foo.bar's.) */
+        foreach (const QVariant &v, m_apps) {
+            QString other = v.toMap().value("package").toString();
+            if (own && other.startsWith(package + ".") && line.startsWith("app." + other + ".")) own = false;
+        }
+        if (own) any = true;
+        else if (!line.trimmed().isEmpty()) lines << line;
+    }
+    f.close();
+    if (!any || !f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+    foreach (const QString &l, lines) f.write((l + "\n").toUtf8());
+}
+
+QString Library::phoneLocale() const { return QLocale::system().name().replace('_', '-'); }
+
+/* ------------------------------------------------------------------------------------------------------------- log */
+
+void Library::log(const QString &line) const
+{
+    QFile f(shared("logs/library.log"));
+    if (f.size() > 512 * 1024) {
+        QFile::remove(shared("logs/library.prev.log"));
+        QFile::rename(shared("logs/library.log"), shared("logs/library.prev.log"));
+    }
+    if (f.open(QIODevice::Append)) {
+        f.write(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss ").toUtf8());
+        f.write(line.toUtf8());
+        f.write("\n");
+    }
+}
+
+static QString tailOf(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    qint64 size = f.size();
+    if (size > 48 * 1024) f.seek(size - 48 * 1024);
+    return QString::fromUtf8(f.readAll());
+}
+
+QString Library::logText() const { return tailOf(shared("logs/library.log")); }
+QString Library::appLogText(const QString &package) const { return tailOf(shared("logs/" + package + ".log")); }

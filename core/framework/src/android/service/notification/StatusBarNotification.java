@@ -1,0 +1,78 @@
+package android.service.notification;
+
+import android.app.Notification;
+import android.os.UserHandle;
+
+/** A notification with who posted it: what it was made with, its keys worked out from that as Android's are. */
+public class StatusBarNotification implements android.os.Parcelable {
+    private String mPkg, mOpPkg, mTag, mKey, mGroupKey, mOverrideGroupKey;
+    private int mId, mUid, mInitialPid;
+    private Notification mNotification;
+    private UserHandle mUser;
+    private long mPostTime;
+    public StatusBarNotification(String pkg, String opPkg, int id, String tag, int uid, int initialPid, Notification n, UserHandle user, String overrideGroupKey, long postTime) {
+        if (pkg == null || n == null) throw new NullPointerException();
+        mPkg = pkg; mOpPkg = opPkg; mId = id; mTag = tag; mUid = uid; mInitialPid = initialPid; mNotification = n; mUser = user; mOverrideGroupKey = overrideGroupKey; mPostTime = postTime;
+        keys();
+    }
+    public StatusBarNotification(String pkg, String opPkg, int id, String tag, int uid, int initialPid, int score, Notification n, UserHandle user, long postTime) {
+        this(pkg, opPkg, id, tag, uid, initialPid, n, user, null, postTime);
+    }
+    public StatusBarNotification(android.os.Parcel p) {
+        StatusBarNotification s = (StatusBarNotification) p.readValue(StatusBarNotification.class.getClassLoader());
+        mPkg = s.mPkg; mOpPkg = s.mOpPkg; mId = s.mId; mTag = s.mTag; mUid = s.mUid; mInitialPid = s.mInitialPid; mNotification = s.mNotification; mUser = s.mUser;
+        mOverrideGroupKey = s.mOverrideGroupKey; mPostTime = s.mPostTime; mKey = s.mKey; mGroupKey = s.mGroupKey;
+    }
+    private void keys() {
+        String of = mUser.getIdentifier() + "|" + mPkg + "|", group = mNotification.getGroup();
+        mKey = of + mId + "|" + mTag + "|" + mUid;
+        if (mOverrideGroupKey != null && mNotification.isGroupSummary()) mKey += "|" + mOverrideGroupKey;
+        // (One with no group, none given and no sort key is a group of its own.)
+        mGroupKey = mOverrideGroupKey != null ? of + "g:" + mOverrideGroupKey : group != null ? of + "g:" + group
+            : mNotification.getSortKey() != null ? of + "c:" + mNotification.getChannelId() : mKey;
+    }
+    public int getId() { return mId; }
+    public String getTag() { return mTag; }
+    public Notification getNotification() { return mNotification; }
+    public String getPackageName() { return mPkg; }
+    public String getOpPkg() { return mOpPkg; }
+    public int getUid() { return mUid; }
+    public int getInitialPid() { return mInitialPid; }
+    public UserHandle getUser() { return mUser; }
+    public int getUserId() { return mUser.getIdentifier(); }
+    public int getNormalizedUserId() { return getUserId() == UserHandle.USER_ALL ? UserHandle.USER_SYSTEM : getUserId(); }
+    public long getPostTime() { return mPostTime; }
+    public String getKey() { return mKey; }
+    public String getGroupKey() { return mGroupKey; }
+    public String getGroup() { return mOverrideGroupKey != null ? mOverrideGroupKey : mNotification.getGroup(); }
+    public String getOverrideGroupKey() { return mOverrideGroupKey; }
+    public void setOverrideGroupKey(String key) { mOverrideGroupKey = key; keys(); }
+    public String getShortcutId() { return mNotification.getShortcutId(); }
+    public boolean isAppGroup() { return mNotification.getGroup() != null || mNotification.getSortKey() != null; }
+    public boolean isGroup() { return mOverrideGroupKey != null || isAppGroup(); }
+    public boolean isOngoing() { return (mNotification.flags & Notification.FLAG_ONGOING_EVENT) != 0; }
+    public boolean isNonDismissable() { return (mNotification.flags & Notification.FLAG_NO_DISMISS) != 0; }
+    public boolean isClearable() { return (mNotification.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR)) == 0; }
+    private static String shortened(String tag) {
+        if (tag == null || tag.length() <= 36) return tag;
+        String hash = Integer.toHexString(tag.hashCode());
+        return tag.substring(0, 35 - hash.length()) + "-" + hash;
+    }
+    public String getGroupLogTag() { return shortened(getGroup()); }
+    public String getChannelIdLogTag() { return shortened(mNotification.getChannelId()); }
+    @Override public StatusBarNotification clone() { return cloneShallow(mNotification.clone()); }
+    public StatusBarNotification cloneLight() { Notification n = new Notification(); mNotification.cloneInto(n, false); return cloneShallow(n); }
+    public StatusBarNotification cloneShallow(Notification n) { return new StatusBarNotification(mPkg, mOpPkg, mId, mTag, mUid, mInitialPid, n, mUser, mOverrideGroupKey, mPostTime); }
+    @Override public String toString() {
+        return "StatusBarNotification(pkg=" + mPkg + " user=" + mUser + " id=" + mId + " tag=" + mTag + " key=" + mKey + ": " + mNotification + ")";
+    }
+    // ---- generated by tools/compat/fillmembers.py: the platform's members this class does not write (signatures only)
+    public static final android.os.Parcelable.Creator CREATOR = megler.Parcels.kept(android.service.notification.StatusBarNotification.class);
+    public static java.lang.String getPkgFromKey(java.lang.String p0) { return null; }
+    public static int getUidFromKey(java.lang.String p0) { return 0; }
+    public void clearPackageContext() {}
+    public int describeContents() { return 0; }
+    public android.content.Context getPackageContext(android.content.Context p0) { return null; }
+    public void writeToParcel(android.os.Parcel p0, int p1) { megler.Parcels.write(p0, this); }
+    // ---- end of generated members
+}

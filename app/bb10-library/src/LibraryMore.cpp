@@ -1,0 +1,563 @@
+/*
+ * The library's parts that are the W10M shell's beside its list: Google Play at the first start (ui/GooglePlay there), an
+ * app's permissions (ui/PermissionsScreen, player/PermissionRules), the phone's folders in /sdcard (ui/SharedFolders),
+ * Megler's updates from GitHub (ui/Ota) and Update All (shell/AfterUpdate).
+ */
+#include "Library.hpp"
+
+#include <bb/data/JsonDataAccess>
+#include <bb/device/BatteryInfo>
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QTimer>
+#include <QStringList>
+#include <QUrl>
+
+static QString sharedPath(const QString &rel) { return QString("/accounts/1000/shared/misc/megler/") + rel; }
+
+/* ------------------------------------------------------------------------------------------------------- Google Play */
+
+bool Library::googlePlayBundled() const
+{
+    return QFile::exists(sharedPath("bundled/PrebuiltGmsCore.apk")) || QFile::exists(sharedPath("bundled/Phonesky.apk"));
+}
+
+bool Library::googleServicesInstalled() const { return QFile::exists(sharedPath("apks/com.google.android.gms.apk")); }
+
+/*
+ * At every start, once the library has read its inbox: the question while it was never answered and Megler has Google's
+ * APKs (bundled/); once Google Play is wanted, Google Play services and then Google Play Store taken into the library and
+ * put on the home screen where they are not -- nothing waits for them: apps run with microG meanwhile (the owner's word on
+ * W10M, 2026-11-04: never block apps on it).
+ */
+void Library::googlePlayTick()
+{
+    QString choice = setting("megler.googlePlay");
+    if (!googlePlayBundled()) return;
+    if (choice.isEmpty()) {
+        emit askGooglePlay();
+        return;
+    }
+    if (choice != "yes") return;
+    if (!googleServicesInstalled() && QFile::exists(sharedPath("bundled/PrebuiltGmsCore.apk"))) addFile(sharedPath("bundled/PrebuiltGmsCore.apk"));
+    if (!QFile::exists(sharedPath("apks/com.android.vending.apk")) && QFile::exists(sharedPath("bundled/Phonesky.apk")))
+        addFile(sharedPath("bundled/Phonesky.apk"));
+    if (googleServicesInstalled() && !QFile::exists(sharedPath("library/com.google.android.gms.home"))) installHome("com.google.android.gms");
+    if (QFile::exists(sharedPath("apks/com.android.vending.apk")) && !QFile::exists(sharedPath("library/com.android.vending.home")))
+        installHome("com.android.vending");
+}
+
+void Library::answerGooglePlay(bool wanted)
+{
+    setSetting("megler.googlePlay", wanted ? "yes" : "no");
+    if (!wanted) setSetting("megler.googleServices", "microg");
+    googlePlayTick();
+}
+
+/* ------------------------------------------------------------------------------------------------------- permissions */
+
+struct PermissionGroup {
+    const char *group;
+    const char *permissions;           /* the Android permissions of it, without "android.permission.", space between */
+};
+
+static const PermissionGroup k_groups[] = {
+    { "location", "ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION" },
+    { "camera", "CAMERA" },
+    { "microphone", "RECORD_AUDIO" },
+    { "storage", "READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE" },
+    { "read_media_visual", "READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED ACCESS_MEDIA_LOCATION" },
+    { "read_media_aural", "READ_MEDIA_AUDIO" },
+    { "sms", "SEND_SMS RECEIVE_SMS READ_SMS RECEIVE_WAP_PUSH RECEIVE_MMS READ_CELL_BROADCASTS" },
+    { "phone", "READ_PHONE_STATE READ_PHONE_NUMBERS CALL_PHONE ANSWER_PHONE_CALLS ADD_VOICEMAIL USE_SIP ACCEPT_HANDOVER" },
+    { "call_log", "READ_CALL_LOG WRITE_CALL_LOG PROCESS_OUTGOING_CALLS" },
+    { "contacts", "READ_CONTACTS WRITE_CONTACTS GET_ACCOUNTS" },
+    { "calendar", "READ_CALENDAR WRITE_CALENDAR" },
+    { "sensors", "BODY_SENSORS BODY_SENSORS_BACKGROUND" },
+    { "nearby_devices", "BLUETOOTH_SCAN BLUETOOTH_CONNECT BLUETOOTH_ADVERTISE NEARBY_WIFI_DEVICES UWB_RANGING" },
+    { "notifications", "POST_NOTIFICATIONS" },
+    { "activity_recognition", "ACTIVITY_RECOGNITION" },
+};
+
+QVariantList Library::permissionsOf(const QString &package) const
+{
+    bb::data::JsonDataAccess json;
+    QVariantMap r = json.load(sharedPath("library/" + package + ".json")).toMap();
+    QStringList asked;
+    foreach (const QVariant &v, r.value("permissions").toList()) asked << v.toString().section('.', -1);
+    QVariantList out;
+    for (size_t i = 0; i < sizeof(k_groups) / sizeof(k_groups[0]); i++) {
+        QStringList perms = QString(k_groups[i].permissions).split(' ');
+        bool wants = false;
+        foreach (const QString &p, perms) if (asked.contains(p)) wants = true;
+        if (!wants) continue;
+        QVariantMap g;
+        QString group = k_groups[i].group;
+        g["group"] = group;
+        g["title"] = t("permission." + group + ".title");
+        g["state"] = setting("app." + package + ".permission." + group);
+        out << g;
+    }
+    return out;
+}
+
+/* state: "granted", "denied-fixed" (Don't allow), "ask" (every time), "" (as by default: decided at the first request). */
+void Library::setPermission(const QString &package, const QString &group, const QString &state)
+{
+    setSetting("app." + package + ".permission." + group, state);
+}
+
+/* ----------------------------------------------------------------------------------------------------------- folders */
+
+static const char *const k_folders[][2] = {
+    { "Download", "/accounts/1000/shared/downloads" }, { "Documents", "/accounts/1000/shared/documents" },
+    { "Music", "/accounts/1000/shared/music" },        { "Pictures", "/accounts/1000/shared/photos" },
+    { "Movies", "/accounts/1000/shared/videos" },      { "DCIM", "/accounts/1000/shared/camera" },
+    { "Books", "/accounts/1000/shared/books" },        { "Podcasts", "/accounts/1000/shared/voice" },
+};
+
+QVariantList Library::folders(const QString &package) const
+{
+    QString key = package.isEmpty() ? "megler.folders" : "app." + package + ".folders";
+    QString list = setting(key);
+    if (list.isEmpty() && !package.isEmpty()) list = setting("megler.folders");
+    QStringList on = list.split(',', QString::SkipEmptyParts);
+    QVariantList out;
+    for (size_t i = 0; i < sizeof(k_folders) / sizeof(k_folders[0]); i++) {
+        if (!QFileInfo(k_folders[i][1]).isDir()) continue;
+        QVariantMap f;
+        f["name"] = k_folders[i][0];
+        f["path"] = k_folders[i][1];
+        f["on"] = list.isEmpty() || on.contains(k_folders[i][0]);
+        out << f;
+    }
+    return out;
+}
+
+void Library::setFolder(const QString &package, const QString &name, bool on)
+{
+    QStringList list;
+    foreach (const QVariant &v, folders(package)) {
+        QVariantMap f = v.toMap();
+        bool want = f.value("name").toString() == name ? on : f.value("on").toBool();
+        if (want) list << f.value("name").toString();
+    }
+    setSetting(package.isEmpty() ? "megler.folders" : "app." + package + ".folders", list.isEmpty() ? "none" : list.join(","));
+}
+
+/* ------------------------------------------------------------------------------------------------- Megler's updates */
+
+/* SHA-256 of what a device holds (Qt 4 has none of its own). */
+static QByteArray sha256Of(QIODevice *d)
+{
+    static const quint32 k[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
+        0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+        0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+        0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08,
+        0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2 };
+    quint32 h[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
+    quint64 total = 0;
+    QByteArray buf;
+    bool ended = false;
+#define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+    while (!ended) {
+        QByteArray chunk = d->read(1 << 20);
+        total += (quint64)chunk.size();
+        buf += chunk;
+        if (chunk.isEmpty()) {
+            quint64 bits = total * 8;
+            buf += char(0x80);
+            while ((buf.size() % 64) != 56) buf += char(0);
+            for (int i = 7; i >= 0; i--) buf += char((bits >> (i * 8)) & 0xff);
+            ended = true;
+        }
+        int blocks = buf.size() / 64;
+        for (int b = 0; b < blocks; b++) {
+            const unsigned char *p = (const unsigned char *)buf.constData() + b * 64;
+            quint32 w[64], a, bb, c, dd, e, f, g, hh;
+            for (int i = 0; i < 16; i++) w[i] = (quint32)p[i * 4] << 24 | (quint32)p[i * 4 + 1] << 16 | (quint32)p[i * 4 + 2] << 8 | p[i * 4 + 3];
+            for (int i = 16; i < 64; i++) {
+                quint32 s0 = ROR(w[i - 15], 7) ^ ROR(w[i - 15], 18) ^ (w[i - 15] >> 3);
+                quint32 s1 = ROR(w[i - 2], 17) ^ ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+            }
+            a = h[0]; bb = h[1]; c = h[2]; dd = h[3]; e = h[4]; f = h[5]; g = h[6]; hh = h[7];
+            for (int i = 0; i < 64; i++) {
+                quint32 t1 = hh + (ROR(e, 6) ^ ROR(e, 11) ^ ROR(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
+                quint32 t2 = (ROR(a, 2) ^ ROR(a, 13) ^ ROR(a, 22)) + ((a & bb) ^ (a & c) ^ (bb & c));
+                hh = g; g = f; f = e; e = dd + t1; dd = c; c = bb; bb = a; a = t1 + t2;
+            }
+            h[0] += a; h[1] += bb; h[2] += c; h[3] += dd; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+        }
+        buf = buf.mid(blocks * 64);
+    }
+#undef ROR
+    QByteArray out;
+    for (int i = 0; i < 8; i++) {
+        out += char(h[i] >> 24);
+        out += char(h[i] >> 16);
+        out += char(h[i] >> 8);
+        out += char(h[i]);
+    }
+    return out;
+}
+
+/* Versions as "0.1.0.12": number by number. */
+static int compareVersions(const QString &a, const QString &b)
+{
+    QStringList x = a.split('.'), y = b.split('.');
+    for (int i = 0; i < qMax(x.size(), y.size()); i++) {
+        int p = i < x.size() ? x[i].toInt() : 0, q = i < y.size() ? y[i].toInt() : 0;
+        if (p != q) return p < q ? -1 : 1;
+    }
+    return 0;
+}
+
+/*
+ * GitHub's releases of Megler for BlackBerry 10 (Computershik73/megler-bb10), the newest first: the first with a BAR for BlackBerry 10
+ * (an asset named Megler_<version>_BB10.bar) newer than this Megler is offered. Asked with the player's fetch tool
+ * (app/bb10/tool.c: OpenSSL's TLS 1.2 with the server's name), since BB10's Qt 4 could not shake hands with GitHub.
+ */
+static QString player() { return QDir::currentPath() + "/app/native/megler-player"; }
+
+void Library::checkOta()
+{
+    if (m_otaProc) return;
+    QDir().mkpath(sharedPath("ota"));
+    m_otaProc = new QProcess(this);
+    m_otaProc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(m_otaProc, SIGNAL(finished(int, QProcess::ExitStatus)), this, SLOT(onReleases(int, QProcess::ExitStatus)));
+    m_otaProc->start(player(), QStringList() << "--tool" << "fetch" << "https://api.github.com/repos/Computershik73/megler-bb10/releases?per_page=15"
+                                             << sharedPath("ota/releases.json"));
+    m_otaState = t("ota.summary.asking");
+    emit otaChanged();
+}
+
+void Library::onReleases(int code, QProcess::ExitStatus status)
+{
+    QString said = QString::fromUtf8(m_otaProc->readAll()).trimmed();
+    m_otaProc->deleteLater();
+    m_otaProc = 0;
+    QString when = QDateTime::currentDateTimeUtc().toString("hh:mm");
+    if (status != QProcess::NormalExit || code != 0) {
+        QVariantMap a;
+        a["why"] = said.isEmpty() ? QString("fetch %1").arg(code) : said;
+        a["time"] = when;
+        m_otaState = tf("ota.summary.failed", a);
+        log("library: updates: GitHub not asked: " + said);
+        emit otaChanged();
+        return;
+    }
+    bb::data::JsonDataAccess json;
+    QVariantList releases = json.load(sharedPath("ota/releases.json")).toList();
+    QString best, url, digest, notes;
+    qint64 size = 0;
+    foreach (const QVariant &rv, releases) {
+        QVariantMap r = rv.toMap();
+        if (r.value("draft").toBool()) continue;
+        foreach (const QVariant &av, r.value("assets").toList()) {
+            QVariantMap a = av.toMap();
+            QString name = a.value("name").toString();
+            if (!name.startsWith("Megler_") || !name.endsWith("_BB10.bar")) continue;
+            QString v = name.mid(7, name.length() - 7 - 9);
+            if (best.isEmpty() || compareVersions(v, best) > 0) {
+                best = v;
+                url = a.value("browser_download_url").toString();
+                digest = a.value("digest").toString();
+                size = a.value("size").toLongLong();
+                notes = r.value("body").toString();
+            }
+        }
+    }
+    QVariantMap args;
+    args["suffix"] = "BB10";
+    args["time"] = when;
+    if (best.isEmpty()) {
+        m_otaState = tf("ota.summary.none", args) + " (" + QString::number(releases.size()) + ")";
+    } else if (compareVersions(best, version()) <= 0) {
+        args["version"] = version();
+        m_otaState = tf("ota.summary.newest", args);
+    } else {
+        m_otaVersion = best;
+        m_otaUrl = url;
+        m_otaDigest = digest.startsWith("sha256:") ? digest.mid(7) : QString();
+        m_otaSize = size;
+        args["version"] = best;
+        args["size"] = QString::number(size / 1048576.0, 'f', 1) + " MB";
+        m_otaState = tf("ota.summary.found", args);
+        emit otaOffer(best, QString::number(size / 1048576.0, 'f', 1) + " MB", notes.left(1500));
+    }
+    log("library: updates: " + m_otaState);
+    emit otaChanged();
+}
+
+void Library::downloadOta()
+{
+    if (m_otaUrl.isEmpty() || m_otaProc) return;
+    QDir().mkpath(sharedPath("ota"));
+    m_otaFile = sharedPath("ota/Megler_" + m_otaVersion + "_BB10.bar");
+    QFile::remove(m_otaFile + ".part");
+    m_otaProc = new QProcess(this);
+    m_otaProc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(m_otaProc, SIGNAL(finished(int, QProcess::ExitStatus)), this, SLOT(onOtaDownloaded(int, QProcess::ExitStatus)));
+    m_otaProc->start(player(), QStringList() << "--tool" << "fetch" << m_otaUrl << m_otaFile + ".part");
+    if (!m_otaTimer) {
+        m_otaTimer = new QTimer(this);
+        connect(m_otaTimer, SIGNAL(timeout()), this, SLOT(onOtaProgress()));
+    }
+    m_otaTimer->start(1000);
+    QVariantMap a;
+    a["version"] = m_otaVersion;
+    m_otaState = tf("ota.summary.downloading", a);
+    emit otaChanged();
+}
+
+void Library::stopOta()
+{
+    if (m_otaProc) m_otaProc->kill();
+}
+
+void Library::onOtaProgress()
+{
+    QVariantMap a, s;
+    a["version"] = m_otaVersion;
+    s["done"] = QString::number(QFileInfo(m_otaFile + ".part").size() / 1048576.0, 'f', 1) + " MB";
+    s["total"] = QString::number(m_otaSize / 1048576.0, 'f', 1) + " MB";
+    m_otaState = tf("ota.summary.downloading", a) + ": " + tf("common.sizeOf", s);
+    emit otaChanged();
+}
+
+void Library::onOtaDownloaded(int code, QProcess::ExitStatus status)
+{
+    QString said = QString::fromUtf8(m_otaProc->readAll()).trimmed();
+    m_otaProc->deleteLater();
+    m_otaProc = 0;
+    if (m_otaTimer) m_otaTimer->stop();
+    QVariantMap a;
+    a["version"] = m_otaVersion;
+    if (status != QProcess::NormalExit || code != 0) {
+        a["why"] = said;
+        m_otaState = tf("ota.notDownloaded", a);
+        QFile::remove(m_otaFile + ".part");
+        emit otaChanged();
+        return;
+    }
+    /* Checked against the SHA-256 GitHub gives of the asset, where it gives one. */
+    if (!m_otaDigest.isEmpty()) {
+        QFile f(m_otaFile + ".part");
+        if (f.open(QIODevice::ReadOnly)) {
+            QByteArray sum = sha256Of(&f);
+            if (!sum.isEmpty() && QString(sum.toHex()) != m_otaDigest.toLower()) {
+                a["why"] = "SHA-256 " + QString(sum.toHex()).left(12) + "... is not GitHub's " + m_otaDigest.left(12) + "...";
+                m_otaState = tf("ota.notDownloaded", a);
+                log("library: updates: " + m_otaState);
+                QFile::remove(m_otaFile + ".part");
+                emit otaChanged();
+                return;
+            }
+        }
+    }
+    QFile::remove(m_otaFile);
+    QFile::rename(m_otaFile + ".part", m_otaFile);
+    m_otaState = tf("ota.summary.installing", a);
+    emit otaChanged();
+    log("library: updates: Megler " + m_otaVersion + " downloaded, installing");
+    queue("self-install", m_otaFile);
+}
+
+/* ------------------------------------------------------------------------------------------------------- Update All */
+
+int Library::outdated() const
+{
+    int n = 0;
+    foreach (const QVariant &v, m_apps) {
+        QVariantMap a = v.toMap();
+        if (!a.value("home").toBool()) continue;
+        /* (".home" is "<version name> <Megler that made it>"; a version name may have spaces -- Calculator's "10.0 (1037890124)".) */
+        QString made = a.value("homeVersion").toString().section(' ', -1, -1);
+        if (made != version()) n++;
+    }
+    return n;
+}
+
+void Library::updateAll()
+{
+    foreach (const QVariant &v, m_apps) {
+        QVariantMap a = v.toMap();
+        QString pkg = a.value("package").toString();
+        /* (Not the one being made this moment, by the update that begins by itself: those behind it are in the queue once, and it was made twice.) */
+        if (m_proc && m_current.what == "home" && m_current.arg == pkg) continue;
+        if (a.value("home").toBool() && a.value("homeVersion").toString().section(' ', -1, -1) != version()) installHome(pkg);
+    }
+}
+
+/* ------------------------------------------------------------------------------------------- In the Background */
+
+void Library::setBackground(const QString &package, const QString &value)
+{
+    setSetting(package.isEmpty() ? QString("megler.background") : "app." + package + ".background", value);
+    QString megler = setting("megler.background");
+    foreach (const QVariant &v, m_apps) {
+        QVariantMap a = v.toMap();
+        QString pkg = a.value("package").toString();
+        if (!a.value("home").toBool() || (!package.isEmpty() && pkg != package)) continue;
+        QString own = setting("app." + pkg + ".background");
+        bool wanted = (own.isEmpty() ? megler : own) == "rest";
+        bool made = QFile::exists(sharedPath("library/" + pkg + ".background"));
+        if (wanted != made) {
+            log("library: " + pkg + " is made again to " + (wanted ? "rest" : "keep running") + " in the background");
+            installHome(pkg);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------- the phone's text messages and calls */
+
+bool Library::phoneWanted(const QString &package) const
+{
+    QFile f(sharedPath("library/" + package + ".json"));
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QByteArray report = f.readAll();
+    return report.contains("\"android.permission.RECEIVE_SMS\"") || report.contains("\"android.permission.READ_SMS\"") || report.contains("\"smsRetriever\":true") ||
+           report.contains("\"android.permission.READ_CALL_LOG\"");
+}
+
+void Library::setPhone(const QString &package, bool on)
+{
+    setSetting("app." + package + ".phone", on ? "on" : "");
+    foreach (const QVariant &v, m_apps) {
+        QVariantMap a = v.toMap();
+        if (a.value("package").toString() != package || !a.value("home").toBool()) continue;
+        log("library: " + package + " is made again " + (on ? "with" : "without") + " the phone's text messages and calls");
+        installHome(package);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------------- storage sizes */
+
+static QString bytesInWords(qulonglong n)
+{
+    if (n < 1024) return QString("%1 B").arg(n);
+    if (n < 1024 * 1024) return QString("%1 KB").arg(n / 1024.0, 0, 'f', 1);
+    if (n < 1024ull * 1024 * 1024) return QString("%1 MB").arg(n / 1048576.0, 0, 'f', 1);
+    return QString("%1 GB").arg(n / 1073741824.0, 0, 'f', 2);
+}
+
+QString Library::inWords(double bytes) const { return bytesInWords((qulonglong)bytes); }
+
+/* An app's cache by its own measure, in bytes; `measured`, where given, says whether it ever measured itself. */
+qint64 Library::cacheOf(const QString &package, bool *measured) const
+{
+    QFile f(sharedPath("storage/apps/" + package + "/storage.txt"));
+    qint64 n = 0;
+    if (measured) *measured = false;
+    if (!f.open(QIODevice::ReadOnly)) return 0;
+    foreach (const QString &raw, QString::fromUtf8(f.readAll()).split('\n')) {
+        QString line = raw.trimmed();
+        if (line.startsWith("cache=")) n = line.mid(6).toLongLong();
+        else if (line.startsWith("time=") && measured) *measured = line.mid(5).toLongLong() > 0;
+    }
+    return n;
+}
+
+
+/*
+ * What the app itself measured (the core's run/mg_storage_use.c: some time after its start, and as it goes out of sight) and
+ * left in the shared storage: storage/apps/<package>/storage.txt, its time in milliseconds since 1970. An app that has not
+ * run since a Megler that had the player measure (apps/<package>/storage.txt, its time in words) has that one.
+ */
+QVariantMap Library::storageSizes(const QString &package) const
+{
+    QVariantMap out;
+    out["at"] = QString();
+    if (package.isEmpty()) return out;
+    QFile f(sharedPath("storage/apps/" + package + "/storage.txt"));
+    if (!f.open(QIODevice::ReadOnly)) {
+        f.setFileName(sharedPath("apps/" + package + "/storage.txt"));
+        if (!f.open(QIODevice::ReadOnly)) return out;
+    }
+    foreach (const QString &raw, QString::fromUtf8(f.readAll()).split('\n')) {
+        QString line = raw.trimmed();
+        if (line.startsWith("data=")) out["data"] = bytesInWords(line.mid(5).toULongLong());
+        else if (line.startsWith("cache=")) out["cache"] = bytesInWords(line.mid(6).toULongLong());
+        else if (line.startsWith("at=")) out["at"] = line.mid(3);
+        else if (line.startsWith("time=")) out["at"] = QDateTime::fromMSecsSinceEpoch(line.mid(5).toLongLong()).toString("yyyy-MM-dd hh:mm");
+    }
+    return out;
+}
+
+/* -------------------------------------------------------------------------------------------- After a Megler Update */
+
+/*
+ * Update All by itself, once for each new Megler, as the W10M shell's shell/AfterUpdate.h does: an app's BAR carries the
+ * Megler that made it, so an update of Megler leaves every app as it was until Update All makes it again. At the first
+ * start of a new version that finds apps to update (after the library has read its inbox), the outdated apps are made
+ * again -- all of them, or only those the testers' list names (update-after.txt of the shared folder, one Android package
+ * a line), as Settings, After a Megler Update, says; not chosen, the list where it is there, else all. Written down as done
+ * once the steps have ended; a start that finds it not done (Megler closed in the middle) begins again. Not while the
+ * battery is under 20% and the phone is not charging: BlackBerry's installer replacing an app as the phone runs flat can
+ * leave it broken; the next start tries again.
+ */
+QString Library::afterUpdateList() const { return sharedPath("update-after.txt"); }
+
+static QStringList listedApps(const QString &path)
+{
+    QStringList out;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return out;
+    foreach (const QString &raw, QString::fromUtf8(f.readAll()).split('\n')) {
+        QString line = raw.trimmed();
+        if (!line.isEmpty() && !line.startsWith('#')) out << line;
+    }
+    return out;
+}
+
+QString Library::afterUpdateListState() const
+{
+    if (!QFile::exists(afterUpdateList())) return "none";
+    return listedApps(afterUpdateList()).isEmpty() ? "empty" : "";
+}
+
+void Library::afterUpdateStart()
+{
+    if (m_afterUpdate || setting("megler.afterUpdate.done") == version()) return;
+    QString scope = setting("megler.afterUpdate");
+    bool listed = scope == "listed" || (scope.isEmpty() && QFile::exists(afterUpdateList()));
+    QStringList list = listed ? listedApps(afterUpdateList()) : QStringList();
+    QStringList todo;
+    foreach (const QVariant &v, m_apps) {
+        QVariantMap a = v.toMap();
+        QString pkg = a.value("package").toString();
+        if (!a.value("home").toBool() || a.value("homeVersion").toString().section(' ', -1, -1) == version()) continue;
+        if (listed && !list.contains(pkg)) continue;
+        todo << pkg;
+    }
+    if (todo.isEmpty()) {
+        setSetting("megler.afterUpdate.done", version());
+        return;
+    }
+    bb::device::BatteryInfo battery;
+    if (battery.level() < 20 && battery.chargingState() != bb::device::BatteryChargingState::Charging &&
+        battery.chargingState() != bb::device::BatteryChargingState::Full) {
+        log(QString("library: after the update: %1 app(s) to update, but the battery is at %2% and not charging: at a later start").arg(todo.size()).arg(battery.level()));
+        return;
+    }
+    log(QString("library: after the update to %1: %2 app(s) made again (%3): %4").arg(version()).arg(todo.size()).arg(listed ? "the listed ones" : "all").arg(todo.join(" ")));
+    m_afterUpdate = true;
+    foreach (const QString &pkg, todo) installHome(pkg);
+}
+
+void Library::probe() { queue("probe", "-"); }
+
+void Library::dataZip(const QString &package, const QString &zip, const QString &mode, const QString &folder)
+{
+    QString what = mode == "sdcard" ? "sdcard-zip" : mode == "remove" ? "sdcard-remove" : "data-zip";
+    queue(what, package + "|" + zip + "|" + folder);
+}

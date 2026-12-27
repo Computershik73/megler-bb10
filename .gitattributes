@@ -1,0 +1,4 @@
+# Scripts and texts that run or are read on the phone keep LF whatever the checkout does.
+*.sh text eol=lf
+*.qml text eol=lf
+app/bb10-library/assets/strings/*.json text eol=lf

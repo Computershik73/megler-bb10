@@ -1,0 +1,162 @@
+// Overlay of core/framework/src/android/graphics/BitmapFactory.java (tools/build-framework.sh).
+// It differs in decodeFile, which caught IOException alone: a null path (Drawable.createFromPath(null), as Sberbank calls it
+// from a coroutine) threw a NullPointerException out of it: a fatal exception on the phone (FATAL EXCEPTION, DefaultDispatcher). Android's
+// catches any exception there, says it in the log and answers null.
+// And in Options.inBitmap, which the original never looked at: a decode now goes into the bitmap given there and hands that
+// same bitmap back, as Android's does. Fresco -- the pictures of Facebook's apps, of React Native's Image and of Aliucord's
+// Discord -- decodes every still picture into a bitmap of its pool and throws an IllegalStateException when the bitmap that
+// comes back is another one: no avatar, photo or preview of theirs was ever shown (Facebook's log: "onProducerFinishWithFailure
+// ... stage: DecodeProducer ... java.lang.IllegalStateException"). And a JPEG asked for as RGB_565 is RGB_565, as on Android.
+// (mime, configOf and reusable are BitmapRegionDecoder's too.)
+// And in what a picture says beside its pixels: a compiled nine-patch's parts, padding and insets go with the bitmap (NinePatch.Parts), scaled as
+// the picture is; the padding asked for is given; a bitmap has the density its options say; decodeResourceStream scales by the value's density.
+// And in the picture's alpha, which is its header's: a photograph has none, and an app that keeps it again makes a JPEG of it, not a PNG.
+package android.graphics;
+
+import java.io.InputStream;
+
+/** Decoding through ImageIO (PNG, JPEG, WebP, GIF, BMP, HEIF). */
+public class BitmapFactory {
+    public static class Options {
+        public boolean inJustDecodeBounds, inMutable = false, inScaled = true, inDither, inPurgeable, inInputShareable, inPreferQualityOverSpeed, inPremultiplied = true;
+        public int inSampleSize = 1, inDensity, inTargetDensity, inScreenDensity;
+        public Bitmap.Config inPreferredConfig = Bitmap.Config.ARGB_8888;
+        public Bitmap inBitmap;
+        public byte[] inTempStorage;
+        public ColorSpace inPreferredColorSpace;
+        public int outWidth, outHeight;
+        public String outMimeType;
+        public Bitmap.Config outConfig;
+        public ColorSpace outColorSpace;
+        public boolean mCancel;
+        public void requestCancelDecode() { mCancel = true; }
+    }
+    static String mime(byte[] d, int o) {
+        if (d.length - o > 4 && (d[o] & 255) == 0x89 && d[o + 1] == 'P') return "image/png";
+        if (d.length - o > 3 && (d[o] & 255) == 0xFF && (d[o + 1] & 255) == 0xD8) return "image/jpeg";
+        if (d.length - o > 12 && d[o] == 'R' && d[o + 8] == 'W') return "image/webp";
+        if (d.length - o > 3 && d[o] == 'G' && d[o + 1] == 'I') return "image/gif";
+        return "image/png";
+    }
+    /* The config a decoded picture has: ARGB_8888 (the pixels are kept so whatever the config), but RGB_565 for one without
+       alpha when the app asks for that, as Android's decoder gives it (its bytes then count two a pixel). */
+    static Bitmap.Config configOf(Options o, boolean alpha) {
+        return o != null && o.inPreferredConfig == Bitmap.Config.RGB_565 && !alpha ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
+    }
+    /* The bitmap a decode goes into (Options.inBitmap), as Android takes it: a recycled one refused, an immutable one passed
+       over (said once) for a new bitmap. */
+    private static boolean sImmutableSaid;
+    static Bitmap reusable(Options o) {
+        Bitmap b = o != null ? o.inBitmap : null;
+        if (b != null && b.getConfig() == Bitmap.Config.HARDWARE) throw new IllegalArgumentException("Bitmaps with Config.HARDWARE are always immutable");
+        if (b != null && b.isRecycled()) throw new IllegalArgumentException("Cannot reuse a recycled Bitmap");
+        if (o != null && o.inMutable && o.inPreferredConfig == Bitmap.Config.HARDWARE)
+            throw new IllegalArgumentException("Bitmaps with Config.HARDWARE cannot be decoded into - they are immutable");
+        if (b == null) return null;
+        if (!b.isMutable()) {
+            if (!sImmutableSaid) { sImmutableSaid = true; android.util.Log.w("BitmapFactory", "Unable to reuse an immutable bitmap as an image decoder target."); }
+            return null;
+        }
+        return b;
+    }
+    public static Bitmap decodeByteArray(byte[] data, int offset, int length, Options o) { return decode(data, offset, length, null, o); }
+    /** Megler: decodeStream of a file's bytes, which its reader has (megler.ResInflate's pictures). */
+    public static Bitmap meglerDecode(byte[] data, Rect outPadding, Options o) { return decode(data, 0, data.length, outPadding, o); }
+    /* outPadding: a nine-patch's padding, four times -1 for any other picture; left as it is where there is no bitmap (Android's). */
+    private static Bitmap decode(byte[] data, int offset, int length, Rect outPadding, Options o) {
+        if (data == null) return null;
+        int[] wh = { 0, 0, 1 };   // width, height, whether it has alpha
+        int sample = o != null && o.inSampleSize > 1 ? Integer.highestOneBit(o.inSampleSize) : 1;
+        String mime = mime(data, offset);
+        Bitmap reuse = reusable(o);
+        if (o != null && o.inJustDecodeBounds) {
+            megler.Gfx.bmDecode(data, offset, length, sample, wh, true);
+            o.outWidth = wh[0]; o.outHeight = wh[1]; o.outMimeType = mime; o.outConfig = configOf(o, wh[2] != 0);
+            return null;
+        }
+        long n = megler.Gfx.bmDecode(data, offset, length, sample, wh, false);
+        if (n == 0) {
+            if (o != null) { o.outWidth = -1; o.outHeight = -1; }
+            // (Android's decode methods say so when there was a bitmap to decode into: Fresco catches it and decodes plainly.)
+            if (o != null && o.inBitmap != null) throw new IllegalArgumentException("Problem decoding into existing bitmap");
+            return null;
+        }
+        Bitmap.Config config = configOf(o, wh[2] != 0);
+        Bitmap b = new Bitmap(n, wh[0], wh[1], config, reuse != null || (o != null && o.inMutable));
+        b.setHasAlpha(wh[2] != 0);
+        NinePatch.Parts nine = NinePatch.Parts.of(data, offset, length);
+        float scale = 1;
+        if (o != null) {
+            o.outWidth = wh[0]; o.outHeight = wh[1]; o.outMimeType = mime; o.outConfig = config;
+            // density scaling, as resources ask for it (a picture made for the screen's own density stays as it is)
+            if (o.inScaled && o.inDensity > 0 && o.inTargetDensity > 0 && o.inDensity != o.inTargetDensity && o.inDensity != o.inScreenDensity) {
+                scale = o.inTargetDensity / (float) o.inDensity;
+                Bitmap sc = Bitmap.createScaledBitmap(b, Math.max(1, (int) (wh[0] * scale + 0.5f)), Math.max(1, (int) (wh[1] * scale + 0.5f)), true);
+                if (sc != b) { if (!b.isMutable()) sc.meglerFixed(); b.recycle(); b = sc; }
+                o.outWidth = b.getWidth(); o.outHeight = b.getHeight();
+                if (nine != null) nine.scale(b.getWidth() / (float) wh[0], b.getHeight() / (float) wh[1], b.getWidth(), b.getHeight());
+            }
+            if (o.inDensity != 0) {   /* (a nine-patch not scaled for it is said to be of the target's density all the same: Android's word) */
+                boolean other = o.inTargetDensity != 0 && o.inTargetDensity != o.inDensity && o.inDensity != o.inScreenDensity;
+                b.setDensity(other && (o.inScaled || (nine != null && nine.isPatch())) ? o.inTargetDensity : o.inDensity);
+            }
+        }
+        NinePatch.Parts.give(nine, b, scale, outPadding);
+        if (reuse != null) {
+            // Into the bitmap given, which has to hold the picture in what it was made with, as on Android.
+            if ((long) b.getByteCount() > reuse.getAllocationByteCount()) {
+                b.recycle();
+                throw new IllegalArgumentException("Problem decoding into existing bitmap");
+            }
+            reuse.meglerTakeOver(b);
+            return reuse;
+        }
+        return b;
+    }
+    public static Bitmap decodeByteArray(byte[] data, int offset, int length) { return decodeByteArray(data, offset, length, null); }
+    // The stream's bytes into one array of what it says it has left (available(): a file's rest, Fresco's pooled buffer's), a
+    // byte more to see its end, grown only where it had more; decoded where they lie. A ByteArrayOutputStream grew by
+    // doubling and toByteArray copied it again: some three arrays of a picture's size each, "Arrays.copyOf [B for
+    // BitmapFactory.decodeStream" a tenth of all Facebook's feed made in Java (0.1.0.877), its large objects among the heap's.
+    public static Bitmap decodeStream(InputStream in, Rect pad, Options o) {
+        if (in == null) return null;
+        try {
+            int n = 0, left = in.available();
+            byte[] d = new byte[left > 0 && left < Integer.MAX_VALUE - 1 ? left + 1 : 16384];
+            for (int r; ; n += r) {
+                if (n == d.length) d = java.util.Arrays.copyOf(d, d.length > (Integer.MAX_VALUE >> 1) ? Integer.MAX_VALUE - 8 : d.length * 2);
+                if ((r = in.read(d, n, d.length - n)) <= 0) break;
+            }
+            return decode(d, 0, n, pad, o);
+        } catch (java.io.IOException e) { return null; }
+    }
+    public static Bitmap decodeStream(InputStream in) { return decodeStream(in, null, null); }
+    public static Bitmap decodeFile(String path, Options o) {
+        // As Android's: any failure to open or read the file, a null path included, is a null bitmap and a line in the log.
+        try (java.io.FileInputStream in = new java.io.FileInputStream(path)) { return decodeStream(in, null, o); }
+        catch (Exception e) { android.util.Log.e("BitmapFactory", "Unable to decode stream: " + e); return null; }
+    }
+    public static Bitmap decodeFile(String path) { return decodeFile(path, null); }
+    public static Bitmap decodeFileDescriptor(java.io.FileDescriptor fd, Rect pad, Options o) {
+        try { return decodeStream(new java.io.FileInputStream(fd), pad, o); } catch (Exception e) { return null; }
+    }
+    public static Bitmap decodeFileDescriptor(java.io.FileDescriptor fd) { return decodeFileDescriptor(fd, null, null); }
+    public static Bitmap decodeResource(android.content.res.Resources res, int id, Options o) {
+        android.util.TypedValue v = new android.util.TypedValue();
+        Bitmap b = null;
+        try (InputStream in = res.openRawResource(id, v)) { b = decodeResourceStream(res, v, in, null, o); } catch (Exception e) { /* no bitmap */ }
+        if (b == null && o != null && o.inBitmap != null) throw new IllegalArgumentException("Problem decoding into existing bitmap");
+        return b;
+    }
+    public static Bitmap decodeResource(android.content.res.Resources res, int id) { return decodeResource(res, id, null); }
+    /* A picture out of resources read by the app itself: made for the density the value says (none said: the default's), shown at the resources'. */
+    public static Bitmap decodeResourceStream(android.content.res.Resources res, android.util.TypedValue v, InputStream in, Rect pad, Options o) {
+        if (o == null) o = new Options();
+        if (o.inDensity == 0 && v != null) {
+            if (v.density == android.util.TypedValue.DENSITY_DEFAULT) o.inDensity = android.util.DisplayMetrics.DENSITY_DEFAULT;
+            else if (v.density != android.util.TypedValue.DENSITY_NONE) o.inDensity = v.density;
+        }
+        if (o.inTargetDensity == 0 && res != null) o.inTargetDensity = res.getDisplayMetrics().densityDpi;
+        return decodeStream(in, pad, o);
+    }
+}

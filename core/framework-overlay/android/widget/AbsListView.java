@@ -1,0 +1,1222 @@
+// Overlay of core/framework/src/android/widget/AbsListView.java (tools/build-framework.sh).
+// It differs in one statement: onAttachedToWindow asks for a layout after it has marked the list's data as changed.
+//
+// Why. A list that is attached to a window again registers a new observer with its adapter and sets mDataChanged ("data may
+// have changed while we were detached"), as Android's does. Only layoutChildren clears that flag, and while it is set
+// onTouchEvent's ACTION_DOWN sees no row, so a tap is no click. On Android the layout follows by itself: a window's first
+// traversal announces the touch mode to its listeners, AbsListView is one of them, and its onTouchModeChanged calls
+// layoutChildren when it has children. This framework has no such announcement, and a list of the same size as before is not
+// laid out again by anything else. And it happens here far more often than on Android: Activity.meglerStop takes the stopped
+// activity's window away (ViewRoot.remove, which detaches every view) and meglerResume adds it again, where Android keeps a
+// stopped activity's views attached. So every list was deaf once its activity had been covered by another one and come
+// back -- until something else happened to ask for a layout.
+//
+// And in one field, mIsChildViewEnabled, which the original does not have. It is Android's own (whether the selector is drawn
+// as for an enabled row), not public, and AppCompat's DropDownListView -- every popup menu and spinner of an app built with
+// AppCompat -- takes it by reflection in its constructor and writes it when a row is pressed. Without it each such list
+// logged a NoSuchFieldException with its stack (Apktool M on the phone). Nothing here reads it: this list draws its
+// selector by the pressed row's own state.
+//
+// And in the rows a layout puts back. ListView's and GridView's layoutChildren put every row on the screen into the scrap heap
+// and fill the list again through obtainView, which asks the adapter's getView for every position: every layout of the window
+// bound every row again. Android keeps the rows of a layout whose data has not changed as "active views" and puts each back at
+// its position without asking the adapter (RecycleBin.fillActiveViews, getActiveView). Here addScrapView keeps them so while
+// layoutChildren runs from onLayout and mDataChanged is not set, obtainView gives them back, and what the pass did not put back
+// goes to the scrap heap after it. The difference was felt: Apktool M's file list starts a task in getView that sets a row's
+// size text when it ends; the text asked for a layout, the layout bound every row again, every row started its task again --
+// a layout and a picture every frame, the main thread never idle and the heap growing by megabytes a second, on the phone
+// until it ran out of memory.
+//
+// And in onInterceptTouchEvent, which no longer unpresses the row under the pointer when it goes up: a row that is clickable
+// itself (its own OnClickListener) has the event after the list, and clicks only while pressed. Play Store's drawer's rows
+// never clicked, nor any list's row of that kind.
+//
+// And in CHOICE_MODE_MULTIPLE_MODAL, which chooses as Android's does: a long press starts an action mode with the app's
+// MultiChoiceModeListener and chooses the row, a tap chooses or leaves another row while the mode goes on and opens none, and
+// the mode ends with the last row left. The listener was never called: a tap both chose a row and opened it, and there was no
+// way to delete or share several.
+//
+// And in setSelection, setSelectionFromTop and a smooth scroll to a row that is not there: the position is kept for the layout
+// that goes to it, as Android's mSyncPosition. The original made it the first row's at once, and the layout, taking the rows
+// there for the new position's, put them back as they were: a list moved while its data was unchanged (to a letter of the
+// contacts, a line of a song's words) went on showing the rows it had, under other positions, until they were scrolled away.
+//
+// And in the selection: the row the arrow keys are at, out of the touch mode, as Android's lists have it. A key takes it to the
+// next row that can be chosen and scrolls so far as shows that, Page Up and Down, Home and End go further, Enter is a tap of the
+// row, and held it is a long press; the row says that it is selected, the selector lies round it, and OnItemSelectedListener
+// hears of it. A touch puts it away and a key brings it back. The keys only scrolled a list, and nothing in it could be opened
+// by a keyboard or a controller.
+// Everything else is the original's, unchanged.
+package android.widget;
+
+import android.content.Context;
+import android.content.res.TypedArray;
+import android.graphics.Canvas;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.util.AttributeSet;
+import android.util.SparseBooleanArray;
+import android.view.*;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The scrolling list core shared by ListView and GridView: children are the visible items only, scrolled by offsetting them,
+ * off-screen ones go to a recycler by view type, flings run on OverScroller, taps/long presses become item clicks, and the
+ * pressed item gets the list selector behind it. Subclasses fill: fillDown/fillUp from a position and an edge.
+ */
+public abstract class AbsListView extends AdapterView<ListAdapter> implements Filterable, android.text.TextWatcher, android.view.ViewTreeObserver.OnGlobalLayoutListener, Filter.FilterListener, android.view.ViewTreeObserver.OnTouchModeChangeListener {
+    public static final int TRANSCRIPT_MODE_DISABLED = 0, TRANSCRIPT_MODE_NORMAL = 1, TRANSCRIPT_MODE_ALWAYS_SCROLL = 2;
+    public static final int CHOICE_MODE_NONE = 0, CHOICE_MODE_SINGLE = 1, CHOICE_MODE_MULTIPLE = 2, CHOICE_MODE_MULTIPLE_MODAL = 3;
+    public interface OnScrollListener {
+        int SCROLL_STATE_IDLE = 0, SCROLL_STATE_TOUCH_SCROLL = 1, SCROLL_STATE_FLING = 2;
+        void onScrollStateChanged(AbsListView view, int scrollState);
+        void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount);
+    }
+    public interface RecyclerListener { void onMovedToScrapHeap(View view); }
+    public interface MultiChoiceModeListener extends ActionMode.Callback { void onItemCheckedStateChanged(ActionMode mode, int position, long id, boolean checked); }
+    public interface SelectionBoundsAdjuster { void adjustListItemSelectionBounds(Rect bounds); }
+    public static class LayoutParams extends ViewGroup.LayoutParams {
+        int viewType; boolean recycledHeaderFooter, forceAdd; int scrappedFromPosition; long itemId = -1;
+        public LayoutParams(Context c, AttributeSet a) { super(c, a); }
+        public LayoutParams(int w, int h) { super(w, h); }
+        public LayoutParams(int w, int h, int viewType) { super(w, h); this.viewType = viewType; }
+        public LayoutParams(ViewGroup.LayoutParams p) { super(p); }
+        // ---- generated by tools/compat/fillmembers.py (LayoutParams): the platform's members this class does not write (signatures only)
+        protected void encodeProperties(android.view.ViewHierarchyEncoder p0) {}
+        // ---- end of generated members (LayoutParams)
+    }
+
+    ListAdapter mAdapter;
+    AdapterDataSetObserver mDataSetObserver;
+    final RecycleBin mRecycler = new RecycleBin();
+    final Rect mListPadding = new Rect();
+    Drawable mSelector;
+    /** Android's, for AppCompat's DropDownListView, which reaches it by reflection (see the head of this file). */
+    boolean mIsChildViewEnabled;
+    final Rect mSelectorRect = new Rect();
+    int mSelectorPosition = INVALID_POSITION;
+    boolean mDrawSelectorOnTop, mStackFromBottom, mSmoothScrollbarEnabled = true, mFastScrollEnabled, mTextFilterEnabled, mScrollingCacheEnabled;
+    int mTranscriptMode, mCacheColorHint;
+    int mChoiceMode = CHOICE_MODE_NONE;
+    SparseBooleanArray mCheckStates;
+    android.util.LongSparseArray<Integer> mCheckedIdStates;
+    int mCheckedItemCount;
+    /* (CHOICE_MODE_MULTIPLE_MODAL: choosing goes on only while the action mode does that a long press starts.) */
+    private ModalChoice mModalChoice;
+    private ActionMode mChoiceActionMode;
+    /* The row to take up again as the selection comes back, gone with the touch mode or the window's focus; and where the selected row's top is. */
+    int mResurrectToPosition = INVALID_POSITION, mSelectedTop;
+    private int mLastInTouchMode = -1;
+    private Runnable mPendingKeyLongPress;
+    int mWidthMeasureSpec;
+    int mSyncPosition, mSyncTop; boolean mNeedSync;                 /* to be moved to a position at the next layout (setSelectionFromTopMegler) */
+    private OnScrollListener mOnScrollListener;
+    private RecyclerListener mRecyclerListener;
+    private int mLastScrollState = OnScrollListener.SCROLL_STATE_IDLE;
+    private final OverScroller mScroller;
+    private VelocityTracker mVelocityTracker;
+    private int mTouchSlop, mMinVelocity, mMaxVelocity;
+    private int mTouchMode = TOUCH_MODE_REST, mMotionPosition = INVALID_POSITION, mActivePointerId = -1;
+    private float mMotionY, mLastY, mMotionX;
+    private static final int TOUCH_MODE_REST = -1, TOUCH_MODE_DOWN = 0, TOUCH_MODE_TAP = 1, TOUCH_MODE_DONE_WAITING = 2, TOUCH_MODE_SCROLL = 3, TOUCH_MODE_FLING = 4;
+    private Runnable mPendingCheckForTap, mPendingCheckForLongPress;
+    private boolean mLongPressed;
+    private final EdgeEffect mEdgeGlowTop, mEdgeGlowBottom;
+
+    public AbsListView(Context c) { this(c, null); }
+    public AbsListView(Context c, AttributeSet a) { this(c, a, android.R.attr.absListViewStyle); }
+    public AbsListView(Context c, AttributeSet a, int s) { this(c, a, s, 0); }
+    public AbsListView(Context c, AttributeSet attrs, int s, int r) {
+        super(c, attrs, s, r);
+        setClickable(true); setFocusableInTouchMode(true); setWillNotDraw(false); setAlwaysDrawnWithCacheEnabled(false); setScrollingCacheEnabled(true);
+        ViewConfiguration vc = ViewConfiguration.get(c);
+        mTouchSlop = vc.getScaledTouchSlop(); mMinVelocity = vc.getScaledMinimumFlingVelocity(); mMaxVelocity = vc.getScaledMaximumFlingVelocity();
+        mScroller = new OverScroller(c);
+        mEdgeGlowTop = new EdgeEffect(c); mEdgeGlowBottom = new EdgeEffect(c);
+        TypedArray a = c.obtainStyledAttributes(attrs, megler.S.AbsListView, s, r);
+        Drawable sel = null;
+        try { sel = a.getDrawable(megler.S.AbsListView_listSelector); } catch (RuntimeException e) {}
+        if (sel != null) setSelector(sel);
+        mDrawSelectorOnTop = a.getBoolean(megler.S.AbsListView_drawSelectorOnTop, false);
+        setStackFromBottom(a.getBoolean(megler.S.AbsListView_stackFromBottom, false));
+        setTranscriptMode(a.getInt(megler.S.AbsListView_transcriptMode, TRANSCRIPT_MODE_DISABLED));
+        setCacheColorHint(a.getColor(megler.S.AbsListView_cacheColorHint, 0));
+        setChoiceMode(a.getInt(megler.S.AbsListView_choiceMode, CHOICE_MODE_NONE));
+        mTextFilterEnabled = a.getBoolean(megler.S.AbsListView_textFilterEnabled, false);
+        a.recycle();
+    }
+    // ---- adapter
+    @Override public ListAdapter getAdapter() { return mAdapter; }
+    @Override public void setAdapter(ListAdapter adapter) {
+        if (mAdapter != null && mDataSetObserver != null) mAdapter.unregisterDataSetObserver(mDataSetObserver);
+        resetList();
+        mRecycler.clear();
+        mAdapter = adapter;
+        mOldSelectedPosition = INVALID_POSITION; mOldItemCount = mItemCount;
+        if (adapter != null) {
+            mItemCount = adapter.getCount();
+            mDataChanged = true;
+            mDataSetObserver = new AdapterDataSetObserver();
+            adapter.registerDataSetObserver(mDataSetObserver);
+            mRecycler.setViewTypeCount(adapter.getViewTypeCount());
+            if (adapter.hasStableIds() && mChoiceMode != CHOICE_MODE_NONE && mCheckedIdStates == null) mCheckedIdStates = new android.util.LongSparseArray<>();
+            int first = mStackFromBottom ? lookForSelectablePosition(mItemCount - 1, false) : lookForSelectablePosition(0, true);
+            setSelectedPositionInt(first);
+            setNextSelectedPositionInt(first);
+        } else mItemCount = 0;
+        if (mItemCount == 0) checkSelectionChanged();
+        if (mCheckStates != null) mCheckStates.clear();
+        if (mCheckedIdStates != null) mCheckedIdStates.clear();
+        checkFocus();
+        requestLayout();
+    }
+    /** Every row made anew by the adapter, where the list is: what an app asks for that has changed its rows without a word to the adapter. */
+    public void invalidateViews() { mDataChanged = true; requestLayout(); invalidate(); }
+    void resetList() {
+        removeAllViewsInLayout();
+        mFirstPosition = 0; mDataChanged = false; mNeedSync = false; mSyncTop = 0; mPending = null;
+        mOldSelectedPosition = INVALID_POSITION; mSelectedPosition = INVALID_POSITION; mNextSelectedPosition = INVALID_POSITION;
+        mSelectorPosition = INVALID_POSITION; mSelectorRect.setEmpty();
+        mResurrectToPosition = INVALID_POSITION; mSelectedTop = 0;
+        invalidate();
+    }
+    // ---- attributes
+    public void setSelector(int resID) { setSelector(getContext().getDrawable(resID)); }
+    public void setSelector(Drawable sel) { if (mSelector != null) { mSelector.setCallback(null); unscheduleDrawable(mSelector); } mSelector = sel; if (sel != null) sel.setCallback(this); invalidate(); }
+    public Drawable getSelector() { return mSelector; }
+    public void setDrawSelectorOnTop(boolean t) { mDrawSelectorOnTop = t; }
+    public boolean isDrawSelectorOnTop() { return mDrawSelectorOnTop; }
+    public void setStackFromBottom(boolean s) { if (mStackFromBottom != s) { mStackFromBottom = s; requestLayout(); } }
+    public boolean isStackFromBottom() { return mStackFromBottom; }
+    public void setTranscriptMode(int m) { mTranscriptMode = m; }
+    public int getTranscriptMode() { return mTranscriptMode; }
+    public void setCacheColorHint(int c) { mCacheColorHint = c; }
+    public int getCacheColorHint() { return mCacheColorHint; }
+    public void setScrollingCacheEnabled(boolean e) { mScrollingCacheEnabled = e; }
+    public boolean isScrollingCacheEnabled() { return mScrollingCacheEnabled; }
+    public void setTextFilterEnabled(boolean e) { mTextFilterEnabled = e; }
+    public boolean isTextFilterEnabled() { return mTextFilterEnabled; }
+    public void setFilterText(String t) { if (mAdapter instanceof Filterable) ((Filterable) mAdapter).getFilter().filter(t); }
+    public void clearTextFilter() { setFilterText(null); }
+    public boolean hasTextFilter() { return false; }
+    public CharSequence getTextFilter() { return null; }
+    public Filter getFilter() { return mAdapter instanceof Filterable ? ((Filterable) mAdapter).getFilter() : null; }
+    public void setFastScrollEnabled(boolean e) { mFastScrollEnabled = e; }
+    public boolean isFastScrollEnabled() { return mFastScrollEnabled; }
+    public void setFastScrollAlwaysVisible(boolean v) {}
+    public boolean isFastScrollAlwaysVisible() { return false; }
+    public void setFastScrollStyle(int s) {}
+    public void setSmoothScrollbarEnabled(boolean e) { mSmoothScrollbarEnabled = e; }
+    public boolean isSmoothScrollbarEnabled() { return mSmoothScrollbarEnabled; }
+    public void setOnScrollListener(OnScrollListener l) { mOnScrollListener = l; invokeOnItemScrollListener(); }
+    public void setRecyclerListener(RecyclerListener l) { mRecyclerListener = l; }
+    public void setFriction(float f) { mScroller.setFriction(f); }
+    private float mVelocityScale = 1;
+    public void setVelocityScale(float s) { mVelocityScale = s; }
+    public void setEdgeEffectColor(int c) { mEdgeGlowTop.setColor(c); mEdgeGlowBottom.setColor(c); }
+    public void setBottomEdgeEffectColor(int c) { mEdgeGlowBottom.setColor(c); }
+    public void setTopEdgeEffectColor(int c) { mEdgeGlowTop.setColor(c); }
+    public void setNestedScrollingEnabled(boolean e) {}
+    public void setRemoteViewsAdapter(android.content.Intent i) {}
+    public void deferNotifyDataSetChanged() {}
+    public void reclaimViews(List<View> views) { int n = getChildCount(); for (int i = 0; i < n; i++) views.add(getChildAt(i)); mRecycler.reclaimScrapViews(views); removeAllViewsInLayout(); }
+    public View getSelectedView() { return mItemCount > 0 && mSelectedPosition >= 0 ? getChildAt(mSelectedPosition - mFirstPosition) : null; }
+    public int getListPaddingTop() { return mListPadding.top; } public int getListPaddingBottom() { return mListPadding.bottom; } public int getListPaddingLeft() { return mListPadding.left; } public int getListPaddingRight() { return mListPadding.right; }
+    // ---- choice
+    public int getChoiceMode() { return mChoiceMode; }
+    public void setChoiceMode(int m) {
+        mChoiceMode = m;
+        if (mChoiceActionMode != null) { mChoiceActionMode.finish(); mChoiceActionMode = null; }
+        if (m != CHOICE_MODE_NONE) {
+            if (mCheckStates == null) mCheckStates = new SparseBooleanArray(0);
+            if (mCheckedIdStates == null && mAdapter != null && mAdapter.hasStableIds()) mCheckedIdStates = new android.util.LongSparseArray<>(0);
+            if (m == CHOICE_MODE_MULTIPLE_MODAL) { clearChoices(); setLongClickable(true); }
+        }
+    }
+    public void setMultiChoiceModeListener(MultiChoiceModeListener l) { if (mModalChoice == null) mModalChoice = new ModalChoice(); mModalChoice.app = l; }
+    /*
+     * The action mode of CHOICE_MODE_MULTIPLE_MODAL, as Android's MultiChoiceModeWrapper: the app's listener, with the list's own
+     * part -- no long presses while it goes on, over when nothing is chosen any more, and nothing chosen when it is over. A
+     * long press gave the app's long-click listener here and a click both chose the item and opened it.
+     */
+    private final class ModalChoice implements MultiChoiceModeListener {
+        MultiChoiceModeListener app;
+        @Override public boolean onCreateActionMode(ActionMode m, android.view.Menu menu) {
+            if (app == null || !app.onCreateActionMode(m, menu)) return false;
+            setLongClickable(false);
+            return true;
+        }
+        @Override public boolean onPrepareActionMode(ActionMode m, android.view.Menu menu) { return app.onPrepareActionMode(m, menu); }
+        @Override public boolean onActionItemClicked(ActionMode m, android.view.MenuItem item) { return app.onActionItemClicked(m, item); }
+        @Override public void onDestroyActionMode(ActionMode m) {
+            app.onDestroyActionMode(m);
+            mChoiceActionMode = null;
+            clearChoices();
+            mDataChanged = true;
+            requestLayout();
+            setLongClickable(true);
+        }
+        @Override public void onItemCheckedStateChanged(ActionMode m, int position, long id, boolean checked) {
+            app.onItemCheckedStateChanged(m, position, id, checked);
+            if (getCheckedItemCount() == 0) m.finish();
+        }
+    }
+    public int getCheckedItemCount() { return mCheckedItemCount; }
+    public boolean isItemChecked(int p) { return mChoiceMode != CHOICE_MODE_NONE && mCheckStates != null && mCheckStates.get(p); }
+    public int getCheckedItemPosition() { if (mChoiceMode == CHOICE_MODE_SINGLE && mCheckStates != null && mCheckStates.size() == 1) return mCheckStates.keyAt(0); return INVALID_POSITION; }
+    public SparseBooleanArray getCheckedItemPositions() { return mChoiceMode != CHOICE_MODE_NONE ? mCheckStates : null; }
+    public long[] getCheckedItemIds() {
+        if (mChoiceMode == CHOICE_MODE_NONE || mCheckedIdStates == null || mAdapter == null) return new long[0];
+        long[] ids = new long[mCheckedIdStates.size()]; for (int i = 0; i < ids.length; i++) ids[i] = mCheckedIdStates.keyAt(i); return ids;
+    }
+    public void clearChoices() { if (mCheckStates != null) mCheckStates.clear(); if (mCheckedIdStates != null) mCheckedIdStates.clear(); mCheckedItemCount = 0; updateOnScreenCheckedViews(); }
+    public void setItemChecked(int position, boolean value) {
+        if (mChoiceMode == CHOICE_MODE_NONE) return;
+        if (value && mChoiceMode == CHOICE_MODE_MULTIPLE_MODAL && mChoiceActionMode == null) {
+            if (mModalChoice == null || mModalChoice.app == null)
+                throw new IllegalStateException("AbsListView: attempted to start selection mode for CHOICE_MODE_MULTIPLE_MODAL but no choice mode callback was supplied. Call setMultiChoiceModeListener to set a callback.");
+            mChoiceActionMode = startActionMode(mModalChoice);
+        }
+        if (mChoiceMode == CHOICE_MODE_MULTIPLE || mChoiceMode == CHOICE_MODE_MULTIPLE_MODAL) {
+            boolean old = mCheckStates.get(position);
+            mCheckStates.put(position, value);
+            if (mCheckedIdStates != null && mAdapter.hasStableIds()) { if (value) mCheckedIdStates.put(mAdapter.getItemId(position), position); else mCheckedIdStates.delete(mAdapter.getItemId(position)); }
+            if (old != value) mCheckedItemCount += value ? 1 : -1;
+            if (mChoiceActionMode != null) mModalChoice.onItemCheckedStateChanged(mChoiceActionMode, position, mAdapter.getItemId(position), value);
+        } else {
+            boolean updateIds = mCheckedIdStates != null && mAdapter.hasStableIds();
+            if (value || isItemChecked(position)) { mCheckStates.clear(); if (updateIds) mCheckedIdStates.clear(); }
+            if (value) { mCheckStates.put(position, true); if (updateIds) mCheckedIdStates.put(mAdapter.getItemId(position), position); mCheckedItemCount = 1; }
+            else if (mCheckStates.size() == 0 || !mCheckStates.valueAt(0)) mCheckedItemCount = 0;
+        }
+        if (!mInLayout && !mBlockLayoutRequests) updateOnScreenCheckedViews();
+    }
+    void updateOnScreenCheckedViews() {
+        final int count = getChildCount();
+        for (int i = 0; i < count; i++) {
+            final View child = getChildAt(i);
+            final int position = mFirstPosition + i;
+            if (child instanceof Checkable) ((Checkable) child).setChecked(mCheckStates != null && mCheckStates.get(position));
+            else child.setActivated(mCheckStates != null && mCheckStates.get(position));
+        }
+    }
+    @Override public boolean performItemClick(View view, int position, long id) {
+        boolean handled = false, dispatchItemClick = true;
+        if (mChoiceMode != CHOICE_MODE_NONE) {
+            handled = true;
+            boolean checkedStateChanged = false;
+            /* (A click chooses only while the action mode is on, and then opens nothing.) */
+            if (mChoiceMode == CHOICE_MODE_MULTIPLE || mChoiceMode == CHOICE_MODE_MULTIPLE_MODAL && mChoiceActionMode != null) { dispatchItemClick = mChoiceActionMode == null; boolean checked = !mCheckStates.get(position, false); setItemChecked(position, checked); checkedStateChanged = true; }
+            else if (mChoiceMode == CHOICE_MODE_SINGLE) { boolean checked = !mCheckStates.get(position, false); if (checked) { setItemChecked(position, true); checkedStateChanged = true; } }
+            if (checkedStateChanged) updateOnScreenCheckedViews();
+        }
+        if (dispatchItemClick) handled |= super.performItemClick(view, position, id);
+        return handled;
+    }
+    boolean performLongPress(final View child, final int longPressPosition, final long longPressId) { return performLongPress(child, longPressPosition, longPressId, Float.NaN, Float.NaN); }
+    boolean performLongPress(final View child, final int longPressPosition, final long longPressId, float x, float y) {
+        if (mChoiceMode == CHOICE_MODE_MULTIPLE_MODAL) {
+            if (mChoiceActionMode == null && mModalChoice != null && (mChoiceActionMode = startActionMode(mModalChoice)) != null) {
+                setItemChecked(longPressPosition, true);
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
+            return true;
+        }
+        boolean handled = false;
+        if (mOnItemLongClickListener != null) handled = mOnItemLongClickListener.onItemLongClick(this, child, longPressPosition, longPressId);
+        if (!handled) {
+            mContextMenuInfo = createContextMenuInfo(child, longPressPosition, longPressId);
+            handled = Float.isNaN(x) || Float.isNaN(y) ? super.showContextMenuForChild(this) : super.showContextMenuForChild(this, x, y);
+        }
+        if (handled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        return handled;
+    }
+    /* The list's context menu: of the row that was pressed, which its listeners find in the menu's info. Something in a row that is pressed itself is that
+       row's too, and the list's own listener for a long press is asked first. */
+    private android.view.ContextMenu.ContextMenuInfo mContextMenuInfo;
+    android.view.ContextMenu.ContextMenuInfo createContextMenuInfo(View view, int position, long id) { return new AdapterContextMenuInfo(view, position, id); }
+    @Override protected android.view.ContextMenu.ContextMenuInfo getContextMenuInfo() { return mContextMenuInfo; }
+    @Override public boolean showContextMenu() { return rowsMenu(0, 0, false); }
+    @Override public boolean showContextMenu(float x, float y) { return rowsMenu(x, y, true); }
+    private boolean rowsMenu(float x, float y, boolean placed) {
+        final int position = pointToPosition((int) x, (int) y);
+        final View child = position == INVALID_POSITION ? null : getChildAt(position - mFirstPosition);
+        if (child == null) return placed ? super.showContextMenu(x, y) : super.showContextMenu();
+        mContextMenuInfo = createContextMenuInfo(child, position, mAdapter.getItemId(position));
+        return placed ? super.showContextMenuForChild(this, x, y) : super.showContextMenuForChild(this);
+    }
+    @Override public boolean showContextMenuForChild(View from) { return !isShowingContextMenuWithCoords() && menuFor(from, 0, 0, false); }
+    @Override public boolean showContextMenuForChild(View from, float x, float y) { return menuFor(from, x, y, true); }
+    private boolean menuFor(View from, float x, float y, boolean placed) {
+        final int position = getPositionForView(from);
+        if (position < 0 || mAdapter == null) return false;
+        final long id = mAdapter.getItemId(position);
+        if (mOnItemLongClickListener != null && mOnItemLongClickListener.onItemLongClick(this, from, position, id)) return true;
+        mContextMenuInfo = createContextMenuInfo(getChildAt(position - mFirstPosition), position, id);
+        return placed ? super.showContextMenuForChild(from, x, y) : super.showContextMenuForChild(from);
+    }
+    private final Rect mTouchFrame = new Rect();
+    /* Views of the app's own that say there is more above and below, there as long as there is. */
+    private View mScrollUp, mScrollDown;
+    public void setScrollIndicators(View up, View down) { mScrollUp = up; mScrollDown = down; moreIsSaid(); }
+    private void moreIsSaid() {
+        if (mScrollUp != null) mScrollUp.setVisibility(canScrollList(-1) ? VISIBLE : INVISIBLE);
+        if (mScrollDown != null) mScrollDown.setVisibility(canScrollList(1) ? VISIBLE : INVISIBLE);
+    }
+    /** The row at a place of the list, INVALID_POSITION between them. */
+    public int pointToPosition(int x, int y) {
+        for (int i = getChildCount() - 1; i >= 0; i--) {
+            final View child = getChildAt(i);
+            if (child.getVisibility() != VISIBLE) continue;
+            child.getHitRect(mTouchFrame);
+            if (mTouchFrame.contains(x, y)) return mFirstPosition + i;
+        }
+        return INVALID_POSITION;
+    }
+    public long pointToRowId(int x, int y) { final int at = pointToPosition(x, y); return at >= 0 ? mAdapter.getItemId(at) : INVALID_ROW_ID; }
+    // ---- layout
+    @Override protected void onMeasure(int ws, int hs) {
+        if (mSelector == null) useDefaultSelector();
+        final Rect listPadding = mListPadding;
+        listPadding.left = mPaddingLeft; listPadding.top = mPaddingTop; listPadding.right = mPaddingRight; listPadding.bottom = mPaddingBottom;
+        if (mTranscriptMode == TRANSCRIPT_MODE_NORMAL) {
+            final int childCount = getChildCount(), listBottom = getHeight() - getPaddingBottom();
+            final View lastChild = getChildAt(childCount - 1);
+            mForceTranscriptScroll = mFirstPosition + childCount >= mOldItemCount && (lastChild == null || lastChild.getBottom() <= listBottom);
+        }
+    }
+    boolean mForceTranscriptScroll;
+    private void useDefaultSelector() {
+        android.util.TypedValue v = new android.util.TypedValue();
+        try { if (getContext().getTheme().resolveAttribute(android.R.attr.selectableItemBackground, v, true) && v.resourceId != 0) setSelector(getContext().getDrawable(v.resourceId)); } catch (RuntimeException e) {}
+        if (mSelector == null) setSelector(new android.graphics.drawable.ColorDrawable(0));
+    }
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        mInLayout = true;
+        final int childCount = getChildCount();
+        if (changed) for (int i = 0; i < childCount; i++) getChildAt(i).forceLayout();
+        layoutRows();
+        mInLayout = false;
+        final Runnable after = mAfterLayout;
+        mAfterLayout = null;
+        if (after != null) post(after);
+    }
+    // Megler: the rows on the screen are kept for the positions they show while the data is unchanged (see the top of the file)
+    void layoutRows() {
+        mMeglerLayoutPass = true;
+        try { layoutChildren(); } finally { mMeglerLayoutPass = false; meglerScrapActiveViews(); }
+    }
+    /** Megler: while layoutChildren runs from onLayout. */
+    private boolean mMeglerLayoutPass;
+    /** Megler: Android's RecycleBin.mActiveViews: the rows layoutChildren took off the screen, by position, to be put back as they are. */
+    private final android.util.SparseArray<View> mMeglerActiveViews = new android.util.SparseArray<>();
+    /** A row taken off by layoutChildren that the same pass did not put back: to the scrap heap, and out of the window, as the leftover scrap is. */
+    private void meglerScrapActiveViews() {
+        for (int i = 0; i < mMeglerActiveViews.size(); i++) {
+            View v = mMeglerActiveViews.valueAt(i);
+            mRecycler.addScrapView(v, mMeglerActiveViews.keyAt(i));
+            if (v.getParent() == null && v.isAttachedToWindow()) v.meglerDetach();
+        }
+        mMeglerActiveViews.clear();
+    }
+    @Override public void requestLayout() { if (!mBlockLayoutRequests && !mInLayout) super.requestLayout(); }
+    /** Lay the visible items out again from the data (subclasses). */
+    protected void layoutChildren() {}
+    abstract void fillGap(boolean down);
+    /** Items per row: scrolling drops whole rows only. */
+    int rowAlign() { return 1; }
+    abstract int findMotionRow(int y);
+    /*
+     * What it keeps with the page's state: the row at its top and where that is, or the marked one, and which are checked. Given back once it has rows,
+     * which may come later than the state; lost with another adapter, as on Android. (A list was at its top again, none of its rows checked, when a page
+     * was come back to.)
+     */
+    static class SavedState extends BaseSavedState {
+        long selectedId, firstId;
+        int viewTop, position, height, checkedItemCount;
+        boolean inActionMode;
+        SparseBooleanArray checkState;
+        android.util.LongSparseArray<Integer> checkIdState;
+        SavedState(android.os.Parcelable s) { super(s); }
+        SavedState(android.os.Parcel in) {
+            super(in);
+            selectedId = in.readLong();
+            firstId = in.readLong();
+            viewTop = in.readInt();
+            position = in.readInt();
+            height = in.readInt();
+            inActionMode = in.readInt() != 0;
+            checkedItemCount = in.readInt();
+            checkState = in.readSparseBooleanArray();
+            final int n = in.readInt();
+            if (n > 0) { checkIdState = new android.util.LongSparseArray<>(); for (int i = 0; i < n; i++) { final long id = in.readLong(); checkIdState.put(id, in.readInt()); } }
+        }
+        @Override public void writeToParcel(android.os.Parcel out, int flags) {
+            super.writeToParcel(out, flags);
+            out.writeLong(selectedId);
+            out.writeLong(firstId);
+            out.writeInt(viewTop);
+            out.writeInt(position);
+            out.writeInt(height);
+            out.writeInt(inActionMode ? 1 : 0);
+            out.writeInt(checkedItemCount);
+            out.writeSparseBooleanArray(checkState);
+            final int n = checkIdState != null ? checkIdState.size() : 0;
+            out.writeInt(n);
+            for (int i = 0; i < n; i++) { out.writeLong(checkIdState.keyAt(i)); out.writeInt(checkIdState.valueAt(i)); }
+        }
+        public static final android.os.Parcelable.Creator<SavedState> CREATOR = new android.os.Parcelable.Creator<SavedState>() {
+            @Override public SavedState createFromParcel(android.os.Parcel in) { return new SavedState(in); }
+            @Override public SavedState[] newArray(int n) { return new SavedState[n]; }
+        };
+    }
+    private SavedState mPending;
+    @Override public android.os.Parcelable onSaveInstanceState() {
+        final SavedState s = new SavedState(super.onSaveInstanceState());
+        final SavedState p = mPending;
+        /* (Not given back yet: kept as it was.) */
+        if (p != null) {
+            s.selectedId = p.selectedId; s.firstId = p.firstId; s.viewTop = p.viewTop; s.position = p.position; s.height = p.height;
+            s.inActionMode = p.inActionMode; s.checkedItemCount = p.checkedItemCount; s.checkState = p.checkState; s.checkIdState = p.checkIdState;
+            return s;
+        }
+        s.selectedId = getSelectedItemId();
+        s.height = getHeight();
+        s.firstId = INVALID_POSITION;
+        if (s.selectedId >= 0) {
+            final View row = getSelectedView();
+            s.viewTop = row != null ? row.getTop() : 0;
+            s.position = getSelectedItemPosition();
+        } else if (getChildCount() > 0 && mItemCount > 0 && mFirstPosition > 0) {
+            s.viewTop = getChildAt(0).getTop();
+            s.position = Math.min(mFirstPosition, mItemCount - 1);
+            s.firstId = mAdapter.getItemId(s.position);
+        }
+        s.inActionMode = mChoiceMode == CHOICE_MODE_MULTIPLE_MODAL && mChoiceActionMode != null;
+        if (mCheckStates != null) s.checkState = mCheckStates.clone();
+        if (mCheckedIdStates != null) s.checkIdState = mCheckedIdStates.clone();
+        s.checkedItemCount = mCheckedItemCount;
+        return s;
+    }
+    @Override public void onRestoreInstanceState(android.os.Parcelable state) {
+        if (!(state instanceof SavedState)) { super.onRestoreInstanceState(state); return; }
+        final SavedState s = (SavedState) state;
+        super.onRestoreInstanceState(s.getSuperState());
+        mDataChanged = true;
+        if (s.selectedId >= 0 || s.firstId >= 0) mPending = s;
+        if (s.checkState != null) mCheckStates = s.checkState;
+        if (s.checkIdState != null) mCheckedIdStates = s.checkIdState;
+        mCheckedItemCount = s.checkedItemCount;
+        if (s.inActionMode && mChoiceMode == CHOICE_MODE_MULTIPLE_MODAL && mModalChoice != null) mChoiceActionMode = startActionMode(mModalChoice);
+        requestLayout();
+    }
+    private void giveBack() {
+        final SavedState s = mPending;
+        mPending = null;
+        final int at = Math.max(0, Math.min(s.position, mItemCount - 1));
+        if (s.selectedId >= 0 && !isInTouchMode()) setNextSelectedPositionInt(at);
+        /* (The row as far down as it was, if there is as much room as there was.) */
+        if (s.selectedId < 0 || s.height == getHeight()) setSelectionFromTopMegler(at, s.viewTop - mListPadding.top); else setSelectionFromTopMegler(at, 0);
+    }
+    void handleDataChanged() {
+        int count = mItemCount;
+        if (count > 0) {
+            if (mPending != null) giveBack();
+            if (mTranscriptMode == TRANSCRIPT_MODE_ALWAYS_SCROLL || (mTranscriptMode == TRANSCRIPT_MODE_NORMAL && mForceTranscriptScroll && mOldItemCount < count)) { mFirstPosition = Integer.MAX_VALUE; mNeedSync = false; mScrollToEnd = true; return; }
+            if (mFirstPosition >= count) mFirstPosition = Math.max(0, count - 1);
+            if (mSelectedPosition >= count) mSelectedPosition = count - 1;
+            if (mNextSelectedPosition >= count) setNextSelectedPositionInt(count - 1);
+            if (!isInTouchMode()) {
+                int at = Math.max(0, mNextSelectedPosition), to = lookForSelectablePosition(at, true);
+                setNextSelectedPositionInt(to >= 0 ? to : lookForSelectablePosition(at, false));
+            }
+        } else { mFirstPosition = 0; mSelectedPosition = mNextSelectedPosition = INVALID_POSITION; }
+        if (mCheckStates != null && mCheckStates.size() > 0) { for (int i = mCheckStates.size() - 1; i >= 0; i--) if (mCheckStates.keyAt(i) >= count) mCheckStates.delete(mCheckStates.keyAt(i)); }
+    }
+    boolean mScrollToEnd;
+    /** Get (or make) the view for a position, from the recycler when one of its type is waiting. */
+    View obtainView(int position, boolean[] outMetadata) {
+        outMetadata[0] = false;
+        if (mMeglerLayoutPass && !mDataChanged) {
+            // Megler: the row this position had before the layout, as it is: the adapter is not asked again (Android's getActiveView)
+            View active = mMeglerActiveViews.get(position);
+            if (active != null) {
+                mMeglerActiveViews.remove(position);
+                if (active.getLayoutParams() instanceof LayoutParams) ((LayoutParams) active.getLayoutParams()).scrappedFromPosition = position;
+                outMetadata[0] = true;
+                return active;
+            }
+        }
+        final View scrapView = mRecycler.getScrapView(position);
+        final View child = mAdapter.getView(position, scrapView, this);
+        if (scrapView != null) { if (child != scrapView) mRecycler.addScrapView(scrapView, position); else outMetadata[0] = true; }
+        setItemViewLayoutParams(child, position);
+        return child;
+    }
+    private void setItemViewLayoutParams(View child, int position) {
+        final ViewGroup.LayoutParams vlp = child.getLayoutParams();
+        LayoutParams lp;
+        if (vlp == null) lp = (LayoutParams) generateDefaultLayoutParams();
+        else if (!checkLayoutParams(vlp)) lp = (LayoutParams) generateLayoutParams(vlp);
+        else lp = (LayoutParams) vlp;
+        lp.viewType = mAdapter.getItemViewType(position);
+        if (mAdapter.hasStableIds()) lp.itemId = mAdapter.getItemId(position);
+        if (lp != vlp) child.setLayoutParams(lp);
+    }
+    void setupChildChecked(View child, int position) {
+        if (mChoiceMode != CHOICE_MODE_NONE && mCheckStates != null) { if (child instanceof Checkable) ((Checkable) child).setChecked(mCheckStates.get(position)); else child.setActivated(mCheckStates.get(position)); }
+    }
+    /* A row shown for another position than before: its drawables are at once what its state says (a new one's are as it is attached). */
+    static void meglerJump(View child, boolean used, int position) {
+        if (used && ((LayoutParams) child.getLayoutParams()).scrappedFromPosition != position) child.jumpDrawablesToCurrentState();
+    }
+    @Override protected ViewGroup.LayoutParams generateDefaultLayoutParams() { return new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0); }
+    @Override protected ViewGroup.LayoutParams generateLayoutParams(ViewGroup.LayoutParams p) { return new LayoutParams(p); }
+    @Override public LayoutParams generateLayoutParams(AttributeSet a) { return new AbsListView.LayoutParams(getContext(), a); }
+    @Override protected boolean checkLayoutParams(ViewGroup.LayoutParams p) { return p instanceof AbsListView.LayoutParams; }
+    // ---- scrolling
+    private void reportScrollStateChange(int s) { if (s != mLastScrollState && mOnScrollListener != null) { mLastScrollState = s; mOnScrollListener.onScrollStateChanged(this, s); } else mLastScrollState = s; }
+    void invokeOnItemScrollListener() { if (mOnScrollListener != null) mOnScrollListener.onScroll(this, mFirstPosition, getChildCount(), mItemCount); onScrollChanged(0, 0, 0, 0); if (mScrollUp != null || mScrollDown != null) moreIsSaid(); }
+    /** Move the items by deltaY; returns true when an end was hit. */
+    boolean trackMotionScroll(int deltaY, int incrementalDeltaY) {
+        final int childCount = getChildCount();
+        if (childCount == 0) return true;
+        final int firstTop = getChildAt(0).getTop(), lastBottom = getChildAt(childCount - 1).getBottom();
+        final Rect listPadding = mListPadding;
+        final int spaceAbove = listPadding.top - firstTop, end = getHeight() - listPadding.bottom, spaceBelow = lastBottom - end;
+        final int height = getHeight() - mPaddingBottom - mPaddingTop;
+        if (incrementalDeltaY < 0) incrementalDeltaY = Math.max(-(height - 1), incrementalDeltaY); else incrementalDeltaY = Math.min(height - 1, incrementalDeltaY);
+        final int firstPosition = mFirstPosition;
+        final boolean cannotScrollDown = firstPosition == 0 && firstTop >= listPadding.top && incrementalDeltaY >= 0;
+        final boolean cannotScrollUp = firstPosition + childCount == mItemCount && lastBottom <= end && incrementalDeltaY <= 0;
+        if (cannotScrollDown || cannotScrollUp) return incrementalDeltaY != 0;
+        // clamp so the ends stop at the padding
+        if (incrementalDeltaY > 0 && firstPosition == 0) incrementalDeltaY = Math.min(incrementalDeltaY, spaceAbove);
+        if (incrementalDeltaY < 0 && firstPosition + childCount == mItemCount) incrementalDeltaY = Math.max(incrementalDeltaY, -spaceBelow);
+        final boolean down = incrementalDeltaY < 0;
+        int start = 0, count = 0;
+        if (down) {
+            int top = -incrementalDeltaY + listPadding.top;
+            for (int i = 0; i < childCount; i++) { final View child = getChildAt(i); if (child.getBottom() >= top) break; count++; }
+            count -= count % rowAlign();
+            for (int i = 0; i < count; i++) mRecycler.addScrapView(getChildAt(i), firstPosition + i);
+        } else {
+            int bottom = getHeight() - incrementalDeltaY - listPadding.bottom;
+            for (int i = childCount - 1; i >= 0; i--) { final View child = getChildAt(i); if (child.getTop() <= bottom) break; start = i; count++; mRecycler.addScrapView(child, firstPosition + i); }
+        }
+        mBlockLayoutRequests = true;
+        if (count > 0) { detachViewsFromParent(start, count); mRecycler.removeSkippedScrap(); }
+        offsetChildrenTopAndBottom(incrementalDeltaY);
+        if (down) mFirstPosition += count;
+        final int absIncrementalDeltaY = Math.abs(incrementalDeltaY);
+        if (spaceAbove < absIncrementalDeltaY || spaceBelow < absIncrementalDeltaY) fillGap(down);
+        /*
+         * Megler: a step that brought the first row in (or the last) from beyond the list's edge carried it past the padding --
+         * fillGap lays a row where the rows next to it end, and the clamp above knew only the rows there before the step --
+         * so the rows go back to the edge and the other end is filled again, as Android's correctTooHigh and correctTooLow do.
+         * A drag of the demos list up and back stopped with its first row 20 pixels below the top, a gap above it, when
+         * its moves came batched (package 667): one step spanned the edge.
+         */
+        final int nowCount = getChildCount();
+        if (nowCount > 0 && !down && mFirstPosition == 0) {
+            final int gap = getChildAt(0).getTop() - listPadding.top;
+            if (gap > 0) { offsetChildrenTopAndBottom(-gap); fillGap(true); }
+        } else if (nowCount > 0 && down && mFirstPosition + nowCount == mItemCount) {
+            final int gap = end - getChildAt(nowCount - 1).getBottom();
+            final int room = mFirstPosition > 0 ? gap : Math.min(gap, listPadding.top - getChildAt(0).getTop());
+            if (gap > 0 && room > 0) { offsetChildrenTopAndBottom(room); fillGap(false); }
+        }
+        mRecycler.fullyDetachScrapViews();
+        mBlockLayoutRequests = false;
+        if (mSelectorPosition != INVALID_POSITION) { View s = getChildAt(mSelectorPosition - mFirstPosition); if (s != null) positionSelector(s); else mSelectorRect.setEmpty(); }
+        invokeOnItemScrollListener();
+        if (!awakenScrollBars()) invalidate();
+        return false;
+    }
+    void offsetChildrenTopAndBottom(int offset) { final int count = getChildCount(); for (int i = 0; i < count; i++) getChildAt(i).offsetTopAndBottom(offset); }
+    @Override protected void detachViewsFromParent(int start, int count) { for (int i = start + count - 1; i >= start; i--) { View v = getChildAt(i); detachViewFromParent(i); if (v.isAttachedToWindow()) v.meglerDetach(); } }
+    public void scrollListBy(int y) { trackMotionScroll(-y, -y); }
+    public boolean canScrollList(int direction) {
+        final int childCount = getChildCount();
+        if (childCount == 0) return false;
+        final int firstPosition = mFirstPosition;
+        final Rect listPadding = mListPadding;
+        if (direction > 0) { final int lastBottom = getChildAt(childCount - 1).getBottom(); return firstPosition + childCount < mItemCount || lastBottom > getHeight() - listPadding.bottom; }
+        final int firstTop = getChildAt(0).getTop();
+        return firstPosition > 0 || firstTop < listPadding.top;
+    }
+    @Override public boolean canScrollVertically(int direction) { return canScrollList(direction); }
+    public void smoothScrollBy(int distance, int duration) { startFling(0); mScroller.startScroll(0, 0, 0, distance, duration); mFlingLastY = 0; mTouchMode = TOUCH_MODE_FLING; postOnAnimation(mFlingRunnable); }
+    /**
+     * To a row, over some frames: until all of it is seen, or its top is so far under the list's, `bound` (another row) staying in sight. Rows far off come by
+     * on the way as fast as that takes, those between beyond a few screens left out. (A row that was not on the screen was there at once.) After a change of
+     * the data, once the list has its rows again.
+     */
+    public void smoothScrollToPosition(int position) { towards(position, NEAREST, INVALID_POSITION, 200); }
+    public void smoothScrollToPosition(int position, int bound) { towards(position, NEAREST, bound, 200); }
+    public void smoothScrollToPositionFromTop(int position, int offset) { towards(position, offset, INVALID_POSITION, 200); }
+    public void smoothScrollToPositionFromTop(int position, int offset, int duration) { towards(position, offset, INVALID_POSITION, duration); }
+    private static final int NEAREST = Integer.MIN_VALUE;
+    private Runnable mTowards, mAfterLayout;
+    private void towards(int position, int offset, int bound, int time) {
+        if (mTowards != null) { removeCallbacks(mTowards); mTowards = null; }
+        mAfterLayout = null;
+        if (mAdapter == null) return;
+        if (mDataChanged || isLayoutRequested()) { mAfterLayout = () -> towards(position, offset, bound, time); return; }
+        if (getChildCount() == 0) return;
+        final int to = Math.max(0, Math.min(mItemCount - 1, position)), seen = getChildCount(), last = mFirstPosition + seen - 1;
+        final int near = bound != INVALID_POSITION ? to : to < mFirstPosition - 3 * seen ? to + 2 * seen : to > last + 3 * seen ? to - 3 * seen : to;
+        if (near == to) { step(to, offset, bound, time); return; }
+        setSelectionFromTopMegler(near, 0);
+        mAfterLayout = () -> towards(to, offset, bound, time);
+    }
+    private void step(int position, int offset, int bound, int time) {
+        mTowards = null;
+        final int count = getChildCount(), top = mListPadding.top, bottom = getHeight() - mListPadding.bottom;
+        if (count == 0 || mDataChanged) return;
+        final View row = getChildAt(position - mFirstPosition);
+        /* (Not there yet: on by most of a screen, and look again.) */
+        final int page = Math.max(1, (bottom - top) * 3 / 4);
+        int by = row == null ? position < mFirstPosition ? -page : page : offset != NEAREST ? row.getTop() - top - offset
+                 : row.getTop() < top ? row.getTop() - top : row.getBottom() > bottom ? Math.min(row.getBottom() - bottom, row.getTop() - top) : 0;
+        final View kept = bound == INVALID_POSITION ? null : getChildAt(bound - mFirstPosition);
+        if (kept != null) by = by > 0 ? Math.min(by, Math.max(0, kept.getTop() - top)) : Math.max(by, Math.min(0, kept.getBottom() - bottom));
+        if (by == 0) return;
+        if (row != null) smoothScrollBy(by, time);
+        else if (!trackMotionScroll(-by, -by)) postOnAnimation(mTowards = () -> step(position, offset, bound, time));
+    }
+    /* The next layout moves the list to a position, its row y pixels under the top. Until then the rows there keep the positions they show. */
+    void setSelectionFromTopMegler(int position, int y) { if (mAdapter == null || position < 0) return; mSyncPosition = position; mSyncTop = y; mNeedSync = true; requestLayout(); }
+    /* Where that row's top is to be, for the layout that does it: the first one's is the list's at the lowest. */
+    int meglerSync(int first) { mNeedSync = false; return mListPadding.top + (first > 0 ? mSyncTop : Math.min(0, mSyncTop)); }
+    private int mFlingLastY;
+    private final Runnable mFlingRunnable = new Runnable() {
+        @Override public void run() {
+            if (mTouchMode != TOUCH_MODE_FLING) return;
+            if (mItemCount == 0 || getChildCount() == 0) { endFling(); return; }
+            boolean more = mScroller.computeScrollOffset();
+            final int y = mScroller.getCurrY();
+            int delta = mFlingLastY - y;
+            boolean atEdge = delta != 0 && trackMotionScroll(delta, delta);
+            if (atEdge) { int v = (int) mScroller.getCurrVelocity(); if (delta > 0) mEdgeGlowTop.onAbsorb(v); else mEdgeGlowBottom.onAbsorb(v); invalidate(); endFling(); return; }
+            if (more) { mFlingLastY = y; postOnAnimation(this); }
+            else endFling();
+        }
+    };
+    private void startFling(int velocity) { removeCallbacks(mFlingRunnable); mTouchMode = TOUCH_MODE_FLING; mFlingLastY = 0; reportScrollStateChange(OnScrollListener.SCROLL_STATE_FLING); }
+    private void endFling() { mTouchMode = TOUCH_MODE_REST; removeCallbacks(mFlingRunnable); mScroller.abortAnimation(); reportScrollStateChange(OnScrollListener.SCROLL_STATE_IDLE); }
+    public void fling(int velocityY) { startFling(velocityY); mScroller.fling(0, 0, 0, velocityY, 0, 0, Integer.MIN_VALUE, Integer.MAX_VALUE); postOnAnimation(mFlingRunnable); }
+    // ---- touch
+    @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
+        final int action = ev.getActionMasked();
+        switch (action) {
+        case MotionEvent.ACTION_DOWN: {
+            int touchMode = mTouchMode;
+            mMotionX = ev.getX(); mMotionY = mLastY = ev.getY(); mActivePointerId = ev.getPointerId(0);
+            if (mVelocityTracker == null) mVelocityTracker = VelocityTracker.obtain(); else mVelocityTracker.clear();
+            mVelocityTracker.addMovement(ev);
+            if (touchMode == TOUCH_MODE_FLING) { endFling(); mTouchMode = TOUCH_MODE_SCROLL; return true; }
+            int motionPosition = findMotionRow((int) mMotionY);
+            if (motionPosition >= 0) { mMotionPosition = motionPosition; mTouchMode = TOUCH_MODE_DOWN; }
+            break;
+        }
+        case MotionEvent.ACTION_MOVE:
+            if (mTouchMode == TOUCH_MODE_DOWN || mTouchMode == TOUCH_MODE_TAP || mTouchMode == TOUCH_MODE_DONE_WAITING) {
+                int idx = ev.findPointerIndex(mActivePointerId); if (idx < 0) idx = 0;
+                float y = ev.getY(idx);
+                if (mVelocityTracker != null) mVelocityTracker.addMovement(ev);
+                if (startScrollIfNeeded(y)) return true;
+            }
+            break;
+        case MotionEvent.ACTION_CANCEL: case MotionEvent.ACTION_UP:
+            // The row under the pointer keeps its pressed state: a row of its own that is clickable (one with an OnClickListener)
+            // has this event after this, and clicks only if still pressed. Android's list does not touch it here either.
+            mTouchMode = TOUCH_MODE_REST; mActivePointerId = -1; recycleVelocityTracker(); break;
+        }
+        return false;
+    }
+    private void recycleVelocityTracker() { if (mVelocityTracker != null) { mVelocityTracker.recycle(); mVelocityTracker = null; } }
+    private boolean startScrollIfNeeded(float y) {
+        final float deltaY = y - mMotionY;
+        if (Math.abs(deltaY) > mTouchSlop) {
+            clearPressed();
+            mTouchMode = TOUCH_MODE_SCROLL;
+            /*
+             * Megler: what lies past the slop scrolls with this move, as Android's scrollIfNeeded has it. The whole move was
+             * left out, however long: moves come batched, one event a frame, and a quick finger on a busy phone goes a hundred
+             * pixels in the first -- the list stayed that far behind it, and a drag up and back did not end where it began
+             * (the demos test's thirty moves at once: 32 pixels off, when the way up came as two events and the way back as one).
+             */
+            mLastY = mMotionY + (deltaY > 0 ? mTouchSlop : -mTouchSlop);
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+            reportScrollStateChange(OnScrollListener.SCROLL_STATE_TOUCH_SCROLL);
+            dragTo(y);
+            return true;
+        }
+        return false;
+    }
+    /** The rows after the finger at `y`, by whole pixels: the rest of one stays for the next move (it was lost, up to a pixel a move). */
+    private void dragTo(float y) {
+        final int incremental = (int) (y - mLastY);
+        if (incremental == 0) return;
+        if (trackMotionScroll((int) (y - mMotionY), incremental)) {
+            if (incremental > 0) mEdgeGlowTop.onPull(incremental / (float) getHeight()); else mEdgeGlowBottom.onPull(-incremental / (float) getHeight());
+            invalidate();
+        }
+        mLastY += incremental;
+    }
+    private void clearPressed() {
+        removeCallbacks(mPendingCheckForTap); removeCallbacks(mPendingCheckForLongPress);
+        setPressed(false);
+        View c = getChildAt(mMotionPosition - mFirstPosition);
+        if (c != null) c.setPressed(false);
+        /* (The selector stays where it is, with nothing to show or to fade away there: a ripple goes on for a while.) */
+        if (mSelector != null) mSelector.setState(StateSet_NOTHING);
+        invalidate();
+    }
+    private static final int[] StateSet_NOTHING = new int[0];
+    void positionSelector(View sel) { mSelectorRect.set(sel.getLeft(), sel.getTop(), sel.getRight(), sel.getBottom()); if (sel instanceof SelectionBoundsAdjuster) ((SelectionBoundsAdjuster) sel).adjustListItemSelectionBounds(mSelectorRect); if (mSelector != null) mSelector.setBounds(mSelectorRect); }
+    /** A mouse's wheel scrolls the list (Megler: as Android's AbsListView, its vertical scroll factor a notch). */
+    @Override public boolean onGenericMotionEvent(MotionEvent ev) {
+        if (ev.getAction() == MotionEvent.ACTION_SCROLL && ev.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
+            final int delta = Math.round(ev.getAxisValue(MotionEvent.AXIS_VSCROLL) * ViewConfiguration.get(getContext()).getScaledVerticalScrollFactor());
+            if (delta != 0 && !trackMotionScroll(delta, delta)) return true;
+        }
+        return super.onGenericMotionEvent(ev);
+    }
+    @Override public boolean onTouchEvent(MotionEvent ev) {
+        if (!isEnabled()) return isClickable() || isLongClickable();
+        if (mVelocityTracker == null) mVelocityTracker = VelocityTracker.obtain();
+        mVelocityTracker.addMovement(ev);
+        final int action = ev.getActionMasked();
+        switch (action) {
+        case MotionEvent.ACTION_DOWN: {
+            mActivePointerId = ev.getPointerId(0);
+            mMotionX = ev.getX(); mMotionY = mLastY = ev.getY();
+            if (mTouchMode == TOUCH_MODE_FLING) { endFling(); mTouchMode = TOUCH_MODE_SCROLL; break; }
+            if (mTouchMode == TOUCH_MODE_SCROLL) break;
+            final int motionPosition = findMotionRow((int) mMotionY);
+            if (!mDataChanged && motionPosition >= 0 && mAdapter != null && mAdapter.isEnabled(motionPosition)) {
+                mTouchMode = TOUCH_MODE_DOWN; mMotionPosition = motionPosition; mLongPressed = false;
+                if (mPendingCheckForTap == null) mPendingCheckForTap = this::checkForTap;
+                postDelayed(mPendingCheckForTap, ViewConfiguration.getTapTimeout());
+            } else { mTouchMode = TOUCH_MODE_DOWN; mMotionPosition = INVALID_POSITION; }
+            break;
+        }
+        case MotionEvent.ACTION_MOVE: {
+            int idx = ev.findPointerIndex(mActivePointerId); if (idx < 0) idx = 0;
+            final float y = ev.getY(idx);
+            switch (mTouchMode) {
+            case TOUCH_MODE_DOWN: case TOUCH_MODE_TAP: case TOUCH_MODE_DONE_WAITING: startScrollIfNeeded(y); break;
+            case TOUCH_MODE_SCROLL: dragTo(y); break;
+            }
+            break;
+        }
+        case MotionEvent.ACTION_UP: {
+            switch (mTouchMode) {
+            case TOUCH_MODE_DOWN: case TOUCH_MODE_TAP: case TOUCH_MODE_DONE_WAITING: {
+                final int motionPosition = mMotionPosition;
+                final View child = getChildAt(motionPosition - mFirstPosition);
+                removeCallbacks(mPendingCheckForLongPress); removeCallbacks(mPendingCheckForTap);
+                if (child != null && !mLongPressed && !mDataChanged && mAdapter != null && motionPosition < mAdapter.getCount() && mAdapter.isEnabled(motionPosition)) {
+                    if (mTouchMode != TOUCH_MODE_TAP && mTouchMode != TOUCH_MODE_DONE_WAITING) showPressed(child, motionPosition);
+                    final long id = mAdapter.getItemId(motionPosition);
+                    postDelayed(() -> { clearPressed(); if (child.getParent() == this) performItemClick(child, motionPosition, id); }, ViewConfiguration.getPressedStateDuration());
+                } else clearPressed();
+                mTouchMode = TOUCH_MODE_REST;
+                break;
+            }
+            case TOUCH_MODE_SCROLL: {
+                final VelocityTracker vt = mVelocityTracker;
+                vt.computeCurrentVelocity(1000, mMaxVelocity);
+                final int initialVelocity = (int) vt.getYVelocity(mActivePointerId);
+                if (Math.abs(initialVelocity) > mMinVelocity && getChildCount() > 0 && canScrollList(initialVelocity < 0 ? 1 : -1)) fling((int) (-initialVelocity * mVelocityScale));
+                else { mTouchMode = TOUCH_MODE_REST; reportScrollStateChange(OnScrollListener.SCROLL_STATE_IDLE); }
+                break;
+            }
+            default: mTouchMode = TOUCH_MODE_REST;
+            }
+            mEdgeGlowTop.onRelease(); mEdgeGlowBottom.onRelease();
+            mActivePointerId = -1; recycleVelocityTracker();
+            invalidate();
+            break;
+        }
+        case MotionEvent.ACTION_CANCEL:
+            mTouchMode = TOUCH_MODE_REST; clearPressed(); mEdgeGlowTop.onRelease(); mEdgeGlowBottom.onRelease(); recycleVelocityTracker(); mActivePointerId = -1;
+            reportScrollStateChange(OnScrollListener.SCROLL_STATE_IDLE);
+            break;
+        case MotionEvent.ACTION_POINTER_UP: {
+            int pi = ev.getActionIndex();
+            if (ev.getPointerId(pi) == mActivePointerId) { int n = pi == 0 ? 1 : 0; mActivePointerId = ev.getPointerId(n); mMotionY = mLastY = ev.getY(n); }
+            break;
+        }
+        case MotionEvent.ACTION_POINTER_DOWN: { int i = ev.getActionIndex(); mActivePointerId = ev.getPointerId(i); mMotionY = mLastY = ev.getY(i); break; }
+        }
+        return true;
+    }
+    private void showPressed(View child, int position) {
+        child.setPressed(true);
+        mSelectorPosition = position;
+        positionSelector(child);
+        child.drawableHotspotChanged(mMotionX - child.getLeft(), mMotionY - child.getTop());
+        if (mSelector != null) { mSelector.setHotspot(mMotionX, mMotionY); mSelector.setState(new int[] { android.R.attr.state_pressed, android.R.attr.state_enabled }); }
+        invalidate();
+    }
+    private void checkForTap() {
+        if (mTouchMode != TOUCH_MODE_DOWN) return;
+        mTouchMode = TOUCH_MODE_TAP;
+        final View child = getChildAt(mMotionPosition - mFirstPosition);
+        if (child != null && !child.hasExplicitFocusable()) {
+            showPressed(child, mMotionPosition);
+            if (isLongClickable() || mOnItemLongClickListener != null) {
+                final int pos = mMotionPosition;
+                mPendingCheckForLongPress = () -> {
+                    View c = getChildAt(pos - mFirstPosition);
+                    if (c != null && mTouchMode == TOUCH_MODE_TAP && !mDataChanged && mAdapter != null) {
+                        if (performLongPress(c, pos, mAdapter.getItemId(pos), mMotionX, mMotionY)) { mLongPressed = true; mTouchMode = TOUCH_MODE_REST; clearPressed(); }
+                        else mTouchMode = TOUCH_MODE_DONE_WAITING;
+                    }
+                };
+                postDelayed(mPendingCheckForLongPress, ViewConfiguration.getLongPressTimeout());
+            } else mTouchMode = TOUCH_MODE_DONE_WAITING;
+        }
+    }
+    // ---- drawing
+    @Override protected void dispatchDraw(Canvas c) {
+        boolean drawSel = mSelector != null && !mSelectorRect.isEmpty();
+        if (drawSel && !mDrawSelectorOnTop) { mSelector.setBounds(mSelectorRect); mSelector.draw(c); }
+        super.dispatchDraw(c);
+        if (drawSel && mDrawSelectorOnTop) { mSelector.setBounds(mSelectorRect); mSelector.draw(c); }
+    }
+    @Override public void draw(Canvas c) {
+        super.draw(c);
+        if (!mEdgeGlowTop.isFinished()) { int s = c.save(); c.translate(mPaddingLeft, 0); mEdgeGlowTop.setSize(getWidth() - mPaddingLeft - mPaddingRight, getHeight()); if (mEdgeGlowTop.draw(c)) invalidate(); c.restoreToCount(s); }
+        if (!mEdgeGlowBottom.isFinished()) { int s = c.save(); int w = getWidth() - mPaddingLeft - mPaddingRight; c.translate(-w + mPaddingLeft, getHeight()); c.rotate(180, w, 0); mEdgeGlowBottom.setSize(w, getHeight()); if (mEdgeGlowBottom.draw(c)) invalidate(); c.restoreToCount(s); }
+    }
+    /* (A list whose rows are seen in its paddings fades out at its edges, not at theirs; into its ground, where it has said what colour that is.) */
+    @Override protected boolean isPaddingOffsetRequired() { return !getClipToPadding(); }
+    @Override protected int getLeftPaddingOffset() { return getClipToPadding() ? 0 : -mPaddingLeft; }
+    @Override protected int getTopPaddingOffset() { return getClipToPadding() ? 0 : -mPaddingTop; }
+    @Override protected int getRightPaddingOffset() { return getClipToPadding() ? 0 : mPaddingRight; }
+    @Override protected int getBottomPaddingOffset() { return getClipToPadding() ? 0 : mPaddingBottom; }
+    @Override public int getSolidColor() { return mCacheColorHint; }
+    /* Fading out at an edge: wholly where there are rows beyond the last one there, else as far as that one is. */
+    @Override protected float getTopFadingEdgeStrength() {
+        if (getChildCount() == 0) return super.getTopFadingEdgeStrength();
+        if (mFirstPosition > 0) return 1;
+        final int top = getChildAt(0).getTop();
+        return top < mPaddingTop ? (mPaddingTop - top) / (float) getVerticalFadingEdgeLength() : super.getTopFadingEdgeStrength();
+    }
+    @Override protected float getBottomFadingEdgeStrength() {
+        final int count = getChildCount();
+        if (count == 0) return super.getBottomFadingEdgeStrength();
+        if (mFirstPosition + count < mItemCount) return 1;
+        final int below = getChildAt(count - 1).getBottom() - (getHeight() - mPaddingBottom);
+        return below > 0 ? below / (float) getVerticalFadingEdgeLength() : super.getBottomFadingEdgeStrength();
+    }
+    @Override protected boolean verifyDrawable(Drawable dr) { return mSelector == dr || super.verifyDrawable(dr); }
+    @Override public void jumpDrawablesToCurrentState() { super.jumpDrawablesToCurrentState(); if (mSelector != null) mSelector.jumpToCurrentState(); }
+    @Override public void invalidateDrawable(Drawable d) { if (d == mSelector) { android.graphics.Rect b = d.getBounds(); invalidate(b.left, b.top, b.right, b.bottom); } else super.invalidateDrawable(d); }
+    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); getViewTreeObserver().addOnTouchModeChangeListener(this); if (mAdapter != null && mDataSetObserver == null) { mDataSetObserver = new AdapterDataSetObserver(); mAdapter.registerDataSetObserver(mDataSetObserver); mDataChanged = true; mOldItemCount = mItemCount; mItemCount = mAdapter.getCount();
+            // Megler: see the top of this file. Without a layout after this, mDataChanged stays set and no touch finds a row.
+            requestLayout();
+        }
+    }
+    @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); getViewTreeObserver().removeOnTouchModeChangeListener(this); mRecycler.clear(); removeCallbacks(mFlingRunnable); if (mAdapter != null && mDataSetObserver != null) { mAdapter.unregisterDataSetObserver(mDataSetObserver); mDataSetObserver = null; } }
+    /* How much of the list is seen, how far on and of how much, in hundredths of a row: a row that is seen in part counts for that part. */
+    @Override protected int computeVerticalScrollExtent() {
+        final int count = getChildCount();
+        if (count == 0) return 0;
+        return mSmoothScrollbarEnabled ? rowsSeen(count) : 1;
+    }
+    /* So many rows, less what of the first and the last is beyond the edges. */
+    final int rowsSeen(int rows) {
+        final View first = getChildAt(0), last = getChildAt(getChildCount() - 1);
+        int seen = rows * 100;
+        if (first.getHeight() > 0) seen += first.getTop() * 100 / first.getHeight();
+        if (last.getHeight() > 0) seen -= (last.getBottom() - getHeight()) * 100 / last.getHeight();
+        return seen;
+    }
+    @Override protected int computeVerticalScrollOffset() {
+        final int count = getChildCount();
+        if (count == 0) return 0;
+        if (!mSmoothScrollbarEnabled) {
+            final int index = mFirstPosition == 0 ? 0 : mFirstPosition + count == mItemCount ? mItemCount : mFirstPosition + count / 2;
+            return (int) (mFirstPosition + count * (index / (float) mItemCount));
+        }
+        final View first = getChildAt(0);
+        return first.getHeight() > 0 ? Math.max(0, mFirstPosition * 100 - first.getTop() * 100 / first.getHeight()) : 0;
+    }
+    @Override protected int computeVerticalScrollRange() { return mSmoothScrollbarEnabled ? Math.max(mItemCount * 100, 0) : mItemCount; }
+    public void setSelectionFromTop(int position, int y) {
+        if (mAdapter == null) return;
+        if (isInTouchMode()) mResurrectToPosition = position;
+        else if ((position = lookForSelectablePosition(position, true)) >= 0) setNextSelectedPositionInt(position);
+        setSelectionFromTopMegler(position, y);
+    }
+    // ---- the selection
+    /** Whether the selected row is shown as that: the list has the focus, out of the touch mode. */
+    /** Megler: the row under the mouse in a drop-down is the marked one; none, where it has left. */
+    final void meglerMark(int position, View row) {
+        setSelectedPositionInt(position);
+        setNextSelectedPositionInt(position);
+        if (row != null) { mSelectorPosition = position; positionSelector(row); updateSelectorState(); } else hideSelector();
+        invalidate();
+    }
+    boolean shouldShowSelector() { return isFocused() && !isInTouchMode(); }
+    /** The first row that can be selected from there on, down or up; none in the touch mode. */
+    int lookForSelectablePosition(int position, boolean down) { return mAdapter == null || isInTouchMode() || position < 0 || position >= mAdapter.getCount() ? INVALID_POSITION : position; }
+    static final int TO_FIRST = Integer.MIN_VALUE, TO_LAST = Integer.MAX_VALUE;
+    /* A row selected, and the list laid out at once with its top there (in the list's coordinates), or from its first row or its last. */
+    void select(int position, int top) {
+        setNextSelectedPositionInt(position);
+        if (top == TO_LAST) mScrollToEnd = true;
+        else { mSyncPosition = top == TO_FIRST ? 0 : position; mSyncTop = top == TO_FIRST ? 0 : top - mListPadding.top; mNeedSync = true; }
+        layoutRows();
+    }
+    /* The rows are there: the selected one says so and has the selector round it -- or the focus, where rows may have that (rowsFocus). */
+    void layoutSelection(boolean rowsFocus) {
+        final View sel = getSelectedView();
+        boolean shown = shouldShowSelector(), own = false;
+        if (sel != null && rowsFocus && hasFocus() && !sel.hasFocus()) {
+            own = sel.requestFocus();
+            View f = getFocusedChild();
+            if (!own && f != null) f.clearFocus();
+        }
+        for (int i = getChildCount() - 1; i >= 0; i--) { View v = getChildAt(i); v.setSelected(shown && !own && v == sel); }
+        if (sel != null) {
+            mSelectedTop = sel.getTop();
+            if (own) { mSelectorPosition = INVALID_POSITION; mSelectorRect.setEmpty(); }
+            else { mSelectorPosition = mSelectedPosition; positionSelector(sel); updateSelectorState(); }
+        } else if (mSelectorPosition != INVALID_POSITION) {
+            View s = getChildAt(mSelectorPosition - mFirstPosition);
+            if (s != null) positionSelector(s);
+        } else { mSelectedTop = 0; mSelectorRect.setEmpty(); }
+    }
+    private void updateSelectorState() {
+        /* (Pressed by a finger it has a state of its own: showPressed.) */
+        if (mSelector == null || isInTouchMode()) return;
+        int[] state = StateSet_NOTHING;
+        if (shouldShowSelector()) {
+            state = getDrawableState();
+            View sel = getSelectedView();
+            if (sel != null && !sel.isEnabled()) {
+                int[] left = new int[state.length];
+                int n = 0;
+                for (int s : state) if (s != android.R.attr.state_enabled) left[n++] = s;
+                state = java.util.Arrays.copyOf(left, n);
+            }
+        }
+        if (mSelector.isStateful() && mSelector.setState(state)) invalidate();
+    }
+    @Override protected void drawableStateChanged() { super.drawableStateChanged(); updateSelectorState(); }
+    /** The selection put away, to be taken up again there. */
+    void hideSelector() {
+        if (mSelectedPosition == INVALID_POSITION) return;
+        mResurrectToPosition = mNextSelectedPosition >= 0 ? mNextSelectedPosition : mSelectedPosition;
+        setSelectedPositionInt(INVALID_POSITION);
+        setNextSelectedPositionInt(INVALID_POSITION);
+        mSelectorPosition = INVALID_POSITION;
+        mSelectorRect.setEmpty();
+        mSelectedTop = 0;
+    }
+    boolean resurrectSelectionIfNeeded() {
+        if (mSelectedPosition >= 0 || !resurrectSelection()) return false;
+        updateSelectorState();
+        return true;
+    }
+    /** A row selected again as a key or the focus comes: the one there was, where it is on the screen, or else the first or the last that is seen whole. */
+    boolean resurrectSelection() {
+        final int n = getChildCount(), first = mFirstPosition, to = mResurrectToPosition;
+        if (n <= 0) return false;
+        int top = mListPadding.top, bottom = getHeight() - mListPadding.bottom, fade = getVerticalFadingEdgeLength(), pos, at = 0;
+        boolean down = true;
+        if (to >= first && to < first + n) {
+            View v = getChildAt((pos = to) - first);
+            at = v.getTop() < top ? top + fade : v.getBottom() > bottom ? bottom - v.getMeasuredHeight() - fade : v.getTop();
+        } else if (to < first) {
+            pos = first;
+            for (int i = 0; i < n; i++) {
+                int t = getChildAt(i).getTop();
+                if (i == 0) { at = t; if (first > 0 || t < top) top += fade; }
+                if (t >= top) { pos = first + i; at = t; break; }
+            }
+        } else {
+            down = false;
+            pos = first + n - 1;
+            for (int i = n - 1; i >= 0; i--) {
+                View v = getChildAt(i);
+                if (i == n - 1) { at = v.getTop(); if (first + n < mItemCount || v.getBottom() > bottom) bottom -= fade; }
+                if (v.getBottom() <= bottom) { pos = first + i; at = v.getTop(); break; }
+            }
+        }
+        mResurrectToPosition = INVALID_POSITION;
+        if (mTouchMode == TOUCH_MODE_FLING) endFling();
+        mTouchMode = TOUCH_MODE_REST;
+        final int wanted = pos;
+        pos = lookForSelectablePosition(pos, down);
+        if (pos < first || pos > getLastVisiblePosition()) return false;
+        select(pos, pos == wanted ? at : getChildAt(pos - first).getTop());
+        return true;
+    }
+    @Override protected void onFocusChanged(boolean gain, int direction, Rect from) {
+        super.onFocusChanged(gain, direction, from);
+        if (gain && mSelectedPosition < 0 && !isInTouchMode()) resurrectSelection();
+    }
+    @Override public void onWindowFocusChanged(boolean has) {
+        super.onWindowFocusChanged(has);
+        int in = isInTouchMode() ? 1 : 0;
+        if (!has) {
+            if (mTouchMode == TOUCH_MODE_FLING) endFling();
+            if (in == 0) mResurrectToPosition = mSelectedPosition;
+        } else if (in != mLastInTouchMode && mLastInTouchMode >= 0) {
+            if (in == 0) resurrectSelection();
+            else { hideSelector(); layoutRows(); }
+        }
+        mLastInTouchMode = in;
+    }
+    /** The touch mode begins: no row is selected then. */
+    public void onTouchModeChanged(boolean in) {
+        if (!in) return;
+        hideSelector();
+        if (getHeight() > 0 && getChildCount() > 0) layoutRows();
+        if (mSelector != null && mSelector.isStateful()) mSelector.setState(StateSet_NOTHING);
+    }
+    /** How far a row is from where the focus was, for the way it came. */
+    static int getDistance(Rect from, Rect to, int direction) {
+        int x, y;
+        switch (direction) {
+        case FOCUS_RIGHT: x = to.left - from.right; y = to.centerY() - from.centerY(); break;
+        case FOCUS_DOWN: x = to.centerX() - from.centerX(); y = to.top - from.bottom; break;
+        case FOCUS_LEFT: x = to.right - from.left; y = to.centerY() - from.centerY(); break;
+        case FOCUS_UP: x = to.centerX() - from.centerX(); y = to.bottom - from.top; break;
+        case FOCUS_FORWARD: case FOCUS_BACKWARD: x = to.centerX() - (from.right + from.width() / 2); y = to.centerY() - from.centerY(); break;
+        default: throw new IllegalArgumentException("direction must be one of {FOCUS_UP, FOCUS_DOWN, FOCUS_LEFT, FOCUS_RIGHT, FOCUS_FORWARD, FOCUS_BACKWARD}.");
+        }
+        return x * x + y * y;
+    }
+    /** Enter or its like goes down on the selected row: pressed, and held it is a long press. */
+    void keyPressed() {
+        if (!isEnabled() || !isClickable() || mSelector == null || !isFocused() || mSelectorRect.isEmpty()) return;
+        View v = getSelectedView();
+        if (v != null) {
+            if (v.hasExplicitFocusable()) return;
+            v.setPressed(true);
+        }
+        setPressed(true);
+        if (!isLongClickable() || mDataChanged) return;
+        if (mPendingKeyLongPress == null) mPendingKeyLongPress = () -> {
+            View row = getSelectedView();
+            if (!isPressed() || row == null) return;
+            if (!mDataChanged && !performLongPress(row, mSelectedPosition, mSelectedRowId)) return;
+            setPressed(false);
+            row.setPressed(false);
+        };
+        removeCallbacks(mPendingKeyLongPress);
+        postDelayed(mPendingKeyLongPress, ViewConfiguration.getLongPressTimeout());
+    }
+    @Override public boolean onKeyDown(int code, KeyEvent e) { return false; }
+    @Override public boolean onKeyUp(int code, KeyEvent e) {
+        if (!KeyEvent.isConfirmKey(code)) return super.onKeyUp(code, e);
+        if (!isEnabled()) return true;
+        removeCallbacks(mPendingKeyLongPress);
+        if (!isClickable() || !isPressed() || mSelectedPosition < 0 || mAdapter == null || mSelectedPosition >= mAdapter.getCount()) return super.onKeyUp(code, e);
+        View v = getSelectedView();
+        if (v != null) { performItemClick(v, mSelectedPosition, mSelectedRowId); v.setPressed(false); }
+        setPressed(false);
+        return true;
+    }
+    /* What Enter and its like do in a list whose selection the other keys move (ListView's and GridView's commonKey): bring it, or press its row. */
+    boolean confirmed(int code, KeyEvent e) {
+        if (!KeyEvent.isConfirmKey(code) || !e.hasNoModifiers()) return false;
+        if (resurrectSelectionIfNeeded()) return true;
+        if (e.getRepeatCount() != 0 || getChildCount() == 0) return false;
+        keyPressed();
+        return true;
+    }
+    @Override public CharSequence getAccessibilityClassName() { return AbsListView.class.getName(); }
+
+    /** Views off screen, by type, for adapters' convertView. */
+    class RecycleBin {
+        private ArrayList<View>[] mScrapViews;
+        private int mViewTypeCount;
+        private ArrayList<View> mCurrentScrap, mSkippedScrap;
+        @SuppressWarnings("unchecked") public void setViewTypeCount(int n) {
+            if (n < 1) throw new IllegalArgumentException("Can't have a viewTypeCount < 1");
+            ArrayList<View>[] scrapViews = new ArrayList[n];
+            for (int i = 0; i < n; i++) scrapViews[i] = new ArrayList<>();
+            mViewTypeCount = n; mCurrentScrap = scrapViews[0]; mScrapViews = scrapViews;
+        }
+        public boolean shouldRecycleViewType(int viewType) { return viewType >= 0; }
+        void clear() { if (mScrapViews != null) for (ArrayList<View> l : mScrapViews) l.clear(); if (mSkippedScrap != null) mSkippedScrap.clear(); }
+        View getScrapView(int position) {
+            if (mScrapViews == null) return null;
+            final int whichScrap = mAdapter.getItemViewType(position);
+            if (whichScrap < 0) return null;
+            ArrayList<View> l = mViewTypeCount == 1 ? mCurrentScrap : whichScrap < mScrapViews.length ? mScrapViews[whichScrap] : null;
+            if (l == null || l.isEmpty()) return null;
+            for (int i = l.size() - 1; i >= 0; i--) { View v = l.get(i); LayoutParams p = (LayoutParams) v.getLayoutParams(); if (p != null && p.scrappedFromPosition == position) return l.remove(i); }
+            return l.remove(l.size() - 1);
+        }
+        void addScrapView(View scrap, int position) {
+            final LayoutParams lp = (LayoutParams) scrap.getLayoutParams();
+            if (lp == null || mScrapViews == null) return;
+            // Megler: a row layoutChildren takes off while the data is unchanged is kept for its position (Android's fillActiveViews)
+            if (mMeglerLayoutPass && !mDataChanged && position >= 0 && lp.viewType != ITEM_VIEW_TYPE_HEADER_OR_FOOTER) { mMeglerActiveViews.put(position, scrap); return; }
+            lp.scrappedFromPosition = position;
+            final int viewType = lp.viewType;
+            if (!shouldRecycleViewType(viewType)) { if (viewType != ITEM_VIEW_TYPE_HEADER_OR_FOOTER) { if (mSkippedScrap == null) mSkippedScrap = new ArrayList<>(); mSkippedScrap.add(scrap); } return; }
+            scrap.setPressed(false);
+            if (mViewTypeCount == 1) mCurrentScrap.add(scrap); else if (viewType < mScrapViews.length) mScrapViews[viewType].add(scrap);
+            if (mRecyclerListener != null) mRecyclerListener.onMovedToScrapHeap(scrap);
+        }
+        void removeSkippedScrap() { if (mSkippedScrap == null) return; for (View v : mSkippedScrap) removeDetachedView(v, false); mSkippedScrap.clear(); }
+        void fullyDetachScrapViews() {}
+        void reclaimScrapViews(List<View> views) { if (mScrapViews != null) for (ArrayList<View> l : mScrapViews) views.addAll(l); }
+    }
+    // ---- generated by tools/compat/fillmembers.py: the platform's members this class does not write (signatures only)
+    private java.util.HashMap<String, Object> meglerFill; /* made at the first set (megler.Fill) */
+    public void afterTextChanged(android.text.Editable p0) {}
+    public void beforeTextChanged(java.lang.CharSequence p0, int p1, int p2, int p3) {}
+    public int getBottomEdgeEffectColor() { return 0; }
+    /** The selected row's, in the list's coordinates (Android's). */
+    @Override public void getFocusedRect(android.graphics.Rect r) {
+        View v = getSelectedView();
+        if (v == null || v.getParent() != this) { super.getFocusedRect(r); return; }
+        v.getFocusedRect(r);
+        offsetDescendantRectToMyCoords(v, r);
+    }
+    public int getTopEdgeEffectColor() { return 0; }
+    protected boolean handleScrollBarDragging(android.view.MotionEvent p0) { return false; }
+    protected void internalSetPadding(int p0, int p1, int p2, int p3) {}
+    public boolean isSelectedChildViewEnabled() { return (megler.Fill.get(meglerFill, "SelectedChildViewEnabled") instanceof Boolean ? (Boolean) megler.Fill.get(meglerFill, "SelectedChildViewEnabled") : false); }
+    protected boolean isVerticalScrollBarHidden() { return false; }
+    protected void onDisplayHint(int p0) {}
+    public void onFilterComplete(int p0) {}
+    public void onGlobalLayout() {}
+    public void onInitializeAccessibilityNodeInfoForItem(android.view.View p0, int p1, android.view.accessibility.AccessibilityNodeInfo p2) {}
+    public void onInitializeAccessibilityNodeInfoInternal(android.view.accessibility.AccessibilityNodeInfo p0) {}
+    public void onProvideContentCaptureStructure(android.view.ViewStructure p0, int p1) {}
+    public boolean onRemoteAdapterConnected() { return false; }
+    public void onRemoteAdapterDisconnected() {}
+    public void onTextChanged(java.lang.CharSequence p0, int p1, int p2, int p3) {}
+    public boolean performAccessibilityActionInternal(int p0, android.os.Bundle p1) { return false; }
+    protected void setOnScrollStateChangeListener(android.widget.AbsListView.OnScrollListener p0) {}
+    public void setRemoteViewsAdapter(android.content.Intent p0, boolean p1) {}
+    public java.lang.Runnable setRemoteViewsAdapterAsync(android.content.Intent p0) { return null; }
+    public void setRemoteViewsInteractionHandler(android.widget.RemoteViews.InteractionHandler p0) {}
+    public void setSelectedChildViewEnabled(boolean p0) { meglerFill = megler.Fill.put(meglerFill, "SelectedChildViewEnabled", Boolean.valueOf(p0)); }
+    public boolean shouldDrawSelector() { return false; }
+    // ---- end of generated members
+    // ---- generated by tools/compat/genstubs.py: the platform's nested classes this class does not write
+    public static final class InspectionCompanion implements android.view.inspector.InspectionCompanion {
+        private final java.util.HashMap<String, Object> meglerProps = new java.util.HashMap<>();
+        public InspectionCompanion() {}
+        public void mapProperties(android.view.inspector.PropertyMapper p0) {}
+        public void readProperties(android.widget.AbsListView p0, android.view.inspector.PropertyReader p1) {}
+        public void readProperties(java.lang.Object p0, android.view.inspector.PropertyReader p1) {}
+    }
+    // ---- end of generated nested classes
+}

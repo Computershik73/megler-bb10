@@ -1,0 +1,1256 @@
+/*
+ * Megler on BlackBerry 10: the player -- one Android app in a Screen window, run as its own process.
+ *
+ *   megler-player <apk> [--splits <dir>] [--data <dir> | --data-home] [--storage <dir>] [--root <android root>] [--apps <dir>]
+ *                 [--density <dpi>]
+ *
+ * Installed as an app of its own (tools/bb10-install-apk.sh), the app's private files are its sandbox's (--data-home:
+ * $HOME, the sandbox's data folder) and the shared storage the one every Megler app shares (--storage, under
+ * /accounts/1000/shared, the access_shared permission's).
+ *
+ * What the core asks of a shell (core/include/megler.h), done with what BB10 has:
+ *
+ *   - The screen. The core was made for ANGLE on Windows: it asks EGL for a Direct3D device and the shell for a texture on
+ *     it, and makes the app's window surface of that texture with eglCreatePbufferFromClientBuffer (EGL_D3D_TEXTURE_ANGLE).
+ *     BB10's EGL and OpenGL ES 2 are the phone's own (Adreno 225), and of Android's float ABI (softfp): the core is given
+ *     them as they are (egl.c), but for those three calls -- a device that is a token, and the "texture" this player's
+ *     Screen window, of which egl.c makes a real window surface. A frame is shown by eglSwapBuffers when the core says it
+ *     is done (present). As on iOS, where the same is done over EAGL.
+ *   - A Java app's picture comes as pixels (present_pixels): the window is then one of Screen's own buffers, written and
+ *     posted (window.c). One window, one way: whichever the app asks for first.
+ *   - Touch: Screen's multi-touch events, in the window's pixels, which are the surface's.
+ *   - Sound: QSA (audio.c).
+ *   - Java views' drawing: gfx.c (megler_gfx_host).
+ *
+ * `megler-player --tool <name> ...` runs one of the tools of tool.c instead (the library app's and the test kit's).
+ *
+ * For unattended runs over SSH (tools/bb10-play.sh): <data>/flags/shot makes the next frame a BMP in <data>/shots, and
+ * <data>/flags/tap holds "x y" lines, each a tap made and the file removed ("swipe ...", "back" and "stacks" lines too).
+ */
+#include "player.h"
+#include "host/mg_heap_qnx.h"
+#include "host/mg_host.h"
+
+#include <sys/mman.h>
+#include <dlfcn.h>
+#include <ucontext.h>
+#include <bps/bps.h>
+#include <bps/navigator.h>
+#include <bps/navigator_invoke.h>
+#include <bps/screen.h>
+#include <bps/virtualkeyboard.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <malloc.h>
+#include <process.h>
+#include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SHARED_FLAGS "/accounts/1000/shared/misc/megler/flags"
+
+player g_player;
+
+static FILE *g_log_file;
+static struct timespec g_t0;
+
+/* Milliseconds since the player started, for the log file's lines. */
+static long since_start(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)((t.tv_sec - g_t0.tv_sec) * 1000 + (t.tv_nsec - g_t0.tv_nsec) / 1000000);
+}
+
+/*
+ * The log file is written by a thread of its own, every 200 ms, what was said meanwhile in one write: each line written
+ * and flushed at once into the shared folder cost Play Store's main thread a quarter of its first minute on the Leap, in
+ * the writes and waiting for the core's log lock behind other threads' (megler/Native.log 18 to 27%, the log's lock 10 to
+ * 38%). An error's line (a fault's report) and the app's end write what is waiting at once.
+ */
+/*
+ * And the file is written with the lines' lock let go: the writer takes what waits by trading its buffer for the empty one,
+ * and writes it with only the file's lock held. Written under the lines' lock, a write into the shared folder that took
+ * the flash most of a second (it does) held every thread that logs as long: an AudioTrack's feeding thread, stopped in
+ * Log.i for 0.9 s, let its quarter second of sound run out, and the tone broke off.
+ */
+static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;      /* the lines waiting: g_log_buf, g_log_n */
+static pthread_mutex_t g_log_file_lock = PTHREAD_MUTEX_INITIALIZER; /* the file and g_log_spare; taken before the other */
+static char *g_log_buf, *g_log_spare;
+static size_t g_log_n, g_log_cap;
+static bool g_log_thread;
+
+/* What waits, into the file: written holding the file's lock alone. */
+static void log_write(void)
+{
+    char *full;
+    size_t n;
+    pthread_mutex_lock(&g_log_file_lock);
+    pthread_mutex_lock(&g_log_lock);
+    if (!g_log_spare && g_log_cap) g_log_spare = (char *)malloc(g_log_cap);
+    if (g_log_spare) {
+        full = g_log_buf;
+        n = g_log_n;
+        g_log_buf = g_log_spare;
+        g_log_spare = full;
+        g_log_n = 0;
+        pthread_mutex_unlock(&g_log_lock);
+        if (g_log_file && n) {
+            fwrite(full, 1, n, g_log_file);
+            fflush(g_log_file);
+        }
+    } else {
+        /* (No second buffer: written as before, under both.) */
+        if (g_log_file && g_log_n) {
+            fwrite(g_log_buf, 1, g_log_n, g_log_file);
+            fflush(g_log_file);
+        }
+        g_log_n = 0;
+        pthread_mutex_unlock(&g_log_lock);
+    }
+    pthread_mutex_unlock(&g_log_file_lock);
+}
+
+void player_log_flush(void)
+{
+    log_write();
+}
+
+void player_once(player_once_t *o, void (*fn)(void))
+{
+    if (o->done) return;
+    pthread_mutex_lock(&o->lock);
+    if (!o->done) {
+        fn();
+        __sync_synchronize();
+        o->done = 1;
+    }
+    pthread_mutex_unlock(&o->lock);
+}
+
+static void *log_main(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        usleep(200000);
+        player_log_flush();
+    }
+    return NULL;
+}
+
+/* A line into the log: kept for the writer (written at once without one, or when it is an error's, or there is no room). */
+static void log_put(const char *head, const char *line, bool now)
+{
+    size_t h = strlen(head), n = strlen(line), need = h + n + 1;
+    pthread_mutex_lock(&g_log_lock);
+    if (!g_log_buf) {
+        g_log_cap = 256 << 10;
+        g_log_buf = (char *)malloc(g_log_cap);
+        if (!g_log_buf) g_log_cap = 0;
+    }
+    if (need > g_log_cap) {
+        /* (A line longer than the buffer: what waits, then the line, both written at once.) */
+        pthread_mutex_unlock(&g_log_lock);
+        log_write();
+        pthread_mutex_lock(&g_log_file_lock);
+        if (g_log_file) {
+            fputs(head, g_log_file);
+            fputs(line, g_log_file);
+            fputc('\n', g_log_file);
+            fflush(g_log_file);
+        }
+        pthread_mutex_unlock(&g_log_file_lock);
+        return;
+    }
+    while (g_log_n + need > g_log_cap) {
+        /* (Full: written now by this thread, the lines' lock let go meanwhile.) */
+        pthread_mutex_unlock(&g_log_lock);
+        log_write();
+        pthread_mutex_lock(&g_log_lock);
+    }
+    memcpy(g_log_buf + g_log_n, head, h);
+    memcpy(g_log_buf + g_log_n + h, line, n);
+    g_log_n += h + n;
+    if (!n || line[n - 1] != '\n') g_log_buf[g_log_n++] = '\n';
+    pthread_mutex_unlock(&g_log_lock);
+    if (now || !g_log_thread) log_write();
+}
+
+void player_log(const char *fmt, ...)
+{
+    char line[1024], head[40];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (!g_log_thread) {
+        fprintf(stdout, "player: %s\n", line);
+        fflush(stdout);
+    }
+    snprintf(head, sizeof(head), "%6ld player: ", since_start());
+    log_put(head, line, false);
+}
+
+/* (The core writes its lines to standard error itself: here to the log file, with the time since the start.) */
+static void MEGLER_CB core_log(int level, const char *line, void *user)
+{
+    char head[24];
+    (void)user;
+    snprintf(head, sizeof(head), "%6ld ", since_start());
+    log_put(head, line, level >= MEGLER_LOG_ERROR);
+}
+
+/*
+ * From here on the log is the file's alone, written by its thread: the core's own copy of each line to standard error (an
+ * unbuffered write or two a line, under its log lock) goes nowhere, kept in a buffer -- an app the navigator starts has
+ * no one reading it, and the file has every line.
+ */
+static void log_quietly(void)
+{
+    pthread_t t;
+    int null = open("/dev/null", O_WRONLY);
+    if (null >= 0) {
+        dup2(null, 2);
+        close(null);
+        setvbuf(stderr, NULL, _IOFBF, 64 << 10);
+    }
+    if (pthread_create(&t, NULL, log_main, NULL) == 0) {
+        pthread_detach(t);
+        g_log_thread = true;
+    }
+}
+
+/*
+ * The process ends itself -- abort(), of the C library's when its heap or a lock of its is broken, of a library's assertion --: the log's last lines are still its
+ * writer's to write, and nothing says why it went. Here they are written at once, and what is known of it: the thread and where on its stack calls were made from.
+ */
+static void on_abort(int sig, siginfo_t *info, void *context)
+{
+    const ucontext_t *uc = (const ucontext_t *)context;
+    mg_heap_state heap;
+    mg_addr from[24];
+    char line[700], name[32] = "";
+    int n, i;
+    (void)info;
+    signal(sig, SIG_DFL);
+    pthread_getname_np(pthread_self(), name, sizeof(name));
+    n = snprintf(line, sizeof(line), "the process ends itself (abort) on thread %d %s, at %08x from %08x; the player's own calls above it:", (int)pthread_self(), name,
+                 (unsigned)uc->uc_mcontext.cpu.gpr[ARM_REG_PC], (unsigned)uc->uc_mcontext.cpu.gpr[ARM_REG_LR]);
+    mg_host_called_from((mg_addr)uc->uc_mcontext.cpu.gpr[ARM_REG_SP], from, 24);
+    for (i = 0; i < 24 && from[i] && n < (int)sizeof(line) - 12; i++) n += snprintf(line + n, sizeof(line) - (size_t)n, " %x", (unsigned)from[i]);
+    player_log("%s", line);
+    /* (And the libraries': what of the stack is an address behind a call in one, by its name.) */
+    {
+        const uintptr_t *sp = (const uintptr_t *)(uintptr_t)uc->uc_mcontext.cpu.gpr[ARM_REG_SP];
+        n = 0;
+        line[0] = 0;
+        for (i = 0; i < 1000 && n < (int)sizeof(line) - 90; i++) {
+            Dl_info of;
+            uintptr_t w;
+            if (((uintptr_t)(sp + i) & 4095) == 0 && msync((void *)(sp + i), 4096, MS_ASYNC) != 0) break;
+            w = sp[i];
+            if (w < 0x10000 || !dladdr((void *)w, &of) || !of.dli_fbase || !of.dli_sname || (uintptr_t)of.dli_saddr == w) continue;
+            n += snprintf(line + n, sizeof(line) - (size_t)n, " %s(%.32s+%x)", strrchr(of.dli_fname, '/') ? strrchr(of.dli_fname, '/') + 1 : of.dli_fname, of.dli_sname,
+                          (unsigned)(w - (uintptr_t)of.dli_saddr));
+        }
+        player_log("(on its stack:%s)", line);
+    }
+    mg_heap_counts(&heap);
+    player_log("(the heap: %u blocks given on to the C library's free, the last %p from %p; %u freed twice, %u none)", (unsigned)heap.foreign, heap.foreign_p, heap.foreign_from,
+               (unsigned)heap.twice, (unsigned)heap.wild);
+    log_write();
+    raise(sig);
+}
+
+/*
+ * The app's process ended with activities still to come (megler_restart_asked: ProcessPhoenix's way of restarting an app, a language
+ * or a theme changed): Android starts it anew for them, and here this process becomes a new one of itself, which the core has
+ * its intents for. Of its files only the first three go along.
+ */
+static char **g_argv;
+static bool g_background;
+
+/* This program's file. (Not argv[0]: the navigator starts an app with its id there, and no file has that name.) */
+static const char *own_file(void)
+{
+    static char path[1100];
+    const int fd = open("/proc/self/exefile", O_RDONLY);
+    const ssize_t n = fd < 0 ? 0 : read(fd, path, sizeof(path) - 1);
+    if (fd >= 0) close(fd);
+    path[n > 0 ? n : 0] = 0;
+    if (!path[0] || access(path, X_OK) != 0) _cmdname(path);
+    return path[0] ? path : g_argv[0];
+}
+
+static void start_again(void)
+{
+    sigset_t none;
+    int fd, most = (int)sysconf(_SC_OPEN_MAX);
+    if (!g_argv || !megler_restart_asked()) return;
+    player_log("the app is started again, for the activities its process ended with");
+    player_log_flush();
+    sigemptyset(&none);
+    pthread_sigmask(SIG_SETMASK, &none, NULL);
+    for (fd = 3; fd < most; fd++) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    execv(own_file(), g_argv);
+    player_log("it is not: %s: %s", own_file(), strerror(errno));
+    player_log_flush();
+}
+
+static void MEGLER_CB on_exit_app(void *user, int status, const char *reason)
+{
+    (void)user;
+    player_log("the app ended (status %d%s%s)", status, reason ? ": " : "", reason ? reason : "");
+    player_log_flush();
+    player_omx_end();
+    player_log_flush();
+    if (!g_background) start_again();
+    mg_files_settle();
+    _exit(status < 0 ? 1 : status & 0xff);
+}
+
+/*
+ * SIGTERM (slay's): the process ends of it as it would, but the phone's video decoders are given back first, which nobody does for a process that is gone (omx.c).
+ *
+ * A thread waits for the signal by its name, above every thread of the app's, and all the others hold it back: the kernel gives it to the first thread that lets
+ * it in and is ready to run, before one that waits for it, and there the handler runs as that thread does. Where two threads of a higher priority had both
+ * processors -- a player's that posted messages without end, TikTok Lite's, the Leap, 2026-12-27 -- it never did, and the app could not be ended
+ * (probe/termwho.c: not in 4 s, and 6 ms so). A copy of the process (fork) has not the thread that waits: it lets the signal in again, and just ends.
+ */
+#define TERM_PRIORITY 30
+static void term_let(bool in)
+{
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGTERM);
+    pthread_sigmask(in ? SIG_UNBLOCK : SIG_BLOCK, &set, NULL);
+}
+
+static void term_in_copy(void) { term_let(true); }
+
+/*
+ * This thread, which takes what the phone says -- a finger, the window's state, the keyboard --, and those the phone's libraries make for it stand above every
+ * thread of the app's (13 at most, core/src/host/mg_host_posix.c): they have next to nothing to do, and that at once. At the process's own priority they stood
+ * below whatever of the app has a budget: with the processors full, TikTok Lite's first minute, three swipes waited twenty seconds and came all together (the
+ * Leap, 2026-12-27). Not for what the start does here between the two, and not for a thread that is made in the loop to work (player_thread_works).
+ */
+#define PHONE_PRIORITY 16
+static int g_prio_was = 10;
+static void phone_first(bool on)
+{
+    struct sched_param prio;
+    int policy;
+    if (on && pthread_getschedparam(pthread_self(), &policy, &prio) == 0 && prio.sched_priority < PHONE_PRIORITY) g_prio_was = prio.sched_priority;
+    memset(&prio, 0, sizeof(prio));
+    prio.sched_priority = on ? PHONE_PRIORITY : g_prio_was;
+    pthread_setschedparam(pthread_self(), SCHED_RR, &prio);
+}
+
+void player_thread_works(void) { phone_first(false); }
+
+static void *term_main(void *arg)
+{
+    struct sched_param prio;
+    sigset_t set;
+    int sig;
+    (void)arg;
+    memset(&prio, 0, sizeof(prio));
+    prio.sched_priority = TERM_PRIORITY;
+    pthread_setschedparam(pthread_self(), SCHED_RR, &prio);
+    sigemptyset(&set);
+    sigaddset(&set, SIGTERM);
+    while (sigwait(&set, &sig) != 0) { }
+    player_log("asked to end (SIGTERM)");
+    player_omx_end();
+    player_log_flush();
+    mg_files_settle();
+    _exit(128 + SIGTERM);
+}
+
+/* (main holds the signal back at its start: every thread made since does.) */
+static void term_begin(void)
+{
+    pthread_t t;
+    if (pthread_create(&t, NULL, term_main, NULL) != 0) {
+        term_let(true);
+        return;
+    }
+    pthread_detach(t);
+    pthread_atfork(NULL, NULL, term_in_copy);
+}
+
+static void mkdirs(const char *path)
+{
+    char p[1024];
+    size_t i;
+    snprintf(p, sizeof(p), "%s", path);
+    for (i = 1; p[i]; i++)
+        if (p[i] == '/') {
+            p[i] = 0;
+            mkdir(p, 0755);
+            p[i] = '/';
+        }
+    mkdir(p, 0755);
+}
+
+/*
+ * The APK's report (megler_apk_report), kept in the data folder for as long as the APK is the same file (its size and its
+ * time): the report reads every DEX file of the APK -- AIDA64's 18 MB took 0.55 to 1.1 s on the Leap at every start --
+ * and the player wants only what kind of app it is. A malloc'd string, or NULL.
+ */
+static char *apk_report_kept(const char *apk)
+{
+    char path[1100], head[1300], *report = NULL;
+    struct stat st;
+    FILE *f;
+    if (stat(apk, &st) != 0) return NULL;
+    snprintf(head, sizeof(head), "%lld %lld %s\n", (long long)st.st_size, (long long)st.st_mtime, apk);
+    snprintf(path, sizeof(path), "%s/apk-report.json", g_player.data_dir);
+    f = fopen(path, "rb");
+    if (f) {
+        static char kept[64 * 1024];
+        size_t n = fread(kept, 1, sizeof(kept) - 1, f);
+        fclose(f);
+        kept[n] = 0;
+        if (!strncmp(kept, head, strlen(head))) {
+            report = strdup(kept + strlen(head));
+            player_log("%s: the report kept from before (%u bytes)", apk, (unsigned)strlen(report));
+            return report;
+        }
+    }
+    player_log("start: reading the APK");
+    {
+        char *made = megler_apk_report(apk);
+        if (!made) return NULL;
+        player_log("%s: %s", apk, made);
+        report = strdup(made);
+        megler_free(made);
+    }
+    f = fopen(path, "wb");
+    if (f) {
+        fputs(head, f);
+        fputs(report, f);
+        fclose(f);
+    }
+    return report;
+}
+
+/* ------------------------------------------------------------------------------------------------------------ touch */
+
+/*
+ * A touch where the window's buffer is the surface's size: SCREEN_PROPERTY_SOURCE_POSITION is already in the buffer's
+ * pixels -- the surface's -- when Render Size makes it smaller than the screen and the compositor scales it (on the Leap at
+ * 960: a tap at the screen's 360,272 came as 270,204, and scaled again it missed its button). So the source position is
+ * the surface's own, as it is.
+ */
+static int g_touches_said;
+static void touch_event(screen_event_t ev, int type)
+{
+    int id = 0, pos[2] = { 0, 0 }, at[2] = { 0, 0 }, phase;
+    screen_get_event_property_iv(ev, SCREEN_PROPERTY_TOUCH_ID, &id);
+    screen_get_event_property_iv(ev, SCREEN_PROPERTY_SOURCE_POSITION, pos);
+    screen_get_event_property_iv(ev, SCREEN_PROPERTY_POSITION, at);
+    phase = type == SCREEN_EVENT_MTOUCH_TOUCH ? 0 : type == SCREEN_EVENT_MTOUCH_MOVE ? 1 : 2;
+    if (phase == 0 && g_touches_said < 3 && (g_player.surface_w != g_player.screen_w || g_touches_said == 0)) {
+        g_touches_said++;
+        player_log("touch: at %d,%d of the window, %d,%d of its source (the surface %dx%d, the screen %dx%d)", at[0], at[1], pos[0], pos[1],
+                   g_player.surface_w, g_player.surface_h, g_player.screen_w, g_player.screen_h);
+    }
+    megler_touch(phase, id, (float)pos[0], (float)pos[1]);
+}
+
+/*
+ * What the C heap asked of the system, every 10 s while the flag heap-stats is in Megler's shared folder: its blocks, the
+ * arenas and big blocks it took and gave back -- a call of the kernel each, and the pages zeroed (mg_host_posix.c,
+ * heap_settings) -- and what it has.
+ */
+static void heap_said(void)
+{
+    static int on = -1;
+    static long at;
+    static struct malloc_stats was;
+    struct malloc_stats is;
+    const long now = since_start();
+    if (on < 0) on = access(SHARED_FLAGS "/heap-stats", F_OK) == 0;
+    if (!on || now - at < 10000) return;
+    mallopt(MALLOC_STATS, (int)(intptr_t)&is);
+    if (at)
+        player_log("heap: %.1f s: %u blocks taken, %u given back; of the system %u taken, %u given back; %u MB of it, %u MB free", (double)(now - at) / 1000,
+                   is.m_allocs - was.m_allocs, is.m_frees - was.m_frees, is.m_coreallocs - was.m_coreallocs, is.m_corefrees - was.m_corefrees,
+                   is.m_heapsize >> 20, (is.m_freemem + is.m_small_freemem) >> 20);
+    was = is;
+    at = now;
+}
+
+/* Taps asked for in <data>/flags/tap ("x y" a line, in the surface's pixels), each down and up 80 ms apart. */
+static void flag_taps(void)
+{
+    char path[1100], line[128];
+    FILE *f;
+    snprintf(path, sizeof(path), "%s/flags/tap", g_player.data_dir);
+    f = fopen(path, "r");
+    if (!f) return;
+    while (fgets(line, sizeof(line), f)) {
+        float x, y;
+        if (sscanf(line, "%f %f", &x, &y) != 2) {
+            float x1, y1, x2, y2;
+            int ms, steps, k;
+            if (sscanf(line, "swipe %f %f %f %f %d", &x1, &y1, &x2, &y2, &ms) == 5) {
+                /* A finger drawn from one point to another in `ms`, a move every 16 ms. */
+                steps = ms / 16 < 2 ? 2 : ms / 16;
+                player_log("flag: swipe %.0f,%.0f to %.0f,%.0f in %d ms", x1, y1, x2, y2, ms);
+                megler_touch(0, 9, x1, y1);
+                for (k = 1; k <= steps; k++) {
+                    usleep(16000);
+                    megler_touch(k == steps ? 2 : 1, 9, x1 + (x2 - x1) * k / steps, y1 + (y2 - y1) * k / steps);
+                }
+                usleep(300000);
+                continue;
+            }
+            if (!strncmp(line, "back", 4)) {
+                player_log("flag: back");
+                megler_back(500, 3000);
+            }
+            /* (A line "stacks": every Java thread's stack said in the log now.) */
+            if (!strncmp(line, "stacks", 6)) {
+                player_log("flag: stacks");
+                megler_say_stacks();
+            }
+            continue;
+        }
+        player_log("flag: tap at %.0f,%.0f", x, y);
+        megler_touch(0, 9, x, y);
+        usleep(80000);
+        megler_touch(2, 9, x, y);
+        usleep(200000);
+    }
+    fclose(f);
+    unlink(path);
+}
+
+/* The value of a string key in the APK's report ("package"), in out; empty when it has none. */
+static void report_string(const char *report, const char *key, char *out, size_t cap)
+{
+    char pat[64];
+    const char *p, *e;
+    out[0] = 0;
+    if (!report) return;
+    snprintf(pat, sizeof(pat), "\"%s\":\"", key);
+    p = strstr(report, pat);
+    if (!p) return;
+    p += strlen(pat);
+    e = strchr(p, '"');
+    if (!e || (size_t)(e - p) >= cap) return;
+    memcpy(out, p, (size_t)(e - p));
+    out[e - p] = 0;
+}
+
+/*
+ * The log moved to Megler's shared folder, logs/<package>.log, once the package is known: an app's own data folder is its
+ * sandbox's, which neither the library app nor a root shell over SSH sees, and its log is what a report needs. What was
+ * written before goes along; the previous run's is kept as <package>.prev.log.
+ */
+static void log_to_shared(const char *package)
+{
+    char path[1100], prev[1100], own[1100];
+    FILE *f, *old;
+    if (!package[0]) return;
+    mkdirs("/accounts/1000/shared/misc/megler/logs");
+    snprintf(path, sizeof(path), "/accounts/1000/shared/misc/megler/logs/%s.log", package);
+    snprintf(prev, sizeof(prev), "/accounts/1000/shared/misc/megler/logs/%s.prev.log", package);
+    rename(path, prev);
+    f = fopen(path, "w");
+    if (!f) return;
+    snprintf(own, sizeof(own), "%s/player.log", g_player.data_dir);
+    log_write();
+    pthread_mutex_lock(&g_log_file_lock);
+    old = fopen(own, "r");
+    if (old) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), old)) > 0) fwrite(buf, 1, n, f);
+        fclose(old);
+    }
+    if (g_log_file) fclose(g_log_file);
+    g_log_file = f;
+    pthread_mutex_unlock(&g_log_file_lock);
+    player_log("log: %s", path);
+}
+
+/* --------------------------------------------------------------------------------------------------------------- run */
+
+/*
+ * Where the window is, told to the app as Android does: in front and the screen on = resumed and focused; a thumbnail (an
+ * Active Frame) = paused; out of sight, or the screen off and locked = stopped (Android's activities stop as the screen
+ * goes off). A music app's sound goes on through all of them.
+ */
+static int g_win_state = NAVIGATOR_WINDOW_FULLSCREEN, g_locked, g_settled;
+
+/*
+ * Started out of sight for another app's request (megler_system_host.background_app, the asking side in cards.c): as
+ * Android starts the Play Store's process for the licensing service an app binds, with no activity. The asking app's player
+ * invokes this app's card target, megler.<package>.background (tool.c's BAR), with the request as the invocation's data: BB10
+ * starts this app's own BAR, in its own sandbox -- its accounts and its databases -- as a child card of the asking app. The
+ * card asks the navigator to hold its window until it says it is ready, and never says so; it posts no window, has no
+ * starting picture and is never focused; the request goes to megler_start_activity behind MEGLER_BACKGROUND_PREFIX before
+ * the app runs (megler.AppRunner starts no activity for it). The asking app closes the card when it lets the request go
+ * (NAVIGATOR_CARD_CLOSED here): the app's files and databases settled, it ends. Ten minutes at most.
+ */
+static bool g_background;
+static long g_background_at;
+
+/*
+ * One request is the player's own: "megler.Storage" (megler.StorageUse in the framework: Android's Settings' Clear cache and
+ * Clear data, and its figures of an app that never measured itself). An app's private files are its sandbox's to touch
+ * alone, so its own BAR does it (megler_settle_storage) and none of the app's code runs. In a card of its own it is all the
+ * card does; in the process of an app that runs, a thread does it. Of an app that runs in another process the cache goes from
+ * under it, as Android's does; where its data is to go, that process ends first, as Android stops one: each player holds a
+ * lock on its data folder, which says whose it is.
+ */
+#define STORAGE_REQUEST "megler.Storage"
+static volatile int g_storage_asked;
+static char g_storage_package[256], g_storage_apk[1100];
+static int g_data_lock = -1;
+
+static void data_lock(void)
+{
+    char p[1100];
+    struct flock l;
+    snprintf(p, sizeof(p), "%s/player.lock", g_player.data_dir);
+    if (g_data_lock < 0) g_data_lock = open(p, O_RDWR | O_CREAT, 0644);
+    if (g_data_lock < 0) return;
+    memset(&l, 0, sizeof(l));
+    l.l_type = F_WRLCK;
+    l.l_whence = SEEK_SET;
+    fcntl(g_data_lock, F_SETLK, &l);
+}
+
+/* The process that has the app's data folder, 0 where none has (or it is this one). */
+static pid_t data_holder(void)
+{
+    struct flock l;
+    if (g_data_lock < 0) return 0;
+    memset(&l, 0, sizeof(l));
+    l.l_type = F_WRLCK;
+    l.l_whence = SEEK_SET;
+    return fcntl(g_data_lock, F_GETLK, &l) == 0 && l.l_type != F_UNLCK ? l.l_pid : 0;
+}
+
+static void *storage_main(void *unused)
+{
+    pid_t other = data_holder();
+    bool done;
+    (void)unused;
+    player_thread_works();
+    if (other > 0 && megler_clear_data_asked(g_storage_package)) {
+        int i;
+        player_log("storage: the app's data is to go: its process %d ends", (int)other);
+        kill(other, SIGTERM);
+        for (i = 0; i < 30 && data_holder() > 0; i++) usleep(100000);
+        if (data_holder() > 0) kill(other, SIGKILL), usleep(300000);
+    }
+    done = megler_settle_storage(g_storage_package, g_storage_apk);
+    player_log("storage: %s", done ? "what was asked of the app's storage is done, and it is measured" : "something is left for the app's next start");
+    g_storage_asked = 0;
+    return NULL;
+}
+
+/* An invocation of this app's: a request for its card (the target ending ".background") taken; others left as they are. */
+static bool background_invoked(bps_event_t *ev)
+{
+    const navigator_invoke_invocation_t *inv = navigator_invoke_event_get_invocation(ev);
+    const char *target = inv ? navigator_invoke_invocation_get_target(inv) : NULL;
+    const char *data = inv ? (const char *)navigator_invoke_invocation_get_data(inv) : NULL;
+    int n = inv ? navigator_invoke_invocation_get_data_length(inv) : 0;
+    size_t tl = target ? strlen(target) : 0;
+    char request[300];
+    if (!target || tl < 11 || strcmp(target + tl - 11, ".background")) return false;
+    if (!data || n <= 0) {
+        player_log("background: the card was invoked with no request");
+        return true;
+    }
+    snprintf(request, sizeof(request), "%s%.*s", MEGLER_BACKGROUND_PREFIX, n > 250 ? 250 : n, data);
+    if (!strcmp(request + strlen(MEGLER_BACKGROUND_PREFIX), STORAGE_REQUEST) && megler_running()) {
+        pthread_t t;
+        if (__sync_lock_test_and_set(&g_storage_asked, 1)) return true;
+        player_log("background: the app's own storage, asked while it runs");
+        if (pthread_create(&t, NULL, storage_main, NULL) == 0) pthread_detach(t);
+        else g_storage_asked = 0;
+        return true;
+    }
+    if (!g_background) {
+        g_background = true;
+        g_background_at = since_start();
+        megler_run_behind();
+        navigator_card_request_card_ready_check(true);
+    }
+    player_log("background: %s, for another app (a card with no window)", request + strlen(MEGLER_BACKGROUND_PREFIX));
+    if (!strcmp(request + strlen(MEGLER_BACKGROUND_PREFIX), STORAGE_REQUEST)) {
+        g_storage_asked = 1;
+        return true;
+    }
+    megler_start_activity(request);
+    return true;
+}
+
+/* At the start, before anything is shown: whether this process is such a card (its invocation comes first). */
+static void background_check(void)
+{
+    bps_event_t *ev = NULL;
+    while (bps_get_event(&ev, 0) == BPS_SUCCESS && ev) {
+        if (bps_event_get_domain(ev) != navigator_get_domain()) continue;
+        if (bps_event_get_code(ev) == NAVIGATOR_INVOKE_TARGET) {
+            if (!background_invoked(ev)) player_notices_invoked(ev);
+        }
+        else if (bps_event_get_code(ev) == NAVIGATOR_WINDOW_STATE) g_win_state = (int)navigator_event_get_window_state(ev);
+        else if (bps_event_get_code(ev) == NAVIGATOR_DEVICE_LOCK_STATE) g_locked = navigator_event_get_device_lock_state(ev) != NAVIGATOR_DEVICE_LOCK_STATE_UNLOCKED;
+    }
+}
+
+/*
+ * What an app asks from its own threads -- the keyboard, a link, a notification -- is done by the main loop, which waits in
+ * BPS for events, a fifth of a second at most: an event of our own on its channel wakes it at once. One on its way is enough.
+ */
+static int g_wake_channel;
+static volatile int g_wake_domain, g_waking;
+
+static void wake_begin(void)
+{
+    g_wake_channel = bps_channel_get_active();
+    g_wake_domain = bps_register_domain();
+}
+
+void player_wake(void)
+{
+    bps_event_t *ev = NULL;
+    if (g_wake_domain <= 0 || __sync_lock_test_and_set(&g_waking, 1)) return;
+    if (bps_event_create(&ev, (unsigned)g_wake_domain, 0, NULL, NULL) == BPS_SUCCESS) {
+        if (bps_channel_push_event(g_wake_channel, ev) == BPS_SUCCESS) return;
+        bps_event_destroy(ev);
+    }
+    __sync_lock_release(&g_waking);
+}
+
+/*
+ * The app in front of its user holds a lock on aot/in-front.lock, which has its name: the library's compile of the other apps gives way to it (compile_main below,
+ * Compile.cpp of the library). Of the lowest priority as that is, it has the flash and some hundreds of MB of the memory to itself for a minute and more an app: right
+ * after an update of Megler, with 24 apps to be looked through, TikTok Lite's first video came after 77 s, and after 15 with nothing compiled beside it (the Leap, 2026-12-27).
+ */
+#define AOT_FOLDER "/accounts/1000/shared/misc/megler/aot"
+#define IN_FRONT_LOCK AOT_FOLDER "/in-front.lock"
+static char g_front_name[256];
+
+static void in_front(bool now)
+{
+    static int fd = -1;
+    static bool held;
+    struct flock l;
+    if (held == now || (now && !g_front_name[0])) return;
+    if (fd < 0) fd = open(IN_FRONT_LOCK, O_RDWR | O_CREAT, 0664);
+    if (fd < 0) return;
+    memset(&l, 0, sizeof(l));
+    l.l_type = now ? F_RDLCK : F_UNLCK;
+    l.l_whence = SEEK_SET;
+    if (fcntl(fd, F_SETLK, &l) != 0) return;
+    held = now;
+    if (now && pwrite(fd, g_front_name, strlen(g_front_name), 0) > 0) ftruncate(fd, (off_t)strlen(g_front_name));
+}
+
+/* Whether an app is in front, other than `beside` (NULL: any). */
+static bool other_in_front(const char *beside)
+{
+    static int fd = -1;
+    char name[256];
+    struct flock l;
+    int n;
+    if (fd < 0 && (fd = open(IN_FRONT_LOCK, O_RDWR)) < 0) return false;
+    memset(&l, 0, sizeof(l));
+    l.l_type = F_WRLCK;
+    l.l_whence = SEEK_SET;
+    if (fcntl(fd, F_GETLK, &l) != 0 || l.l_type == F_UNLCK) return false;
+    n = (int)pread(fd, name, sizeof(name) - 1, 0);
+    name[n > 0 ? n : 0] = 0;
+    return !beside || strcmp(name, beside) != 0;
+}
+
+static void win_shown(void)
+{
+    static int said = -1, shown = -1;
+    if (g_background) return;
+    /* (MEGLER_SHOWN in the environment, which only a run over SSH has: the app goes on with the screen locked, to be measured with nobody at the phone.) */
+    if (shown < 0) shown = getenv("MEGLER_SHOWN") != NULL;
+    if (shown) g_locked = 0;
+    int paused = g_win_state == NAVIGATOR_WINDOW_INVISIBLE || g_locked, focused = g_win_state == NAVIGATOR_WINDOW_FULLSCREEN && !g_locked;
+    int now = paused * 2 + focused;
+    if (now != said)
+        player_log("navigator: the window %s%s: the app %s", g_win_state == NAVIGATOR_WINDOW_FULLSCREEN ? "in front" : g_win_state == NAVIGATOR_WINDOW_THUMBNAIL ? "a thumbnail" : "out of sight",
+                   g_locked ? ", the screen locked" : "", paused ? "stopped" : focused ? "resumed" : "paused");
+    said = now;
+    in_front(focused != 0);
+    megler_set_paused(paused != 0);
+    megler_set_focused(focused != 0);
+}
+
+/*
+ * The screen's size with the phone upright, whose coordinates every window's place and size are in, however it is turned. Screen says it as the screen is turned
+ * just then -- 1280x720 where the app is started with the phone, or the app before, on its side --, and no BlackBerry 10 phone is wider than high.
+ */
+static int display_size(screen_context_t ctx, int *w, int *h)
+{
+    screen_display_t *displays;
+    int n = 0, size[2] = { 720, 1280 };
+    screen_get_context_property_iv(ctx, SCREEN_PROPERTY_DISPLAY_COUNT, &n);
+    if (n > 0) {
+        displays = (screen_display_t *)calloc((size_t)n, sizeof(*displays));
+        screen_get_context_property_pv(ctx, SCREEN_PROPERTY_DISPLAYS, (void **)displays);
+        screen_get_display_property_iv(displays[0], SCREEN_PROPERTY_SIZE, size);
+        free(displays);
+    }
+    *w = size[0] < size[1] ? size[0] : size[1];
+    *h = size[0] < size[1] ? size[1] : size[0];
+    return 0;
+}
+
+/*
+ * The apps' code compiled ahead of time (ART) is in Megler's shared folder, aot/<package>: an app's own data folder is its sandbox's
+ * alone, and it is the library that has the code compiled as it installs the app (--compile below). Whoever uses it holds a lock on
+ * it: an app that runs one it shares with others of its kind, a compile the whole. An app started while its code is being compiled
+ * runs without: false.
+ */
+static int g_code_lock = -1;
+
+static bool code_folder(const char *package, bool compile, char *out, size_t cap)
+{
+    char p[1100];
+    struct flock l;
+    if (!package[0]) return false;
+    snprintf(out, cap, "%s/%s", AOT_FOLDER, package);
+    snprintf(p, sizeof(p), "%s/lock", out);
+    g_code_lock = open(p, O_RDWR);
+    if (g_code_lock < 0) {
+        mkdirs(out);
+        g_code_lock = open(p, O_RDWR | O_CREAT, 0664);
+    }
+    if (g_code_lock < 0) return false;
+    memset(&l, 0, sizeof(l));
+    l.l_type = compile ? F_WRLCK : F_RDLCK;
+    l.l_whence = SEEK_SET;
+    if (fcntl(g_code_lock, F_SETLK, &l) == 0) return true;
+    close(g_code_lock);
+    g_code_lock = -1;
+    return false;
+}
+
+/*
+ * megler-player <apk> [--splits <dir>] --root <root> --data <a folder of its own> --compile: the app's code compiled and nothing
+ * more of it run (megler_compile_ahead_only), as Android's installd has dex2oat do when it installs an app: no window, no events.
+ * What it says goes to stdout: "step: compile <package> <percent>" as it goes, "compiled: <how it went>" at the end. The exit: 0 compiled
+ * (now or already), 1 failed, 3 the app runs, 4 there is nothing to compile, 5 ended from outside, 6 another app is in front of its user, to which it gives way
+ * (in_front above; with --beside <package> not to that one: an app store waits for the app it installed).
+ */
+static volatile int g_compile_result = -1;
+static char g_compile_said[600];
+
+static void MEGLER_CB compile_over(void *user, int result, const char *said)
+{
+    (void)user;
+    snprintf(g_compile_said, sizeof(g_compile_said), "%s", said ? said : "");
+    __sync_synchronize();
+    g_compile_result = result;
+}
+
+static volatile sig_atomic_t g_compile_left;
+static void compile_leave(int sig) { (void)sig; g_compile_left = 1; }
+
+static int compile_main(megler_run_config *run, const char *package, const char *beside)
+{
+    static char code[1100];
+    struct sched_param p;
+    int policy, said = -1;
+    bool away;
+    if (other_in_front(beside)) return 6;
+    if (!code_folder(package, true, code, sizeof(code))) {
+        printf("compiled: %s runs, or its code is being compiled already\n", package);
+        return 3;
+    }
+    run->code_dir = code;
+    /* (Below what is on the screen: the library, or an app opened meanwhile.) */
+    if (pthread_getschedparam(pthread_self(), &policy, &p) == 0 && p.sched_priority > 8) {
+        p.sched_priority = 8;
+        pthread_setschedparam(pthread_self(), policy, &p);
+    }
+    /* (The library closed meanwhile, or its user stopped it: not a compile that failed.) */
+    signal(SIGTERM, compile_leave);
+    signal(SIGHUP, compile_leave);
+    megler_compile_ahead_only(compile_over, NULL);
+    if (!megler_run(run)) {
+        printf("compiled: %s\n", megler_last_error());
+        return 1;
+    }
+    while (g_compile_result < 0) {
+        const int now = megler_compile_progress();
+        if (now >= 0 && now / 10 != said) printf("step: compile %s %d\n", package, said = now / 10);
+        away = other_in_front(beside);
+        if (g_compile_left || away) {
+            /*
+             * (Said to the next compile, which would count this one with those that ended their process: four of these, and an app was compiled no more. Google
+             * Play Store was not on the Leap after an afternoon of apps closed all at once, its compile with them.)
+             */
+            char mark[600];
+            int fd;
+            snprintf(mark, sizeof(mark), "%s/%s.suspended", AOT_FOLDER, package);
+            fd = open(mark, O_WRONLY | O_CREAT, 0666);
+            if (fd >= 0) close(fd);
+            megler_compile_left();
+            log_write();
+            return away ? 6 : 5;
+        }
+        usleep(200000);
+    }
+    printf("compiled: %s\n", g_compile_said);
+    log_write();
+    return g_compile_result == MEGLER_COMPILED || g_compile_result == MEGLER_COMPILED_ALREADY ? 0 : g_compile_result == MEGLER_COMPILE_NONE ? 4 : 1;
+}
+
+int main(int argc, char **argv)
+{
+    static megler_config cfg;
+    static megler_run_config run;
+    const char *apk = NULL, *root = NULL, *apps = NULL, *storage_arg = NULL, *splits = NULL, *beside = NULL;
+    char log_path[1100], storage[1100];
+    int density = 320, i, quit = 0;
+    char *report, package[256], label[256], held[32];
+    static char code[1100];
+    bool java, compile = false;
+
+    if (argc > 1 && !strcmp(argv[1], "--tool")) return player_tool(argc - 1, argv + 1);
+    g_argv = argv;
+    term_let(false);
+    signal(SIGPIPE, SIG_IGN);
+    {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_sigaction = on_abort;
+        sa.sa_flags = SA_SIGINFO;
+        sigaction(SIGABRT, &sa, NULL);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &g_t0);
+    snprintf(g_player.data_dir, sizeof(g_player.data_dir), "%s", "/accounts/1000/shared/misc/megler/data");
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--data") && i + 1 < argc) snprintf(g_player.data_dir, sizeof(g_player.data_dir), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--data-home") && getenv("HOME")) snprintf(g_player.data_dir, sizeof(g_player.data_dir), "%s/megler", getenv("HOME"));
+        else if (!strcmp(argv[i], "--storage") && i + 1 < argc) storage_arg = argv[++i];
+        else if (!strcmp(argv[i], "--root") && i + 1 < argc) root = argv[++i];
+        else if (!strcmp(argv[i], "--apps") && i + 1 < argc) apps = argv[++i];
+        else if (!strcmp(argv[i], "--density") && i + 1 < argc) density = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--splits") && i + 1 < argc) splits = argv[++i];
+        else if (!strcmp(argv[i], "--compile")) compile = true;
+        else if (!strcmp(argv[i], "--beside") && i + 1 < argc) beside = argv[++i];
+        else if (!apk) apk = argv[i];
+    }
+    if (!apk) {
+        fprintf(stderr, "usage: %s <apk> [--data <dir>] [--root <android root>] [--apps <dir>] [--density <dpi>]\n", argv[0]);
+        return 2;
+    }
+    mkdirs(g_player.data_dir);
+    snprintf(log_path, sizeof(log_path), "%s/player.log", g_player.data_dir);
+    g_log_file = fopen(log_path, "w");
+    log_quietly();
+    /* (BB10's EGL finds its driver by this; an app the navigator starts has it, one started over SSH may not.) */
+    setenv("GRAPHICS_ROOT", "/usr/lib/graphics/msm8960", 0);
+
+    if (compile) {
+        term_let(true);                      /* (it has a handler of its own: compile_leave) */
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        cfg.data_dir = g_player.data_dir;
+        cfg.package_dir = g_player.data_dir;
+        snprintf(storage, sizeof(storage), "%s/storage", g_player.data_dir);
+        mkdirs(storage);
+        cfg.storage_dir = storage;
+        cfg.log = core_log;
+        if (!root || !megler_init(&cfg)) return 1;
+        report = apk_report_kept(apk);
+        report_string(report, "package", package, sizeof(package));
+        if (!report || !strstr(report, "\"engine\":\"java\"")) {
+            printf("compiled: %s has no code of its own\n", package);
+            return 4;
+        }
+        run.apk_path = apk;
+        run.splits_dir = splits;
+        run.width = 720;
+        run.height = 1280;
+        run.density_dpi = density;
+        run.android_root = root;
+        run.ld_records_dir = AOT_FOLDER "/ld-cache";
+        player_services(package[0] ? package : NULL, &run.gms_apk_path, &run.gms_splits_dir, &run.gsf_apk_path);
+        i = compile_main(&run, package, beside);
+        fflush(NULL);
+        _exit(i);
+    }
+    phone_first(true);
+    if (bps_initialize() != BPS_SUCCESS) player_log("bps_initialize failed");
+    if (screen_create_context(&g_player.ctx, SCREEN_APPLICATION_CONTEXT) != 0) {
+        player_log("no Screen context (errno %d): nothing can be shown", errno);
+        return 1;
+    }
+    display_size(g_player.ctx, &g_player.screen_w, &g_player.screen_h);
+    if (screen_create_window(&g_player.win, g_player.ctx) != 0) {
+        player_log("no Screen window (errno %d)", errno);
+        return 1;
+    }
+    {
+        int size[2] = { g_player.screen_w, g_player.screen_h };
+        char group[64];
+        screen_set_window_property_iv(g_player.win, SCREEN_PROPERTY_SIZE, size);
+        /* The window's group: what a child card -- the file picker, the camera, another app started out of sight (cards.c)
+           -- is put over; the navigator refuses a card to an app with none ("viewer launch without a window group"). The
+           GPU's child window joins it too (gpu.c). */
+        snprintf(group, sizeof(group), "megler-%d", (int)getpid());
+        if (screen_create_window_group(g_player.win, group) != 0) player_log("the window's group not made (errno %d): no card can be shown over it", errno);
+    }
+    screen_request_events(g_player.ctx);
+    if (navigator_request_events(0) != BPS_SUCCESS) player_log("no navigator events (started over SSH?): the app is ended by its own exit");
+    phone_first(false);
+    g_player.surface_w = g_player.screen_w;
+    g_player.surface_h = g_player.screen_h;
+
+    cfg.data_dir = g_player.data_dir;
+    cfg.package_dir = g_player.data_dir;
+    if (storage_arg) snprintf(storage, sizeof(storage), "%s", storage_arg);
+    else snprintf(storage, sizeof(storage), "%s/storage", g_player.data_dir);
+    mkdirs(storage);
+    cfg.storage_dir = storage;
+    cfg.log = core_log;
+    player_log("start: the window made; the core starting");
+    if (!megler_init(&cfg)) player_log("megler_init: this process cannot run Android code");
+    player_phone_begin();
+    mg_egl_set_provider(player_egl_resolve);
+
+    report = apk_report_kept(apk);
+    java = report && strstr(report, "\"engine\":\"java\"") != NULL;
+    if (java && root) megler_android_root_ahead(root);
+    report_string(report, "package", package, sizeof(package));
+    report_string(report, "label", label, sizeof(label));
+    report_string(report, "orientation", held, sizeof(held));
+    player_permissions_app(package, label);
+    if (java) player_phonewatch(package, report);
+    free(report);
+    log_to_shared(package);
+    player_settings_apply(package[0] ? package : NULL, &density);
+    /*
+     * Render Size (megler.renderCap, an app's own over it, as the W10M shell's): the longer side of the surface the app draws
+     * to, in pixels -- 960, 1280 (the default), 1600, or 0 for the screen's own -- the window's buffer that size and the
+     * compositor scaling it to the screen; the density less by as much, so that the app lays itself out for the screen's
+     * real size. The Leap's 1280x720 is the default's own; 960 is lighter for its Adreno 225 in games.
+     */
+    {
+        char v[16];
+        int cap = 1280, longer = g_player.screen_w > g_player.screen_h ? g_player.screen_w : g_player.screen_h;
+        if (player_setting(package[0] ? package : NULL, "renderCap", v, sizeof(v)) && v[0]) cap = atoi(v);
+        if (cap > 0 && longer > cap) {
+            double shrink = (double)cap / longer;
+            g_player.surface_w = (int)(g_player.screen_w * shrink + 0.5) & ~1;
+            g_player.surface_h = (int)(g_player.screen_h * shrink + 0.5) & ~1;
+            density = (int)(density * shrink + 0.5);
+            if (density < 120) density = 120;
+            player_log("render size: %d at most: the surface %dx%d for the screen's %dx%d, density %d", cap, g_player.surface_w, g_player.surface_h,
+                       g_player.screen_w, g_player.screen_h, density);
+        }
+    }
+    g_player.upright_w = g_player.surface_w;
+    g_player.upright_h = g_player.surface_h;
+    g_player.density = density;
+    player_turn_surface(player_turn_first(held));
+    if (g_player.angle) player_log("turn: %d degrees from the start (%s): the surface %dx%d", g_player.angle, held[0] ? held : "as the phone is held", g_player.surface_w, g_player.surface_h);
+    player_turn_begin();
+    player_input_begin();
+    virtualkeyboard_request_events(0);
+    wake_begin();
+
+    background_check();
+    snprintf(g_storage_package, sizeof(g_storage_package), "%s", package);
+    snprintf(g_storage_apk, sizeof(g_storage_apk), "%s", apk);
+    snprintf(g_front_name, sizeof(g_front_name), "%s", package);
+    if (!g_background) in_front(true);       /* (from its start on; then as its window is: win_shown) */
+    data_lock();
+    if (g_storage_asked) {
+        storage_main(NULL);
+        navigator_card_close("done", NULL, NULL);
+        player_log_flush();
+        return 0;
+    }
+    run.apk_path = apk;
+    run.splits_dir = splits;
+    run.width = g_player.surface_w;
+    run.height = g_player.surface_h;
+    run.density_dpi = density;
+    run.rotation = g_player.angle / 90;
+    player_window_host(&run.window);
+    run.audio = player_audio_host();
+    run.sensors = player_sensor_host();
+    run.on_exit = on_exit_app;
+    term_begin();
+    if (java) {
+        run.android_root = root;
+        /* (An app of BB10's own shared folder alone: a run over SSH with a data folder of its own keeps its code there too.) */
+        run.ld_records_dir = AOT_FOLDER "/ld-cache";
+        if (code_folder(package, false, code, sizeof(code))) run.code_dir = code;
+        else player_log("code: being compiled by the library now: the app runs without it this time");
+        player_gfx_fonts(root);
+        /* (The window drawn on the GPU unless the flag gfx-soft says otherwise: gpu.c; every other canvas by gfx.c.) */
+        run.gfx = player_gpu_host(player_gfx_host());
+        {
+            static megler_host_font fonts[32];
+            run.host_font_count = player_gfx_host_fonts(fonts, 32);
+            run.host_fonts = fonts;
+        }
+        {
+            struct stat times_flag;
+            if (getenv("MEGLER_GFX_TIMES") || stat("/accounts/1000/shared/misc/megler/flags/gfx-times", &times_flag) == 0) run.gfx = player_gfx_timed(run.gfx);
+        }
+        if (!g_background) player_splash(apk, &run.gfx);
+        if (!g_background) player_gpu_ahead(g_player.surface_w, g_player.surface_h);
+        /* (The phone's apps as the library lists them, apps/ of the shared folder, unless the BAR says another: an app
+           store's install waits for its app to be there, and a launcher lists them.) */
+        if (!apps) {
+            struct stat apps_st;
+            mkdir("/accounts/1000/shared/misc/megler/apps", 0775);
+            if (stat("/accounts/1000/shared/misc/megler/apps", &apps_st) == 0) apps = "/accounts/1000/shared/misc/megler/apps";
+        }
+        run.apps_dir = apps;
+        run.location = player_location_host();
+        run.microphone = player_microphone_host();
+        run.camera = player_camera_host();
+        run.wifi = player_wifi_host();
+        run.bluetooth = player_bluetooth_host();
+        player_services(package[0] ? package : NULL, &run.gms_apk_path, &run.gms_splits_dir, &run.gsf_apk_path);
+        run.keyboard = player_keyboard_host();
+        run.system = player_system_host();
+        player_permissions_host(&run.system);
+        player_cards_host(&run.system, package);
+        run.storage = player_storage_host(package[0] ? package : NULL);
+        run.display = player_display_host();
+        run.codec = player_codec_host();
+        run.media = player_media_host();
+        run.media_session = player_nowplaying_host(package[0] ? package : NULL);
+        run.notifications = player_notices_host(package[0] ? package : NULL);
+        run.speech = player_speech_host(root);
+    }
+    player_phone_told();
+    player_log("run: %s, a surface of %dx%d at %d dpi%s", apk, run.width, run.height, run.density_dpi, java ? ", Java" : "");
+    if (!megler_run(&run)) {
+        player_log("megler_run: %s", megler_last_error());
+        return 1;
+    }
+    if (!g_background) megler_set_focused(true);
+
+    phone_first(true);
+    while (!quit) {
+        bps_event_t *ev = NULL;
+        player_devices_apply();
+        player_keyboard_apply();
+        player_permissions_apply();
+        player_awake_apply();
+        player_turn_apply();
+        player_nowplaying_apply();
+        player_cards_apply();
+        player_notices_apply();
+        player_volume_apply();
+        player_phone_apply();
+        if (g_background && since_start() - g_background_at > 10 * 60 * 1000) {
+            player_log("background: ten minutes for another app's request: the card ends");
+            megler_settle_files();
+            megler_settle_databases(1000);
+            navigator_card_close("done", NULL, NULL);
+            megler_stop();
+            quit = 1;
+            continue;
+        }
+        if (bps_get_event(&ev, 200) != BPS_SUCCESS) continue;
+        if (!ev) {
+            flag_taps();
+            player_turn_flag();
+            heap_said();
+            player_window_flags();
+            continue;
+        }
+        if (g_wake_domain > 0 && bps_event_get_domain(ev) == g_wake_domain) {
+            __sync_lock_release(&g_waking);          /* (before the loop's turn takes what was asked: what comes after wakes it again) */
+            continue;
+        }
+        if (player_turn_event(ev)) continue;
+        if (player_devices_event(ev)) continue;
+        if (player_nowplaying_event(ev)) continue;
+        if (player_keyboard_event(ev)) continue;
+        if (player_permissions_event(ev)) continue;
+        if (player_cards_event(ev)) continue;
+        if (player_notices_event(ev)) continue;
+        if (player_volume_event(ev)) continue;
+        if (player_phone_event(ev)) continue;
+        if (bps_event_get_domain(ev) == screen_get_domain()) {
+            screen_event_t sev = screen_event_get_event(ev);
+            int type = 0;
+            screen_get_event_property_iv(sev, SCREEN_PROPERTY_TYPE, &type);
+            if (type == SCREEN_EVENT_MTOUCH_TOUCH || type == SCREEN_EVENT_MTOUCH_MOVE || type == SCREEN_EVENT_MTOUCH_RELEASE)
+                touch_event(sev, type);
+            else if (type == SCREEN_EVENT_KEYBOARD)
+                player_keyboard_screen(sev);
+            else
+                player_input_screen(sev, type);
+        } else if (bps_event_get_domain(ev) == navigator_get_domain()) {
+            int code = (int)bps_event_get_code(ev);
+            if (code == NAVIGATOR_INVOKE_TARGET) {
+                if (!background_invoked(ev)) player_notices_invoked(ev);
+            } else if (code == NAVIGATOR_CARD_READY_CHECK) {
+                /* (a card out of sight stays so: its window is never said ready) */
+                if (!g_background) navigator_card_send_card_ready();
+            } else if (code == NAVIGATOR_CARD_CLOSED) {
+                player_log("background: the asking app closed the card (%s): the app ends", navigator_event_get_card_closed_reason(ev) ? navigator_event_get_card_closed_reason(ev) : "?");
+                megler_settle_files();
+                megler_settle_databases(1000);
+                megler_stop();
+                quit = 1;
+            } else if (code == NAVIGATOR_EXIT) {
+                player_log("navigator: exit");
+                player_log_flush();                     /* (the navigator waits a moment, and no longer) */
+                megler_stop();
+                quit = 1;
+            } else if (code == NAVIGATOR_SWIPE_DOWN || code == NAVIGATOR_BACK) {
+                /* BB10 has no Back key: the swipe down from the top edge is it here (the keyboard's while it is up). */
+                if (!player_keyboard_back()) {
+                    int r = megler_back(500, 3000);
+                    player_log("navigator: back (%d)", r);
+                }
+            } else if (code == NAVIGATOR_WINDOW_STATE) {
+                g_win_state = (int)navigator_event_get_window_state(ev);
+                win_shown();
+            } else if (code == NAVIGATOR_DEVICE_LOCK_STATE) {
+                g_locked = navigator_event_get_device_lock_state(ev) != NAVIGATOR_DEVICE_LOCK_STATE_UNLOCKED;
+                win_shown();
+            } else if (code == NAVIGATOR_APP_STATE) {
+                /* The scheduler's partitions: an app without run_when_backgrounded is stopped behind others (a frozen
+                 * process, as Windows' suspended app): what it holds is let go first, and taken back as it runs again. */
+                int s = navigator_event_get_app_state(ev);
+                player_log("navigator: the app %s", s == NAVIGATOR_APP_FOREGROUND ? "in front" : s == NAVIGATOR_APP_BACKGROUND ? "behind others" : "to be stopped");
+                if (s == NAVIGATOR_APP_STOPPING) {
+                    megler_settle_files();
+                    megler_settle_databases(500);
+                    g_settled = 1;
+                } else if (g_settled) {
+                    megler_resume_databases();
+                    g_settled = 0;
+                }
+            }
+        }
+    }
+    player_omx_end();
+    return 0;
+}

@@ -1,0 +1,100 @@
+package android.graphics.drawable;
+
+import android.graphics.*;
+import android.graphics.drawable.shapes.Shape;
+
+public class ShapeDrawable extends Drawable {
+    private Shape mShape; private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG); private int mW = -1, mH = -1; private Rect mPadding;
+    public ShapeDrawable() {}
+    public ShapeDrawable(Shape s) { mShape = s; }
+    public Shape getShape() { return mShape; }
+    public void setShape(Shape s) { mShape = s; onBoundsChange(getBounds()); invalidateSelf(); }
+    public Paint getPaint() { return mPaint; }
+    public void setIntrinsicWidth(int w) { if (mW != w) { mW = w; invalidateSelf(); } }
+    public void setIntrinsicHeight(int h) { if (mH != h) { mH = h; invalidateSelf(); } }
+    /* (Four times nothing is no padding: a view keeps its own with such a background.) */
+    public void setPadding(int l, int t, int r, int b) { setPadding((l | t | r | b) == 0 ? null : new Rect(l, t, r, b)); }
+    public void setPadding(Rect p) { mPadding = p == null ? null : new Rect(p); invalidateSelf(); }
+    @Override public void setDither(boolean d) { mPaint.setDither(d); invalidateSelf(); }
+    @Override public void setColorFilter(ColorFilter f) { mPaint.setColorFilter(f); invalidateSelf(); }
+    @Override public ColorFilter getColorFilter() { return mPaint.getColorFilter(); }
+    @Override public int getIntrinsicWidth() { return mW; }
+    @Override public int getIntrinsicHeight() { return mH; }
+    @Override public boolean getPadding(Rect p) { if (mPadding != null) { p.set(mPadding); return true; } return super.getPadding(p); }
+    private ShaderFactory mShaderFactory;
+    public ShaderFactory getShaderFactory() { return mShaderFactory; }
+    /** The shader the paint draws with, remade for each size (a drawable drawn into the shape, Duolingo's buttons). */
+    public void setShaderFactory(ShaderFactory f) { mShaderFactory = f; updateShader(getBounds()); invalidateSelf(); }
+    private void updateShader(Rect b) { if (mShaderFactory != null && b.width() > 0 && b.height() > 0) mPaint.setShader(mShaderFactory.resize(b.width(), b.height())); }
+    public void setXfermode(Xfermode x) { mPaint.setXfermode(x); invalidateSelf(); }
+    @Override protected void onBoundsChange(Rect b) { if (mShape != null) mShape.resize(b.width(), b.height()); updateShader(b); }
+    /* Megler: Android's, the shape's own outline at the drawable's alpha (it was Drawable's, the bounds at no alpha): a view
+       clipped to the outline of a rounded ShapeDrawable is clipped to its curves, and its shadow follows them. */
+    @Override public void getOutline(Outline outline) {
+        if (mShape != null) {
+            mShape.getOutline(outline);
+            outline.setAlpha(getAlpha() / 255.0f);
+        }
+    }
+    /*
+     * Megler: the constant state, which Android's has. A copy is a ShapeDrawable -- whatever class this one is, as
+     * Android's ShapeState.newDrawable gives -- of the shape's clone, a copy of the paint, and this one's sizes, padding,
+     * shader factory, alpha and tint as they are when the copy is asked for. Apps copy a drawable through its state without
+     * asking whether there is one (DrawableWrapper has an instance), and a wrapper's or a layer list's copy takes its
+     * drawables' own copies.
+     */
+    private ConstantState mMeglerState;
+    @Override protected ConstantState meglerState() {
+        if (mMeglerState == null) mMeglerState = new ConstantState() {
+            @Override public Drawable newDrawable() { return meglerCopy(); }
+        };
+        return mMeglerState;
+    }
+    private ShapeDrawable meglerCopy() {
+        ShapeDrawable c = new ShapeDrawable();
+        c.mPaint.set(mPaint);
+        if (mShape != null) {
+            try { c.mShape = mShape.clone(); }
+            catch (CloneNotSupportedException e) { c.mShape = mShape; }
+        }
+        c.mW = mW; c.mH = mH;
+        if (mPadding != null) c.mPadding = new Rect(mPadding);
+        c.mShaderFactory = mShaderFactory;
+        c.mAlpha = mAlpha;
+        c.mTintList = mTintList; c.mTintMode = mTintMode;
+        if (meglerFill != null) c.meglerFill = new java.util.HashMap<>(meglerFill);
+        return c;
+    }
+    /** Draws the shape: subclasses override this to draw it their way. */
+    protected void onDraw(Shape shape, Canvas c, Paint p) { shape.draw(c, p); }
+    /* the drawable's alpha scales the paint's own when drawing, as Android's does: setting it must not make a transparent paint opaque */
+    private int mAlpha = 255;
+    @Override public void setAlpha(int a) { mAlpha = a & 0xff; invalidateSelf(); }
+    @Override public int getAlpha() { return mAlpha; }
+    @Override public void draw(Canvas c) {
+        Rect b = getBounds();
+        int prev = mPaint.getAlpha(), alpha = prev * (mAlpha + (mAlpha >> 7)) >> 8;
+        if (alpha == 0 && mPaint.getXfermode() == null && !mPaint.hasShadowLayer()) return;
+        boolean tinted = meglerTintOn(mPaint);
+        mPaint.setAlpha(alpha);
+        if (mShape != null) {
+            int save = c.save();
+            c.translate(b.left, b.top);
+            onDraw(mShape, c, mPaint);
+            c.restoreToCount(save);
+        } else c.drawRect(b, mPaint);
+        if (tinted) mPaint.setColorFilter(null);
+        mPaint.setAlpha(prev);
+    }
+    // ---- generated by tools/compat/fillmembers.py: the platform's members this class does not write (signatures only)
+    private java.util.HashMap<String, Object> meglerFill; /* made at the first set (megler.Fill) */
+    public void clearMutated() {}
+    // ---- end of generated members
+    // ---- generated by tools/compat/genstubs.py: the platform's nested classes this class does not write
+    public static abstract class ShaderFactory {
+        private final java.util.HashMap<String, Object> meglerProps = new java.util.HashMap<>();
+        public ShaderFactory() {}
+        public abstract android.graphics.Shader resize(int p0, int p1);
+    }
+    // ---- end of generated nested classes
+}

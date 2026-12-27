@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- BB10's test app of MediaCodec's H.264 (tools/build-test-app.sh with MEGLER_TEST_APPS=app/bb10-tests): a 576x1024
+     stream decoded to buffers, its pictures counted and timed (the phone's own decoder, app/bb10/omx.c, or FFmpeg). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="megler.test.codec" android:versionCode="1" android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="28" />
+    <application android:label="@string/app_name">
+        <activity android:name=".Main" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

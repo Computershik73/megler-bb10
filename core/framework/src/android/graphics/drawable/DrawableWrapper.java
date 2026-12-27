@@ -1,0 +1,64 @@
+package android.graphics.drawable;
+
+import android.graphics.*;
+
+public class DrawableWrapper extends Drawable implements Drawable.Callback {
+    private Drawable mDrawable;
+    public DrawableWrapper(Drawable d) { setDrawable(d); }
+    public void setDrawable(Drawable d) { if (mDrawable != null) mDrawable.setCallback(null); mDrawable = d; if (d != null) { d.setCallback(this); d.setBounds(getBounds()); } invalidateSelf(); }
+    public Drawable getDrawable() { return mDrawable; }
+    @Override public void draw(Canvas c) { if (mDrawable != null) mDrawable.draw(c); }
+    @Override protected void onBoundsChange(Rect b) { if (mDrawable != null) mDrawable.setBounds(b); }
+    @Override public int getIntrinsicWidth() { return mDrawable == null ? -1 : mDrawable.getIntrinsicWidth(); }
+    @Override public int getIntrinsicHeight() { return mDrawable == null ? -1 : mDrawable.getIntrinsicHeight(); }
+    @Override public boolean getPadding(Rect p) { return mDrawable != null ? mDrawable.getPadding(p) : super.getPadding(p); }
+    @Override public void getOutline(Outline o) { if (mDrawable != null) mDrawable.getOutline(o); else super.getOutline(o); }
+    @Override public void setAlpha(int a) { if (mDrawable != null) mDrawable.setAlpha(a); }
+    @Override public int getAlpha() { return mDrawable == null ? 255 : mDrawable.getAlpha(); }
+    @Override public void setColorFilter(ColorFilter f) { if (mDrawable != null) mDrawable.setColorFilter(f); }
+    @Override public void setTintList(android.content.res.ColorStateList t) { if (mDrawable != null) mDrawable.setTintList(t); }
+    @Override public void setTintBlendMode(BlendMode m) { if (mDrawable != null) mDrawable.setTintBlendMode(m); }
+    @Override public boolean isStateful() { return mDrawable != null && mDrawable.isStateful(); }
+    @Override public boolean hasFocusStateSpecified() { return mDrawable != null && mDrawable.hasFocusStateSpecified(); }
+    @Override protected boolean onStateChange(int[] s) { return mDrawable != null && mDrawable.setState(s); }
+    @Override public void setHotspot(float x, float y) { if (mDrawable != null) mDrawable.setHotspot(x, y); }
+    @Override public void setHotspotBounds(int l, int t, int r, int b) { if (mDrawable != null) mDrawable.setHotspotBounds(l, t, r, b); }
+    @Override public void getHotspotBounds(Rect out) { if (mDrawable != null) mDrawable.getHotspotBounds(out); else out.set(getBounds()); }
+    @Override public void jumpToCurrentState() { if (mDrawable != null) mDrawable.jumpToCurrentState(); }
+    @Override protected boolean onLevelChange(int l) { return mDrawable != null && mDrawable.setLevel(l); }
+    public void invalidateDrawable(Drawable who) { invalidateSelf(); }
+    public void scheduleDrawable(Drawable who, Runnable what, long when) { scheduleSelf(what, when); }
+    public void unscheduleDrawable(Drawable who, Runnable what) { unscheduleSelf(what); }
+    /*
+     * Megler: the constant state of the wrappers that have one on Android -- InsetDrawable, ClipDrawable, RotateDrawable and
+     * ScaleDrawable, each of which says what its copy is (meglerNewAround). A DrawableWrapper that is none of them has none,
+     * as Android's. Apps copy a drawable through its state without asking whether there is one: Material's NavigationView
+     * gives every row of its menu `itemBackground.getConstantState().newDrawable()` of the InsetDrawable it made in code
+     * round the rows' shape, and EhViewer ended in NavigationMenuAdapter.onBindViewHolder on the null the base Drawable's
+     * getConstantState() gave. A copy is a wrapper of the same kind and settings round the wrapped drawable's own copy -- or
+     * round the drawable itself where that has no constant state, as LayerDrawable's and DrawableContainer's copies do
+     * (Android's wrapper has no state then; several of Megler's drawables have none where Android's have). The state is the
+     * drawable as it is when the copy is asked for, not as it was when the state was.
+     */
+    private WrapperState mMeglerState;
+    @Override protected ConstantState meglerState() {
+        if (mMeglerState == null && meglerNewAround(null) != null) mMeglerState = new WrapperState(this);
+        return mMeglerState;
+    }
+    /** A new wrapper of this one's kind and settings round that drawable, for a copy; null where the kind has no constant state. */
+    DrawableWrapper meglerNewAround(Drawable d) { return null; }
+    final Drawable meglerCopy(android.content.res.Resources res) {
+        ConstantState s = mDrawable != null ? mDrawable.getConstantState() : null;
+        return meglerNewAround(s != null ? s.newDrawable(res) : mDrawable);
+    }
+    static final class WrapperState extends ConstantState {
+        private final DrawableWrapper mOwner;
+        WrapperState(DrawableWrapper owner) { mOwner = owner; }
+        @Override public Drawable newDrawable() { return mOwner.meglerCopy(null); }
+        @Override public Drawable newDrawable(android.content.res.Resources res) { return mOwner.meglerCopy(res); }
+    }
+    // ---- generated by tools/compat/fillmembers.py: the platform's members this class does not write (signatures only)
+    public void clearMutated() {}
+    public void setXfermode(android.graphics.Xfermode p0) {}
+    // ---- end of generated members
+}

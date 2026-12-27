@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<qnx xmlns="http://www.qnx.com/schemas/application/1.0">
+  <id>megler.probe</id>
+  <name>MeglerProbe</name>
+  <versionNumber>0.0.1</versionNumber>
+  <description>Megler BB10 host-capability probe (dev/research).</description>
+  <author>Computershik73</author>
+
+  <initialWindow>
+    <systemChrome>none</systemChrome>
+    <transparent>false</transparent>
+  </initialWindow>
+
+  <asset path="mg_probe" entry="true" type="Qnx/Elf">mg_probe</asset>
+
+  <permission system="true">run_native</permission>
+  <permission>access_shared</permission>
+
+  <configuration name="device">
+    <platformArchitecture>armle-v7</platformArchitecture>
+  </configuration>
+</qnx>

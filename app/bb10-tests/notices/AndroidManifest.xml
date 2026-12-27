@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- BB10's test app of what the phone shows and shares for an app (tools/build-test-app.sh with MEGLER_TEST_APPS=app/bb10-tests):
+     notifications in the BlackBerry Hub, a call's alert with its buttons, the phone's clipboard and its volume. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="megler.test.notices" android:versionCode="1" android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
+    <application android:label="@string/app_name">
+        <activity android:name=".Main" android:label="@string/app_name" android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

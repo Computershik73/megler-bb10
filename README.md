@@ -1,0 +1,45 @@
+# Megler for BlackBerry 10
+
+Android apps on BlackBerry 10 (QNX 8, ARMv7), by the core of
+[Megler for Windows 10 Mobile](https://github.com/Computershik73/megler-w10m): Android 9's ART and libraries run in an ordinary
+BlackBerry process, and the core stands in for the Linux kernel, bionic and the system's services. BlackBerry's own Android
+runtime (4.3) is not used.
+
+**State, 2026-12-27.** The library (0.1.0.49) installs APKs, each an app of its own on the home screen. Tried on one phone, a
+BlackBerry Leap with 10.3.3: Google Play with an account signed in, TikTok Lite at 25 to 30 frames a second, AIDA64, Google's
+Calculator, Android's Settings, a WebView of Chromium's, sound behind other apps, notifications in the Hub, BlackBerry's keyboard,
+its file picker and camera. The Z10, Z30, Q5, Q10, Classic and Passport have not been tried. What is open is in
+[docs/PORT-STATUS.md](docs/PORT-STATUS.md).
+
+**It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
+root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
+
+**To install it**: `Megler-BB10-<version>.zip` of the [releases](https://github.com/Computershik73/megler-bb10/releases) has the
+package, scripts for a PC with Windows, and what to do in English and Russian. After that Megler offers its new versions itself.
+What goes wrong belongs in the [issues](https://github.com/Computershik73/megler-bb10/issues), with the logs that `3-logs.cmd` makes.
+
+## What is where
+
+| | |
+|---|---|
+| `core/` | Megler's core, shared with the W10M repository (`core/UPSTREAM` says which state of it); the QNX host is `core/src/host/mg_host_posix.c` |
+| `app/bb10/` | the player: one app's process -- window, GPU drawing, video, sound, keyboard, phone |
+| `app/bb10-library/` | the library (Cascades/QML) and `megler-lib.sh`, which makes and installs each app's package |
+| `app/bb10-phone/` | text messages and calls for an app that may have them |
+| `app/bb10-tests/`, `core/tests/` | test apps and the core's self-test |
+| `probe/` | small programs that asked the phone how it does things, and their answers ([probe/README.md](probe/README.md)) |
+| `tools/` | building and running: `build-player-qnx.sh`, `build-library-qnx.sh`, `build-tests-qnx.sh`, `bb10-run.sh` |
+
+Building wants BlackBerry's NDK 10.3.1, the Android root the W10M repository makes (`tools/bb10-android-root.sh`) and FFmpeg
+(`tools/build-ffmpeg-qnx.sh`); `BBNDK_ROOT` says where the NDK is.
+
+## Author
+
+Megler is made by Computershik: [Telegram channel @cmplog](https://t.me/cmplog),
+[profile on 4pda](https://4pda.to/forum/index.php?showuser=4458524),
+[Megler for Windows 10 Mobile and desktop Windows](https://github.com/Computershik73/megler-w10m).
+
+## Licence
+
+GPL-3.0, as the W10M repository. What others' works its package holds, and under which licences, is in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md). Google's apps and
+services are in neither; the package has code compiled ahead of time from Google Play services, which is of use only where its owner has installed them.

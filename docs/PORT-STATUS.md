@@ -1,0 +1,867 @@
+# Megler-BB10 port status
+
+## Done (2026-12-14)
+- Feasibility proven on a rooted BlackBerry Leap (STR100-2, QNX 8.0, MSM8960,
+  Adreno 225). See docs/FEASIBILITY.md and probe/.
+- **Core ported and running on the device.** The whole Megler core + test suite
+  (`core/`, imported from megler-w10m `megler` @ bc39cd0a) compiles and links for
+  armle-v7 with the BB10 NDK (`qcc 4.8.3`, `-std=gnu11`, softfp) via
+  `tools/build-tests-qnx.sh`, producing `mg_tests` (ELF32 ARM). It runs on the
+  rooted Leap over SSH and executes the suite ("megler core on qnx-arm").
+- Host layer ported in `core/src/host/mg_host_posix.c`, QNX branches guarded by
+  `#if defined(__QNXNTO__)` (Linux kept in `#else`): procmgr PROT_EXEC/MAP_FIXED
+  self-grant, shm_open(SHM_ANON) sections, 64-bucket futex, poll() socket-notify,
+  QNX `uc_mcontext.cpu.gpr[]`/`spsr` in the signal handlers, utimes/opendir+stat
+  (no *at), st_mtime, ip_mreq, AF_LINK, fcntl non-block. No `_GNU_SOURCE` on QNX.
+
+## Device test runs (2026-12-15)
+**The whole suite passes on the Leap: 9258 checks, 0 failed** (run mgt12, EXIT=0, after
+the speed work below; ~15 min where it took ~40).
+Guest libraries and the Dalvik
+tests included: fresh guest `.so`s from `tools/build-guest.sh` and DEX fixtures from
+`tools/build-dvm-fixtures.sh` (imported from upstream, 3fb0d20), both copied to
+`/accounts/1000/shared/misc/megler/armeabi-v7a` (the October set there lacked what the
+current tests call; kept in `armeabi-v7a.oct18`). Earlier fixes: futex return
+semantics (fadd393), foreign directory listing (afeea83, d013797).
+
+### Fixed in this round
+- **Guest thread pointer** (51f49c2) — the blocker. cp15 c13 holds nothing per
+  thread on QNX (TPIDRURW is not switched, TPIDRURO reads a constant) and gcc's
+  `__thread` is emulated (`__emutls_get_address`), so no coprocessor slot exists.
+  QNX's per-thread `struct _thread_local_storage` is always the first word of the
+  CPU page (`_cpupage_ptr` = 0xffff1000 on the Leap; each core's page mapped at the
+  same address, the word written at each switch), and `pthread_getspecific(k)` is
+  `tls->__keydata[k]`. So the guest TP is a pthread key's value, and the host gives
+  the patcher a chain of loads (`mg_guest_tp_chain`): each `mrc p15,0,rX,c13,c0,3`
+  becomes `movw/movt rX,&cpupage->tls; ldr; ldr [+__keydata]; ldr [+key*4]; b back`
+  (24 bytes of island, only rX changes). probe/shmexec.c checked the chain from 4
+  threads × 2M reads with yields: 0 wrong. On the device the Thumb-2 guest library
+  block (TLS through the thread pointer, threads, setjmp, PLT, …) passes whole.
+- **ARM svc way out** (5fb9abc): `mg_stub_svc_entry` reads the guest TP by the same
+  chain (room made in the stub, blob regenerated), so Go's ARM svcs are led out
+  (libt_go: 1305 calls, 501 on the system-call stack) instead of trapping.
+- **Sections that run code** (2bef032, `mg_tests.c:467`): BB10 refuses PROT_EXEC of
+  any shared-memory object (shm_open, shm_ctl ANON, /dev/shmem, /tmp — EPERM, whatever
+  procmgr abilities), but a file on the QNX6 file system maps MAP_SHARED|PROT_EXEC
+  beside a writable view. Sections stay shm; the first `mg_section_map_code` moves one
+  into an unlinked file (MEGLER_SECTIONS, TMPDIR, ./tmp, ./data,
+  /accounts/1000/shared/misc, .) and remaps its existing views over themselves.
+- **Interface proxies hang** (c4de3ed): the proxy lock was unfair; a caller retaking
+  it in a loop starved `disableInterfaceProxy` for ever on QNX. Now a ticket lock.
+- **Sockets** (5959dd5): the QNX socket watcher was level-triggered and spun on a core
+  while any socket stayed writable — now EPOLLET by hand (events re-armed when
+  `mg_sock_ready` finds them gone). POLLRDHUP/POLLERR synthesized with a MSG_PEEK
+  (`:375`, `:538`); SO_REUSEPORT beside SO_REUSEADDR for UDP (`:631/633`); BSD
+  netmasks of family 0 (`:1158`).
+- **Files** (ff2cfd9): remove of a folder → EISDIR (QNX unlink gives EPERM; /sdcard
+  checks, `:591`, `:1221`); rename over an empty folder replaces it (QNX: EEXIST);
+  foreign `set_times` via the broker's descriptor and `futime()` (QNX 6.6 has it).
+- **JIT helpers on a softfp host** (b495b2b): the Thumb-2 JIT calls its float/double
+  helpers (rem-float/double, long↔float/double) hard-float; QNX's C is softfp, so they
+  are `pcs("aapcs-vfp")` there. Fixed every rem_*_jit case and `t.Jit.byCalls`.
+- **Listings in one read** (see git log, "a folder listed with its entries' stats"):
+  no fstatat on QNX 6.6, but `_readx(_IO_XFLAG_DIR_EXTRA_HINT)` on a directory's
+  descriptor brings each entry's lstat with it (probe/dirextra.c). A foreign folder's
+  owner is now asked once per listing (`mg_storage_tests.c:515`, `:553`); the last
+  entry of a full buffer, which comes without its stat, is read again (seek to the
+  d_offset of the entry before it).
+- **Stack bounds** (d2b61e1): procfs TIDSTATUS answers ENOTTY; the bounds now come
+  from `__tls()->__stackaddr` up to the struct (the stack's top). Fixes the crash
+  report's "lr on the stack" (`mg_tests.c:6023/6024`).
+
+- **Conditional SWP** (3190339): the Krait under QNX runs SWP itself and exchanges even
+  when its condition fails (probe/swpprobe.c); the patcher turns each conditional
+  SWP/SWPB into `B<cond>` to the island, where it stands unconditional.
+- **Loopback delivery** (5282684): io-pkt queues loopback TCP to the receiver a moment
+  after `send` returns; for a connection whose ends are both this process's (paired at
+  accept by the connecting socket's address), `send` waits with poll until the other end
+  is readable (≤20 ms, usually µs) — as Linux has it. Throughput unchanged.
+
+### QNX's own, adapted to rather than fought
+- File times are whole seconds (QNX's `struct stat` has no more); `mg_storage_tests.c:472`,
+  `:521` expect the truncation on QNX (0768651).
+- No stack for faults (no SA_ONSTACK in QNX's libc): a fault on a thread whose sp is on
+  an inaccessible page cannot be delivered. The test of a goroutine's stack given back
+  by non-Go code is skipped on QNX, as on Windows (7765971); Go's own giving back is
+  kept committed and tested.
+
+### Running the suite
+`tools/build-tests-qnx.sh`; scp `build/tests-qnx/mg_tests` to a NEW name under
+`/apps/megler.probe.testDev_egler_probeba8512ac/native/` (overwriting a mapped one is
+"Resource busy"), `chmod 755`, run `on -X aps=foreground <it> /accounts/1000/shared/misc/megler/armeabi-v7a
+<scratch>` in the background with a watchdog (a whole run takes about 35-40 min). Remove the scratch folder first and
+check it is gone: leftovers of a crashed run fail the inotify and rename tests. The
+log is line-buffered since 074feb4; look at a stopped run with `pidin`.
+`pdebug 8000` on the device + `ntoarm-gdb` (`target qnx <ip>:8000`, `attach`) gives
+stacks (libc frames do not unwind; resolve return addresses found on the stack). Kill
+pdebug afterwards, and clear `/var/log/*.core` from crashed runs: the Leap hung once
+after a few crashed runs with pdebug left running.
+
+## The player: Android apps on the Leap (2026-12-15)
+`app/bb10/` is the shell (`tools/build-player-qnx.sh` -> `build/player-qnx/megler-player`):
+`megler-player <apk> [--data <dir> | --data-home] [--storage <dir>] [--root <android root>]`.
+
+- **Native apps**: BB10's own EGL/GLES2 (Adreno 225, softfp like Android) given to the
+  core as they are, but for what the core asks of ANGLE (egl.c): the platform display is
+  the one display, the D3D device a token, and the shell's "texture" the player's Screen
+  window, of which a real window surface is made. The demo draws at ~47 fps with sound.
+- **Java apps**: the Android root on the phone (`tools/bb10-android-root.sh`: a W10M root
+  with this repo's framework and libcore overlay, 94 MB, no WebView yet), SQLite where
+  `build/sqlite/sqlite3.c` is, pictures as the window's own buffers, a starting picture
+  (the app's icon) at once. Drawing: the core's software stand-in for shapes, paths,
+  clips, bitmaps and images, and FreeType for text (gfx.c: Roboto & co. from the root,
+  the phone's fonts as fallback). AIDA64 runs: list, pages, taps, Back, live sensors.
+- **Input**: Screen multi-touch; Back is the swipe down from the top bezel.
+- **Sound**: QSA out (audio.c); microphone: QSA capture.
+- **Devices** (devices.c, camera.c): sensors and location through BPS on the main loop;
+  cameras through the camera API (video viewfinder, NV12).
+- **Unattended runs**: `<data>/flags/shot` writes a BMP of the screen, `<data>/flags/tap`
+  takes "x y" lines and "back"; the log file's lines carry ms since the start.
+- **Install as an app of its own**: `tools/bb10-install-apk.sh <apk>` makes a
+  development-mode BAR of the player for the APK (aapt's label and icon) and installs it
+  through the installer PPS as root; `--uninstall` takes it away (by its Package-Id). The
+  home screen lists unsigned development-mode apps with Development Mode on: enabled on
+  the Leap as root (`dev_mode_enabled:b:true` into `/pps/system/development/devmode`, the
+  owner's yes, 2026-12-15). AIDA64 so installed shows on the home screen and runs from it,
+  in its own sandbox (HOME), not as root.
+- **Speed** (AIDA64): scrolling ~30 frames a second (was 2-5): the stand-in's fills and
+  blend made cheap, glyphs as cached FreeType masks, the window's posts on a thread of the
+  player's with only the changed part copied. The core's `__thread` variables through a
+  faster `__emutls_get_address` (85 -> 12 ns an access, `mg_emutls_qnx.c`); an APK's
+  files read without a 256 KB buffer each and kept inflated. Start: the activity at
+  0.9 s, a starting picture at once. A heavy page (AIDA64's CPU page) still takes ~4 s:
+  the framework's resources in Java (ResTable, obtainStyledAttributes) and the app's own
+  work.
+
+## The library app: Megler on the home screen (2026-12-15, not yet run on the phone)
+`app/bb10-library/` (`tools/build-library-qnx.sh` -> `build/library-qnx/Megler_<version>_BB10.bar`,
+id `megler.library`): the W10M shell's library and settings on Cascades, BB10's own toolkit.
+
+- **Library**: apps added from an APK or a bundle (.apks .xapk .apkm) by the file picker,
+  "Find in Downloads", `inbox/` of the shared folder (USB, the test kit), or an APK opened
+  with Megler (its invoke target). Each app's page: Open, Add to Home Screen (again), its
+  own settings, Clear cache, Clear data, Remove from the Home Screen, Remove from the
+  library, its log, what the core read of the APK.
+- **An app of its own** per APK, made on the phone: `megler-player --tool bar` writes the
+  development-mode BAR BlackBerry's packager would (Package-Id = `testDev_` + the id's last
+  11 characters, dots as `_`, + the id's Java hashCode in hex, `_` to 27 characters; author
+  and version ids = `test` + base64url of the text padded with spaces to 17 bytes; SHA-512
+  digests in the manifest; an invoke target `megler.<package>.open`), checked against the
+  packager's output. Installed by the installer's PPS job as root.
+- **Root from the library**: BB10's own helpers that read commands from their input
+  (`__root`, `u_root`, which AutoRoot's `use.root` opens) tried in turn (`--tool
+  root-check`); which of them an app's sandbox may run is the phone's to say -- the kit's
+  first runs tell.
+- **Settings** (settings.ini in the shared folder, the W10M keys): the apps' language and
+  region (the phone's through BPS by default), light or dark (Megler's look and the apps'
+  night mode), location of the phone or a place, time zone (default: the zone of the
+  phone's offset, `Etc/GMT-N`, as BB10 gives apps no zone name), density, Megler's
+  language; an app's own over Megler's (`app.<package>.*`). Developer and Thanks as on
+  W10M. Texts: the W10M shell's `strings/*.json` (eight languages) with `bb10.*` and a few
+  BB10 wordings over them.
+- **The player** now has the touch keyboard (BPS virtual keyboard: layout and Enter by the
+  field, its height, Screen key events as text and editing keys, Back hides it), links
+  opened by the navigator, other Megler apps started by their invoke target, its log in
+  the shared folder (`logs/<package>.log`), and the tools the library and the kit use
+  (`tool.c`: report, icon, unpack, bar, root, install, uninstall, launch, clear-data,
+  clear-cache, shot, tap, swipe, version).
+- **Unattended**: files in `flags/` of the shared folder ask the library at its start for
+  root-check, home-all, home-/open-<package>, save-logs. The work-PC kit (outside the
+  repo, as the W10M kits) drives it over SSH: install, apps one at a time with shots and
+  swipes, the core's suite, logs into a zip.
+
+### Brought over later the same day (commits 938ef7e..2fad55c)
+- **The core is W10M's of 0.1.0.903** (megler-w10m origin/megler ad2bdf22): 1138 upstream
+  commits applied three-way over this port's (core/UPSTREAM); the QNX builds take libxaac,
+  libwebp and SQLite; framework, libcore overlay, DEX fixtures and guest libraries rebuilt.
+- **The Android root** is W10M's of 2026-12-15 with Android's System WebView (178 MB), in
+  the library's BAR.
+- **Google Play or microG**: the first start's question where Google's APKs are in
+  `bundled/` (the kit's google archive); Google Play services and Play Store put in the
+  library and on the home screen while wanted; the player gives each Java app Google's own
+  services or microG's (Megler's and the app's setting), Play Store always Google's.
+- **Permissions** (player/permissions.c, the library's App Permissions): W10M's groups and
+  answers, Megler's question as a BB10 dialog.
+- **Android Storage**: the phone's Download, Documents, Music, Pictures, Movies, DCIM,
+  Books and Podcasts folders in an app's /sdcard (player/folders.c), chosen in settings.
+- **Updates**: GitHub's releases searched for `Megler_<version>_BB10.bar`, downloaded,
+  checked against GitHub's SHA-256, installed as root; Update All makes again the apps'
+  BARs an older Megler made. None is published yet.
+- **Android Settings** (AOSP 9's) in the BAR, put on the home screen once.
+- **Video and sound decoding**: FFmpeg 4.3.1 for QNX (tools/build-ffmpeg-qnx.sh, LGPL):
+  MediaCodec's H.264, H.265, AAC, MP3 (pictures as NV12, 720p said to apps) and
+  MediaPlayer's files (MP4, Matroska, Ogg, MP3, AAC, WAV, FLAC).
+
+Not ported from the W10M shell yet: compatibility reports (the inbox's worker takes W10M's
+families only, and its log checks are of W10M's megler.log), screen saver, background
+modes, browser and links defaults, data ZIPs.
+
+### Open
+- The library and everything the player got on 2026-12-15 (keyboard, settings, tools, BARs
+  made on the phone, root from an app, the new core, services, permissions, folders,
+  FFmpeg, WebView) are built but not yet run on the phone: the work-PC kit checks them.
+- WebView: Chromium's APK is not in the root yet (an app making one at start ends).
+- GL views of Java apps are read back and composed in software (~274 ms a frame at
+  first); a Screen window per GL layer would avoid it.
+- Camera picture orientation unchecked (BB10 lists sizes upright); MediaCodec (video
+  decoding) has no host yet.
+- Start costs left: boot class path and ICU loaded and rewritten each start (~1.2 s);
+  stop-the-world GC (no write watch on QNX); AndroidX recreating an activity for its
+  night mode (~1.3 s for AIDA64), a framework matter shared with W10M.
+
+## On the phone, 2026-12-16
+- Play Store signed in and showing its store; library 0.1.0.22 installed, Update All
+  made all ten apps again.
+- **Faults resume after mprotect in the handler** (probe/segvprobe.c: all three cases);
+  the old "not resumable" was wrong. So:
+  - libraries' code is filled as touched on QNX too (cf998bb): Play Store's native code
+    88 MB -> 7 MB;
+  - QNX faults tell a Thumb fetch across a page's end (pc + 2) and a write from a read
+    (readable = a write) (78312f6);
+  - **a write watch of page protection** (mg_host_posix.c, QNX): the collector marks
+    alongside the app. Play Store's collections stopped it 599 ms (median, 51 of them),
+    862 (p90), 986 at most; now two stops of 10-195 and 42-130 ms. A watch fault costs
+    about 55 us (probe/watchbench.c), 45 of them QNX's signal delivery. Flag
+    no-write-watch turns it off.
+  - **every processor's stores finished** (mg_mem_flush_writes, fbe507d): the thread runs
+    on each processor in turn (run mask), as Linux's membarrier reasons. The collector
+    precleans: at the second stop 5-300 written pages left (5-30 ms); second stops mostly
+    7-97 ms, the longest now the references' (71, 143 ms). Starting the watch again
+    takes 4-274 ms, the app running (an mprotect of a megabyte 0.33 ms).
+  - phantom references (8,000-59,000 Cleaners a collection) cleared after the second
+    stop, the threads running, before the sweep (11ee96e): the stop's references 0-11 ms.
+  - a thread being stopped or let go is waited for at the collector's priority (QNX's
+    sched_yield lets no lower one run), 17522b0: to stop 1 ms median, 14 p90, 205 max
+    (was 2, 38, 662). Play Store's stops over 46 collections: 18 ms median, 79 p90.
+- **Installs from an app store work** (b2c5e09): the player's install_apk copies what the
+  core hands over (<package>.apks, a session's base and splits) into from-apps/ and opens
+  the library on it; the library takes it in, puts the app on the home screen and keeps
+  apps/apps.txt (the phone's apps for the Java apps; the player passes apps/ to every
+  app). Play Store updated itself to 55.0.19 and installed Calculator, both reported
+  INSTALLED. BB10's shell has no printf; QNX's sed gave a number's group one digit.
+- Play Store's first minute: the log written by a thread every 200 ms and standard error
+  to /dev/null (653ad48), the Java side's flags kept a second (01dcd73), the network
+  interfaces kept a second (c72a2ee): the log lock, Native.flag and if_nametoindex gone
+  from the main thread's profile; first frame 22.3 s (27.5). What is left there is the
+  app's own start: ~70,000 classes linked, ICU locale data, XML, LevelDB, file stats
+  (getLastModifiedTime, 16-29% of its native time), the collector 8-15%, and drawing on
+  the CPU (30-45 ms a frame).
+- player tool `type <text>` types into the app in front (unattended runs).
+- A stat costs 0.55-0.75 ms anywhere in /accounts (probe/statbench.c): mg_path_stat keeps
+  a path's answer 0.5 s on QNX, forgotten by this process's changes (c6cc10a).
+  getLastModifiedTime0 in Play Store's main thread's native time 5-9% from 10-29%.
+- Next: the Java views drawn on the GPU (GLES2 megler_gfx_host for the window's canvas,
+  present through EGL), in place of the software stand-in (core/tests/mg_gfx_standin.c).
+- gfx stand-in: layers are pictures of their own (Lottie's mattes, f7c9060); unturned
+  bitmaps 45x faster (f3f42dc).
+- Suite on the phone with fresh guest fixtures (build-guest.sh, build-dvm-fixtures.sh;
+  the old set kept as armeabi-v7a.dec15). Left failing, from the core merge, not looked
+  into yet: wait_said (mg_tests.c:553), a DNS NXDOMAIN answer (mg_net_tests.c:1487),
+  SQLite's locks across connections (mg_tests.c:13252-13316), the mmap scatter's span
+  (9853: QNX places them over 1063 MB), the JIT cache rewritten under its view
+  (mg_dvm_tests.c:1029-1049). The svc left as written is skipped on QNX (it is a QNX
+  kernel call there).
+
+## Sound, 2026-12-17 (library 0.1.0.23)
+
+The test app megler.test.sound (core/tests/app/sound, tools/build-sound-test.py) plays a
+440 Hz tone through an AudioTrack for 90 s and logs its playback head every 2 s; it has a
+media session with metadata and art. On the Leap:
+
+- In front, behind another app (onPause/onStop, the window out of sight) and with the
+  screen off and locked: the head keeps pace with the clock, the QSA output reports no
+  underruns. The BARs ask run_when_backgrounded, so the scheduler never stops them.
+- A gap heard once: the feeding thread stood 0.9 s in Log.i. The player's log writer
+  held the lines' lock while it wrote the shared folder (af0d776: buffers traded under
+  the lock, the file written outside it). The mixer now says the gaps it sees
+  (a412508, "audio: 10 s: N gaps in the app's sound"); the QSA counter cannot see them,
+  since the mixer writes silence for a dry voice.
+- The first String.format costs 265 ms on the Leap (ICU's number symbols), most of a
+  second while the app still starts: a speed item.
+- Screen locked = Android's onStop (NAVIGATOR_DEVICE_LOCK_STATE, af0d776);
+  NAVIGATOR_APP_STATE stopping settles files and databases.
+- Now Playing (app/bb10/nowplaying.c, bps/mediaplayer.h): register + acquire on the first
+  play, state and metadata (track, artist, album, art as a PNG, next/previous); commands
+  come back as Android media keys; SEND_DATA (the volume overlay shown) sends the
+  metadata again; REVOKE pauses. Checked with `megler-player --tool media
+  pause|next|play|status`. The lock screen itself shows no player; the volume overlay
+  does (not seen in a screenshot: screencapture leaves overlays out).
+- The output device (bps/audiodevice.h) goes to megler_set_audio_output: headphones,
+  Bluetooth, HDMI. Not yet checked with headphones in.
+
+## Cards, Wi-Fi, calls, 2026-12-17 (library 0.1.0.24, built, not run on the phone)
+
+The phone was at the owner's work; all of this is built and in the kit (5-cards.cmd), not yet seen on the Leap.
+
+- pick (app/bb10/cards.c): the file picker card, sys.filepicker.target, action bb.action.OPEN, type
+  application/vnd.blackberry.file_picker, its settings a PPS object as the Cascades FilePicker sends them
+  (libbbcascadespickers' strings: Mode Picker/PickerMultiple, Type a JSON list of Picture, Document, Music,
+  Video, Other, Filter "*.pdf;*.txt", ImageCrop). Its answer, read as the card closes
+  (NAVIGATOR_CHILD_CARD_CLOSED): every "uri" ("file://...", %-escaped), else "filepath", else the data as
+  paths; the raw answer is logged ("pick N: the card closed"), the guess to be checked there. The camera
+  card sys.camera.card, bb.action.CAPTURE, data "photo" or "video", answers the file's path. Each file is
+  copied into the request's folder on a thread of its own. ACTION_OPEN_DOCUMENT_TREE: a popup list of the
+  phone's folders the app's /sdcard has.
+- share_text: navigator_invoke_query of bb.action.SHARE, text/plain; one target is invoked at once, several
+  are a popup list. EXTRA_SUBJECT goes first on a line of its own where the text lacks it.
+- uninstall_app: the player invokes the library's new target megler.library.uninstall
+  (application/x-megler-uninstall, data "<package>\n<asking package>"); the library asks the user
+  (uninstall.confirm.asked) and removes the app as Remove does, or writes
+  installs/<package>.uninstall.txt "declined" for megler.Installs.
+- The permissions dialog took every dialog event; it takes only its own now (dialog_event_get_dialog_instance).
+- The audio route (audio.c): the stream's audio manager handle (snd_pcm_get_audioman_handle, else
+  audio_manager_get_handle + snd_pcm_set_audioman_handle) becomes AUDIO_TYPE_VOICE with the default device
+  (the earpiece, or a headset) or AUDIO_DEVICE_SPEAKER; back to AUDIO_TYPE_MULTIMEDIA. Nothing is asked of
+  the audio manager until an app asks for a route.
+- Wi-Fi (app/bb10/wifi.c): wifi/wifi_service.h -- state, connection (SSID, BSSID, channel; signal and
+  security from the scan), the last scan, saved profiles, the radio's power. Join is left out: BB10 lets an
+  app add only a hotspot aggregator's profiles. Every BAR asks access_wifi_public now, so every app asks the
+  user once after Update All.
+- Speed: megler.Preload makes the locale's formats (LocaleData, String.format, NumberFormat, DateFormat) on a
+  thread of their own as the app starts, as Android's zygote has them made (flag no-preload).
+
+- Bluetooth LE (app/bb10/bluetooth.c, library 0.1.0.25, built only): btapi's radio (bt_ldev_*), LE scans
+  (bt_le_add_scan_device of BT_LE_BDADDR_ANY; a scan response appended to its advertisement's data; the
+  address kind from bt_rdev_get_type), GATT and pairing. BB10 connects services, not devices: Android's
+  connection is every primary service the stack knows of the device (bt_rdev_get_services_gatt, found
+  first by bt_rdev_refresh_gatt_services_async where none is known) connected by bt_gatt_connect_services,
+  each an "instance"; discovery lists each instance's characteristics, descriptors and included services;
+  a service's own handle is taken as the one before its first characteristic's declaration; each handle
+  is kept with its instance for reads and writes; the CCCD written becomes bt_gatt_enable_notify /
+  _indicate. Pairing is the stack's own dialog (pairing_reply does nothing). A device the stack has not
+  heard (no scan) cannot be connected: CONNECTION 0, 133. Whether a BAR needs a permission for btapi is
+  not known: bt_device_init's failure is logged ("the stack refused"). The kit's 5-cards runs the core's
+  Bluetooth test app for the radio and what a scan hears ("bluetooth: 10 s: N advertisements").
+
+- background_app (library 0.1.0.26, built only): what W10M does with an app service, BB10 does with a
+  card. Every BAR has a second invoke target, megler.<package>.background, of type card.previewer on the
+  same entry point (no second entry point: it might be a second icon). The asking app's player
+  (cards.c) invokes it as its child card, the request ("megler.PlayLicensing.<app>",
+  "megler.PlaySplits...") as the invocation's data; END closes it (navigator_card_close_child) once no
+  request holds it; STATE is OPENING, OPEN once the navigator took the invocation, FAILED when it refused
+  it or the card closed by itself. The card is the Play Store's own BAR in its own sandbox (its account,
+  its databases), a process of its own beside a Play Store that may run in front. Its player
+  (player.c) sees the invocation among the first navigator events, before the starting picture: it
+  asks the navigator to hold its window back (navigator_card_request_card_ready_check) and never says
+  it is ready, posts nothing, is never focused, ignores the window's states, and hands the request to
+  megler_start_activity behind MEGLER_BACKGROUND_PREFIX before megler_run; NAVIGATOR_CARD_CLOSED settles
+  its files and databases and ends it; ten minutes at most. To be seen on the phone: whether the
+  navigator shows the held card after its timeout (black, or nothing), whether the asking app is told
+  it is out of sight meanwhile (it would pause), and whether a second request reaches the card that is
+  up (a refusal is logged and the first goes on). The kit's 5-cards runs the core's licence test app
+  against the real Play Store (an answer of 258, ERROR_INVALID_PACKAGE_NAME, is a Play Store that does
+  not know the test app: the path works).
+
+Still missing against W10M: NFC (the Leap has none), system bars (BB10 apps are full screen: nothing
+covers them), biometrics (no BB10 phone has a fingerprint reader), speech.
+
+## On the phone, 2026-12-17 night and 12-18 (library 0.1.0.26-0.1.0.27)
+
+Seen on the Leap:
+
+- Wi-Fi: on, the connection (SSID, BSSID, 2437 MHz, 72 Mbit/s), the saved networks. A scan gives the Wi-Fi service's
+  last scan alone (one network); what scans heard is kept two minutes now (db7d726).
+- Bluetooth: btapi opens with no BAR permission; the radio's state and name come. The radio was off: scans not seen.
+- Play licensing through the Play Store's card works: the card's process starts with no window (nothing seen over the
+  asking app), the licensing service binds (19 s from a cold start), checks pass as the app's calls and Google's server
+  answers (3, not market managed, for the test app); the card is closed when the app lets go. The first check after the
+  Play Store's cold start took 83 s (its Volley request queued 80 s while Finsky and GMS started): later ones 0.5 s. LVL
+  waits 10 s: a cold Play Store is still too late for a game's first check.
+- Two fixes it needed: the player's window had no window group, and the navigator refuses a card to such an app
+  ("viewer launch without a window group": the pickers too) -- c142935; and the BB10 library never wrote the phone's
+  apps' activities.json and services.json, so no app could bind another's service ("no such service") -- c0ddb15.
+- File picker: one file, several, the photo picker, a cancel, a type filter (PNGs hidden for a PDF), the WebView's file
+  input. The card answers reason "save", data [{"uri":"file:///..."}], as guessed. Camera: photo and video (the camera
+  card answers a path); a second camera card asked at once after the first closed by itself: cards wait 1.5 s now.
+  Folder list: a tap marks an item and closes nothing: OK added (d354bf9); the app got
+  content://com.android.externalstorage.documents/tree/primary%3AMusic.
+- Pictures: the player had no JPEG decoder at all (the stand-in's PNG and ICO only): the camera's photo was 0x0.
+  images.c: JPEG by the system's libjpeg 8, GIF by giflib, BMP (102ac2f); the 3072x1728 photo reaches the app.
+- Share: 8 targets (BBM, Text Messages, Remember, QR code...) listed; the Play Store's link shown as a QR code.
+- Uninstall: the library's question came up and answered itself yes five seconds later, no one touching the phone, and
+  Calculator was uninstalled (put back from the library at once). The SystemDialog's default button is its confirm button;
+  the return key selects it. 0.1.0.27: Cancel is the default and a yes within the first second is no (9770f22). Seen
+  after: the question waits, Cancel writes installs/<package>.uninstall.txt "declined", and the Play Store hears "The user
+  said no". The Play Store still shows Calculator "Uninstalling..." from the interrupted run.
+- The library took every file of flags/ away, the players' keep-awake and allow-permissions too: only its own now.
+- tools: megler-player --tool shot <out> display reads the display itself (BB10's dialogs included). A power key press
+  must be b_down and b_up in one script: a b_down left held across ssh calls rebooted the phone.
+- Open: GitHub's TLS from the library's update check fails (error:1407742E, the protocol version: BB10's OpenSSL against
+  api.github.com).
+
+## The shared layer (how apps share / communicate on BB10)
+`/accounts/1000/shared/` + the `access_shared` permission is the analogue of the
+W10M publisher-shared folder; the common Android filesystem lives there. Note:
+`mg_section` uses an unlinked `shm_open` object (process-local), moved to an unlinked
+file once code is mapped from it — switch to named objects if sections are ever used
+cross-process.
+
+## The Play Store's speed on the Leap, 2026-12-18 (library 0.1.0.28)
+
+Measured by the core's own log (cpu: startup, hot:) and by the kernel's thread states (pidin -F "%b|%h|%J|%B" sampled
+every 0.3 s: probe-free, and the only way to see a thread blocked on the disk):
+
+- The process used a quarter of the two cores while it started; most threads waited for the runtime's lock
+  (mg_dvm_lock), whose holder was itself waiting on the disk (REPLY to devb_sdmmc) in 40% of the samples.
+- probe/mapbench.c: a page of a file's view comes in at 0.4-0.9 ms on QNX, from the cache or not; reading runs at
+  35-50 MB/s; the file cache does not keep a 66 MB APK. A DEX file's checksum touched every page of its view, and with its
+  code left out each method's code came through 1 MB windows as its class was linked: all under the runtime's lock.
+- e5fe0b1: on QNX DEX files are read whole into memory (mg_file_read_view), and viewed whole by default. First frame
+  32 s -> 22.9 s; class loading on the runtime's threads 70-100 s -> 17 s; the process 298 MB, 169 MB of it DEX.
+  5c715f4 reads an APK's other DEX files ahead, off the lock (22.3 s).
+- 481eaae: source.txt of the apps folder was one line (the core reads the APK's path from the second): no other app's
+  APK could be had, and the Play Store's main thread looked for them and their splits over and over (open, access,
+  length); a miss is now kept ten seconds. The Search tab: ~25 s -> 8-10 s after the tap.
+- Next: File.lastModified on the main thread (30-70% of its native samples after the start; who calls it wants deeper
+  stacks than the sampler gives), SQLite and LevelDB opens, the 15 s GoogleFont timeout, GMS's attach on the critical path.
+
+### Later on 2026-12-18 (library 0.1.0.29)
+
+- File.lastModified was not a few paths asked again and again (none 200 times in 10 s: stat_counted) but every stat slow:
+  4 to 50 ms where the host answers in 0.6 (flag stat-times: 466 stats, 17 s in 10 s across the threads). Each step is a
+  clock tick: QNX's scheduler is strict, its threads of one priority take turns of 4 ms, and all 150-210 threads of the app
+  ran at the process's priority -- nothing an app asked (Process.setThreadPriority) was done, mg_thread_set_priority being
+  empty on POSIX. 0a54f92: a level above normal is that many priorities above the process's (the UI thread always, as
+  Android's app in front's; the render thread; audio); below normal stays at the process's (a thread below is never run
+  while those above keep both cores busy, and the layer has spins); a thread started runs at the process's priority, not
+  its creator's. Starts alternated with the flag no-thread-priorities: 13.7 and 19.1 s with, 24.9, 20.8 and 27.9 without.
+- 7242715: GmsCore's attachBaseContext takes 8-14 s on the Leap (on Play Store's GoogleApiHandler), and it was done under
+  MicroG's monitor: the main thread, running the attachOnMain request posted to it, and every lookup of a service waited
+  on it -- 14 s of the main thread's in one start. It has a lock of its own now, and the main thread leaves an attaching
+  under way to its thread.
+- ab535a9: Play Store registers an ActivityLifecycleCallbacks on a thread of its own while its first activity is created;
+  the copy taken meanwhile held a null, and the app ended at its start (NullPointerException in onActivityPreCreated).
+- ec752b0, 6627cac: "EIO" that Play Store and Google Play services met a dozen times a minute was the host's EFAULT (a
+  read into Java memory whose page the collector's write watch had shut again while the read waited on the disk: QNX's
+  kernel fails such a write where an app's store faults and is let through) and EINTR (open, stat, rename broken into by
+  the layer's own signals). Both are made again now; none in the log since.
+- Flags for the next round: stat-times; stuck-all (with a stuck main thread, every busy thread's stack) and stuck-idle
+  (the idle ones too), in <appdata>/data/megler/flags of the app on BB10.
+- What the main thread waits for now, between its first activity and its first frame (3-15 s of the 17-30): a future of
+  Play Store's (cojc.bt) in its lifecycle callbacks, whose task waits for a monitor held by a thread in Google Services
+  Framework's GservicesProvider.queryPrefix -- the flags of Play Store and of the services it hosts. The first frame still
+  varies 14-30 s from start to start on the same build (the phone's warmth, the JIT's caches made anew by each new player).
+- Not seen again: one start of six with the priorities hung at 20 s, every Java thread waiting for the runtime's lock and
+  GoogleApiHandler (attaching GmsCore) not in any of the layer's waits; ten more starts went through.
+
+### The evening of 2026-12-18 (library 0.1.0.30)
+
+- Play Store asked to sign in again: the Google account in accounts.json had no password (Google Play services'
+  long-lived credential): "Long live credential not available", BadAuthentication, "User needs to (re)enter credentials".
+  Not the W10M causes (the key store's mobstore_encrypt, SQLite locks held while suspended): no key store error in the
+  logs. Each process wrote the accounts whole from what it had last read, and read the file again only when its time or
+  length changed (a time in seconds on QNX, a stat kept half a second): a lost write. 19a59f2: every change under
+  accounts.lock (O_CREAT|O_EXCL; the layer grants every fcntl lock, so no file lock is had between processes), on the file
+  read again, with only the change applied; a cleared password or a removed account is said with its stack. The lost
+  password cannot be had back: one more sign-in.
+- e9c12a8: String.intern finds a string already interned without the runtime's lock.
+- Tried and taken back: GmsCore's BOOT_COMPLETED after the first frame (it comes 15 s after it already); the app's own
+  DEX files read ahead from their registration (the first frame 18.4 s on average before, 20.6 after: the reads compete
+  with the start for the flash); the flag gms-no-boot made the start no faster (19.8-28.3 s against 16.7-20.9).
+- What the start is: 0.6 of the two cores used in its first 20 s, the rest waits; the process's processor time to the
+  first frame (9-21 s) moves with the wall time (14-30 s), and a 20 MB checksum runs 25% faster after 3 minutes at rest
+  than right after a start (the phone's warmth). Measure starts in alternation, a pause before each series.
+
+### WebView on QNX, the night of 2026-12-18 (library 0.1.0.31)
+
+- Every WebView ended at its first page: "Unexpected errors compiling sksl_shared: expected an identifier, but found '"
+  (the token's text began with a NUL), then Skia's FATAL "Unable to load module sksl_shared" -- the WebView test app in 6
+  of 7 runs, Play Store at Google's sign-in, Settings' Add account. Not with the flag ld-no-demand (3 of 3 fine), and not a
+  change of these days (players of 0.1.0.22 and 0.1.0.27 the same). ld-demand-audit: every page of the texts filled as
+  touched held what it should at the crash (6590 pages). probe/privprobe.c: the private view sees the shared window.
+- probe/neonprobe.c: QNX keeps neither d0-d31 nor FPSCR across a signal handler. The layer's short memcpy (mem_small) loads
+  up to eight q registers before it stores any; a later load that faulted on a page of a text not filled yet ran the fault
+  handler, whose code (pread, memset) uses NEON, and the stores wrote what it left. 3a41ed8: the fault handler, the
+  collector's stop and the interruption keep the VFP/NEON registers and FPSCR (VFP_KEPT_HANDLER). The WebView test app:
+  no SkSL failure in 3 runs; its draw check failed in 2 (the page white 1.5 s after loading: the phone is slow).
+- Google's sign-in now loads and times out: GmsCore's MinuteMaid gives its page about 60 s ("Timed-out. Loading took too
+  long"), and Play Store's main thread spent them in WebView's synchronous CookieManager.setCookie (41% of its samples) and
+  GmsCore's LevelDb.nativeOpen (26%), 233 messages queued. WebView itself: a local page loads 30 s after the WebView is made.
+
+### Google's sign-in loads, 2026-12-19 night (library 0.1.0.32)
+
+- GmsCore's MinuteMaid gives its page auth_minute_maid_timeout (a Phenotype flag of its own, 90 s by default, 60 s as the
+  server sent it in some runs), from its activity's onResume. Not changed: a server's flag of Google's.
+- probe/secprobe.c: a 68 MB section file made with ftruncate costs 5.8 s on QNX6 (no holes; writing its last byte, 9 s);
+  a writable window of it mapped, written and unmapped 80 ms. e44a2c2: a page filled as touched is written with pwrite
+  (0.35 ms; the private views see it: secprobe2.c). The 5.8 s stay: a section kept across starts would save them.
+- f95021f: the main thread waited 60% of the time for the render thread drawing a spinner (20 ms a frame in software at
+  40 frames a second); now a frame is put off to the next vsync while the one before is still drawn (0-1 ms of waiting).
+- b34a2e9: WebView's first certificate check read the system's 118 trusted certificates on the spot; accounts.google.com's
+  handshake stood 10-16 s and Google's server closed it (ERR_SOCKET_NOT_CONNECTED). Preload reads them beside the app's
+  start (3 s).
+- With all three, tapped 45 s after Play Store's start, the page's request still went out 58-65 s after MinuteMaid's
+  onResume: its pipeline waits on Google Play services' boot work (BOOT_COMPLETED's module inits, LevelDB, DroidGuard), which
+  Android has done long before an app starts. Tapped 3 minutes after the start, the request went 10 s after onResume and
+  Google's sign-in page was on the screen. Next: Google Play services' boot work kept off the start (or slower), the
+  section kept across starts, WebView's 18 s from its glue to its first navigation.
+- The owner signed in on the Leap (2026-12-19, 00:20): the account added ("Add account completed successfully"), Google
+  services' consent accepted, Play Store's store shown signed in, and again after Play Store started anew (library 0.1.0.32
+  installed meanwhile): no "Long live credential not available" in 120 s. A "Something went wrong" seen between the consent
+  and the store was not found in the log (the store loaded on its own). The account's password in accounts.json is cleared
+  by Google Play services themselves 5 s after the sign-in (cxly.h -> AccountManager.clearPassword: the credential kept in
+  their own store), so its absence afterwards is not a lost write; 19a59f2's lock stays, the cause of the earlier
+  re-sign-in is not proven. Key attestation (darklaunch, checkin, DroidGuard) is refused as before, by design.
+
+## The shared core and the rest of W10M's shell, 2026-12-19 evening (library 0.1.0.33, built, not run on the phone)
+
+The phone could not be reached (neither USB networking nor Wi-Fi answered): everything here is built and in the kit only.
+
+- **The core is megler-w10m codex's own** (997bf02b, 722772f): the BB10 port lives in that core since the merges 6b08eeb3
+  and 55f88b2e, and this repository's core equalled their replay. core/UPSTREAM says how a later core comes here: whole,
+  from a codex commit. The codex root now carries ART's own runtime and boot image (lib-art, framework/arm,
+  framework/art), which the core uses on Windows only: left out of the BB10 root (ef162fb), 53 MB.
+- **Default apps** (91c7b1e): Settings, Default Browser (the BlackBerry Browser, or a browser app of the library) and
+  Opened with "Always"; an app's settings, Opening Links (verified, all, none; its sites; Clear Defaults). The core's
+  megler.Resolver already went by apps/defaults.ini; the library shows and writes it (src/Defaults.cpp).
+- **In the Background** (f8af569): "run" (as before) or "rest" -- a BAR without run_when_backgrounded, which BB10 stops
+  out of sight (sound too: unlike W10M, where a heard app runs on). The library makes the affected BARs again.
+- **Storage sizes** (6749938): the player measures its app's data and cache as it goes out of sight
+  (apps/<package>/storage.txt), the app's page shows them.
+- **Update All after a Megler update** (9c07883): as W10M's AfterUpdate, all apps or the testers' list
+  (misc/megler/update-after.txt), not under 20% battery unless charging.
+- **USB debugging** (88b5a91): the core's adbd answered every new key no; the player now asks "Allow USB debugging?"
+  (once, always, no). Over USB networking: adb connect 169.254.0.1:5555.
+- **Probe** (7f2344f, b90bc80): Settings, Checks, runs megler_probe through `--tool probe`; its lines as a log.
+- **Render Size** (51df89a): megler.renderCap, the surface's longer side; 960 is lighter on the Leap's Adreno 225.
+- **Data ZIPs** (7c73a1b): an app's page installs a ZIP of its data (OBB, Android/data) or into /sdcard, and takes the
+  latter away again, through the core's megler_data_zip_install / megler_sdcard_zip_install / megler_sdcard_installed.
+- **Speech synthesis** (c94a019): BB10 has no TTS an app may use; the player carries eSpeak NG 1.52.0 (GPL-3.0,
+  tools/build-espeak-qnx.sh: data built natively in WSL, 24 MB, every language; the library by qcc) as the
+  megler_speech_host the core's megler.Speech engine speaks through.
+
+Still not ported: the screen saver (Cascades gives no easy "no touch on any screen" and the Leap's screen is an LCD),
+compatibility reports (the reports worker takes W10M's families and log format only: the owner's decision), speech
+recognition (W10M has none of its own either), NFC (the Leap has none), system bars (BB10 apps are full screen),
+biometrics (no BB10 phone has a fingerprint reader).
+
+### On the Leap, 2026-12-19 late evening (libraries 0.1.0.33 and 0.1.0.34)
+
+- The new root unpacked in 53 s; Update All after the update made 17 apps again by itself in 6.5 minutes and wrote
+  megler.afterUpdate.done. Each app asked BlackBerry's permissions once more at its next start (OK pressed); a remake
+  with the same permissions asked nothing.
+- Speech: Megler's engine bound, eSpeak NG 1.52.0 at 22050 Hz, a Russian and an English sentence spoken with their words
+  marked (app/bb10-tests/speech). Russian was first spoken by Afrikaans: the core takes 64 voices and eSpeak NG lists
+  them alphabetically -- the phone's language and the common ones come first now (ba1d632).
+- adb: adb_enabled=1, `adb connect 169.254.0.1:5555`, "Allow USB debugging?" with the PC's fingerprint and name, Allow
+  once; adb devices, shell, pm list packages, logcat worked.
+- In the Background, rests: the BAR without run_when_backgrounded; with another app in front, "the app to be stopped",
+  its threads held, storage.txt written (data 86 KB); back in front, resumed.
+- Render Size 960: surface 540x960, density 240; touches missed until 24727f0 (BB10's source position is the buffer's).
+- Probe from Settings: its lines (twice until 2453ba8). Data ZIPs: an OBB and a file into Android/obb and Android/data, a
+  ZIP into /sdcard/games/test and taken away again.
+- GitHub: BB10's OpenSSL offers TLS 1.0 alone; the player's fetch is BearSSL's now (2e1a367): TLS 1.2 with GitHub,
+  Google, howsmyssl; expired, self-signed and wrong-host certificates refused. The update check reads GitHub's releases
+  (15, none with a BB10 BAR yet).
+
+## Drawing on the GPU and Play Store's "no connection", 2026-12-20 (players after 0.1.0.34)
+
+- TikTok Lite with the phone's H.264 decoder (props.txt of a Redmi Note 7S, sdk-31, string-swap of its h265 header): the
+  stand-in's gradients, fills and copies made faster (NEON, rows, deferred fills), 13 -> 22-28 frames a second; then the
+  window on the GPU (gpu.c), now the default (fa9a147; the flag gfx-soft, shared or the app's, for base): the render
+  thread 5-20 ms a frame against 21-25, the decoder's 28-30 frames a second put on the screen within a video either way.
+  A window whose app draws with OpenGL on a view goes back to base at the first read of its memory (the core composes
+  the GL frames with the views into the app's own window, under the GPU's child window).
+- Not the GPU's, seen while measuring: TikTok's decoder opened and closed with no sample, for 30 s, on an 18 MB video that
+  is not fast-start (its moov out of reach at ~350 KB/s: in software runs too); one fault in libkeva
+  (KevaMultiProcessBlockFile::Clear reading 64 KB of an 8 KB mapping).
+- Play Store's "no connection": its gRPC calls time out at 20 s while Google Play services, in its process, get the auth
+  token through CronetDynamite, which they load late. Libraries took 1-3.6 s each before their constructors (a 72 KB one
+  among them) and libcronet's JNI_OnLoad 2.6-3.2 s: QNX's turns again, the loader's few hundred calls each waiting for
+  150-200 threads. dc37221 + 021c52d: the loading thread one priority above the process's for the load and its
+  JNI_OnLoad (mg_thread_lift_begin/end, QNX only): libcronet 1.4 s in all (3.6-7.7), its JNI_OnLoad 77 ms. The home
+  page with its lists at 45-60 s, images at 60-75 s, no timeouts. A slow load is said by its steps in the log.
+- Tried and taken back: lifting a lock's holder for its waiters (mg_lock, as Windows does). Alternated three and three:
+  with it the first frame 20-25 s and one start of three never showed the home page in 90 s; without it 14.5-21 s and
+  the home page every time.
+- Testing: the screen went off between runs and a start then ran behind the lock screen (a thumbnail, its log says
+  "the screen locked"): the Leap's ExtPwr.IdleTimeout/StandbyTimeout (/pps/services/pbrain/backlight/settings) raised
+  from 300 to 3600 s with the owner's leave. A line "stacks" in <data>/flags/tap says every Java thread's stack.
+
+## W10M's build 1000, and ART, 2026-12-26 (library 0.1.0.37)
+
+The core is megler-w10m's `next-1226` at 557cd168c, package 0.1.0.1000, with what BlackBerry needs on top; apps run on
+Android 9's ART. What both need of it is on megler-w10m's branch `bb10-1226` (each commit names ours), which the W10M side
+has taken; the two cores are the same line for line. The framework's DEX files, the boot image and the code compiled of
+them are the package's own, byte for byte: another framework here would make them void.
+
+Installed on the Leap, run there as each app's own user with the screen locked; **not yet seen on the screen**: the library's own steps
+after an update, permission dialogs, sound behind another app, notifications, an app that starts itself again.
+
+### From the process's start to the first frame, warm
+
+| | before ART (0.1.0.34) | earlier on the 26th | 0.1.0.37 |
+|---|---|---|---|
+| Play Store | 14.5 to 21 s | 5.3 to 5.6 | 2.9 to 3.1; its front page with its pictures 9.3 to 11 (over 34 before) |
+| TikTok Lite | | 11.6 with its bytecode verified as it ran, then 5.5 to 8 | 3.9 to 4.1 |
+| Settings | | 8 to 9 | 3.0 to 3.4 |
+| Calculator | | 5.0 | 3.1 to 3.3 |
+| AIDA64 | | 2.8 to 3.0 | 1.9 to 2.0 |
+
+The first start after the phone's own is slow (TikTok Lite 17 to 19 s): the flash gives 20 to 29 MB/s (probe/coldfile.c), and the
+Android root's copy in memory is made 20 s into the first app's run.
+
+### What it was
+
+- **Paths.** A stat or an open is 0.5 ms and 2 to 3 for an app's user, 26 in line with others while an app starts. The folders Megler
+  alone changes are known by heart (host/mg_host_known.c), an APK is open once for all, small reads come out of 8 KB
+  read ahead, /dev/urandom is open once, the files Megler's apps share are kept while they are the same.
+- **Views.** QNX throws a file's pages out of memory as its last view is closed: a page of each stays mapped. What is written into
+  a shared view is in the file 20 ms after the munmap, not at once: it is written out before.
+- **Google Play services' boot work**, a core for 20 s in every app's process, waits until the app is quiet (gms-boot-at-once: not).
+- **The resource table** was read whole five times for an app's name and icon.
+- **fsync** stops every other call about files while it lasts (probe/filecost.c): not changed.
+- Tried and taken back, each with its numbers in the probe named: an app's files brought in by the process itself (faultlock.c);
+  threads that waited first (turns.c); Google Play services' threads behind the app's (turns.c); the Java heap's pages
+  touched ahead.
+
+### The profile
+
+The flag cpu-profile says where the processor's time goes (it said "not seen 94%"): `data/megler/cpu-profile.txt`, with the calls of Megler's
+above each place. Play Store's first 12 s: ART 47% -- classes loaded and linked 15 to 18, the collector 7, the
+interpreter and calls 8 --, Megler 16, the C library and the kernel 13, compiled code 15. Next, by that: an app image of the
+classes its profile names, and a profile of what ran on the phone for a second compile.
+
+### Found on the way
+
+- A write into memory an app had made read-only went on on every host but Windows, where Android gives a SIGSEGV.
+- A loop that yields keeps a core from every thread below it for good on QNX. The counting player's lock did: the Leap hung on
+  the evening of the 26th until its power key was held. mg_thread_yield sleeps after 64 turns.
+- A pthread's place in QNX's `/proc/self/as` is where it last entered the kernel, not where it runs: a signal asks it.
+
+### Not here yet, of what W10M has
+
+SMS and the call log, NFC, the bars' insets. (The screen turned, fonts for every script, keys with Meta, mouse and gamepad: 0.1.0.38, below.)
+
+## The screen turned, fonts, mouse, and quicker starts, 2026-12-26 night and 12-27 (libraries 0.1.0.38 and 0.1.0.39)
+
+**0.1.0.38.** The screen turns with the phone and for an app that asks for it (app/bb10/turn.c): the new picture is there 0.3 to 0.45 s after.
+Text in every script Android has a font for, by the phone's own fonts where the root has none, shaped by the phone's HarfBuzz, and colour emoji
+(app/bb10/shape.c, emoji.c); the same fonts for a WebView. A mouse, a game controller, keys with modifiers (app/bb10/input.c): tried by the tool's
+events alone, no such device was at hand.
+
+**0.1.0.39.** Installed on the Leap with the screen unlocked; its own steps after an update were seen on the screen: the Android root unpacked in 46 s, all 22 apps made
+again by themselves in 6 minutes. The rest of what is to be looked at there is under "To be seen on the screen".
+
+### Play Store's start, warm
+
+| | 0.1.0.37/38 | 0.1.0.39 |
+|---|---|---|
+| its first frame | 3.0 to 3.1 s | 2.3 to 2.4 |
+| its page's content (the network's part in it changes) | 9.1 to 9.7 | 7.7 to 9.6 |
+| its first start after its compile | 5.7 | not measured apart: 4.4 with both files made cold by hand |
+
+### What it was
+
+- **A read into new memory.** The kernel gives a driver's answer into memory nothing has touched at 65 us a page, into memory touched a moment before at 14: a byte of each
+  page is written before a read of 8 KB or more (touch_first). A library's pages, an app's image, any file read whole.
+- **An app's image of its classes** (Android's app image), made for a place it can have and shown there from its file: 22,000 classes made in Play Store's first 14 s became 8,000. Of apps
+  compiled by a profile their APK brings; TikTok Lite brings none and has no image yet.
+- **Arrays between Java and the core** were copied both ways for each native call; they are used where they are.
+- **ART's own code** (23 MB) is shown from its files where they are in memory, not copied at each start.
+- **The starting picture** is a thread's work, its icon kept.
+- What the kernel charges for each of these: probe/README.md.
+- Tried and not taken: the Java heap in one piece of memory (MAP_PHYS), quick at first and then a danger to the phone's camera and decoders (probe/README.md says why; probe/physleft.c
+  leaves the phone worse until it restarts); a larger heap before the first collection, which cost the first frame 0.1 s and gave nothing after.
+
+### To be seen on the screen
+
+Permission dialogs, Play Store by touch and signed in, TikTok's frames, sound behind another app, notifications, a WebView, the turning with the navigator, mouse and
+game controller, an app that starts itself again.
+
+### A trap
+
+`slay sh` ends every shell on the phone, and with them AutoRoot's sshd, which only a restart brings back. End a script by its number.
+
+## Classes ready made, 2026-12-27 night (library 0.1.0.40)
+
+Made and tried on the PC alone, under qemu-arm with this phone's root (`mg_tests --java app`); the phone was out of reach. The counts are of classes ART makes, by
+the flag `art-verbose-class`; what they save on the phone is to be measured (`tools/bb10-run.sh`, the log's "startup" line).
+
+| made up to the first frame | before | now |
+|---|---|---|
+| Play Store | 3,428 | 729 |
+| -- its own | 1,252 | 203 |
+| -- the framework's | 860 | 291, of which 194 were only looked for again |
+| -- libcore's, ICU's, conscrypt's | 1,042 | 44 |
+| Settings (all it makes in 10 s; without the framework's image) | 2,962 | 1,159 |
+| AIDA64, before its own profile | 2,576 | 2,025 |
+
+- **The boot image had next to no classes in it.** dex2oat was given no list, so each app made java.util's and the rest again at each start. It has Android 9's own list now
+  (`tools/android9-art/boot-classes.txt` of the W10M repository).
+- **What an app runs here is noted** (`....own` beside its code, `own_profile_ready` in core/src/artvm/mg_artvm.c) and its next compile goes by it: the library sees `aot/<package>.wanted`, at
+  its start and every five minutes while it is open, and compiles the app once it is closed. So the first start or two after an install are as before, and an app has all of this only after the
+  library was open again.
+- **The framework's classes have images** beside its code, below the boot image (0x4F000000); not for Settings, some of whose classes are Android's own.
+- **A library's code as its patch leaves it is a file** (`aot/ld-cache/*.span`), shown where its pages are in memory: 12 MB of ART, ICU, BoringSSL and dex2oat were read and patched
+  at each start, and were each app's own memory.
+- **What an app's APKs say is kept** (`app-read.bin` in its data): each of Play Store's seven was opened three times at a start.
+- The root is made by `tools/bb10-root-image.sh`: another root's (W10M's package 1000) with the boot image, the framework's code and Google Play services' made anew.
+
+Every app is compiled again after this update, the boot image being another: some ten minutes for the 22 of the Leap, in the background.
+
+Switches to compare: `art-no-own-profile`, `art-no-framework-image`, `art-no-app-image`, `ld-no-spans`, `no-app-read-kept`.
+
+## Google Play services beside an app, 2026-12-27 before dawn (libraries 0.1.0.41 and 0.1.0.42)
+
+Made and tried on the PC alone too, with Google Play services' own APK in the app's process (`MG_JAVA_GMS_APK`, `MG_JAVA_GSF_APK`), which the counts above were without.
+
+| classes of Google Play services' made in the app's process | up to its first frame | in 45 s | now | now |
+|---|---|---|---|---|
+| Play Store | 1,750 to 3,422 | 19,500 | 126 | 1,618 |
+| Telegram | 3,480 | 20,780 | 178 | 1,665 |
+| Spotify | 3,042 | 20,809 | 116 | 1,582 |
+
+- **Their classes are ready made**, in an image beside their code (26 MB of the root, `ready/gms-<id>/oat/arm/GmsCore.art`), at a place held for it (0x49000000). Which classes: a profile
+  measured in those three apps, `profiles/<apk_dex_id>.prof` of the root. Services that have updated themselves are compiled on the phone, with the classes their APK's profile names.
+- **What they run is compiled** (0.1.0.42): 34,000 of their methods that their APK's profile has not were interpreted at each start of each app, 32,600 of them the same in all three. Their
+  code for every app is 24.9 MB for 10.5. The flag `art-note-gms` has ART note them (`dalvik-cache/arm/gms.noted` of the app's data, 45 s after its start), on the phone too, where an account is
+  signed in: the profile is made of such notes by the W10M repository's `tools/android9-art/class-profile.py --apk`.
+- **They do not look through their modules at every start.** Play Store's every start had their module scan beside it as its page was made, 5 s of one of the Leap's two cores (6.5 to 11.4 s
+  after its start in the log of 0.1.0.39). `mg_run_services_scanned`, core/src/run/mg_run.c, says why, and when they do scan.
+- **The GPU is made ready beside the start** (`gpu.c`, player_gpu_ahead): in the log of 0.1.0.39 the app's first frame came at 2.4 s and was seen at 2.8, the window's GPU context being made
+  only then.
+- **Text messages and calls** are told to an app whose manifest asks for them, by a small Qt program of its own (app/bb10-phone), started with the app's permissions. The Leap has no SIM.
+- An app cannot be compiled as it is closed: BlackBerry 10 ends an app's other processes with it, one with a session of its own too (seen on the Leap: it lived less than a second). The library does
+  it while it is open.
+- **The first Z10 (STL100-1)**: its Cortex-A9 has no instruction for a division, and the root's compiled code has them; each is done in the signal it raises. Hello, AIDA64, Settings and
+  Play Store start on qemu's cortex-a9. No such phone was at hand, and its GPU is another make (PowerVR).
+
+Switches to compare: `art-no-gms-image`, `gms-scan-always`; in Megler's shared `flags/`: `gfx-gpu-late`. A log line's author: a flag file named `log-where-<words>`.
+
+Both of megler-w10m's suites pass with the shared part of it (branch bb10-1226, f10bd18a1). They ran on the phone in the morning (below).
+
+## On the phone's screen, 2026-12-27 morning (library 0.1.0.42, and what 0.1.0.43 adds)
+
+The update to 0.1.0.42 on the Leap: 99 s to install, its 22 apps made again in 7 min, all compiled in 6 min 15 s more in the background.
+
+**How warm the phone is decides what it takes.** `/dev/thermal/tsens1` to `5` are the processor's sensors, `batt_therm` the battery's, in tenths of a degree. At 40.0 C of the battery the clock is
+held at 1026 MHz (of 1512), warmer at 810: the same shell loop takes 1.3, 2.0 and 2.6 s. Compare two builds only at the same temperature.
+
+| Play Store from the home screen, warm | 0.1.0.39 | 0.1.0.42 |
+|---|---|---|
+| its first frame, seen | 2.7 to 2.8 s | 2.3 to 2.4 s |
+| its page | 8.6 to 9.6 s | 7.1 to 7.6 s |
+
+**Video** (0.1.0.43). TikTok Lite's feed was 22 to 25 frames a second with ten gaps in its sound every ten seconds, both cores 81% busy, and the phone grew hot of it. Of each frame a processor
+had 11 ms for making the decoder's picture B, G, R, A, 5 for putting it on a texture and 17 for drawing every view over it again. The pictures are now in the buffers of a Screen window of the
+decoder's own (`app/bb10/video.c`), NV12, untiled into them once:
+
+- a view that stands still draws a hole, and that window lies under the views' (whose alpha the display goes by); a picture is one post, 4 ms of `screen`'s, and nothing of the views is
+  drawn. 30.0 frames a second, no gap in the sound, 30% of both cores.
+- while the view moves, turns or fades, OpenGL ES draws the same buffer among the views, as an EGLImage (`GL_TEXTURE_EXTERNAL_OES`). It has to be bound again after each picture written into it.
+- `SCREEN_PROPERTY_COLOR_SPACE` is refused here (errno 25), and the error comes with the next call that flushes: a window once "had no buffers" of it. The display's matrix is BT.601's for every
+  video; the GPU's is corrected.
+- A post waits for the display, 16 ms, whatever the swap interval: a thread of its own does it.
+
+`probe/nv12image.c`, `probe/videounder.c`. The flag `no-video-window` (shared `flags/`): as before.
+
+**What else was seen for the first time, or mended:**
+
+- The screen turned (`probe/turnprobe.c`): the display turns under an app whose window has the turned size; no window has a rotation, and a child's place is in the pixels of its parent's
+  buffer. An app started on its side had been squeezed into the upright screen.
+- Bitmap shaders (`shaders.c`): round faces and icons were discs of their bitmap's first pixel's colour.
+- What base draws again and again is kept as a texture (`gpu.c`, kept_patch; the flag `gfx-no-kept`): text with a shadow, outlines, shaded paths.
+- An app ended as it asked how much memory it has, where it had mapped more than 64 things in the moment between two questions (TikTok Lite as its feed began).
+- The phone's video decoder ran out. `videoCore` does not hear of a process' end: a decoder an app had as it was ended stays taken, and after some twenty such ends OMX_GetHandle says 80001000 to
+  everybody and H.264 is FFmpeg's. The player gives them back however it ends (`omx.c`, player_omx_end), but for a SIGKILL. `probe/omxprobe.c` says whether there is one to be had; without a
+  restart of the phone: videoCore ended and started again as `/base/scripts/startup.sh` does it (SERVICE_sysvideo_HANDLER_start: `restart` does not bring it back after a SIGTERM).
+- A decoder that a broken stream made fail is made anew at the next key frame (`codec.c`, omx_again).
+
+- TikTok Lite's first video was broken in 4 of some 40 starts, sound and picture, from 64 KB on: lseek with a whence of the app's own, which Linux refuses, moved the file's position (below, 0.1.0.45).
+- Seen working: sound in front, and behind BlackBerry's own calculator for twenty seconds without a gap; Now Playing; notifications in the Hub, the clipboard both ways, the volume; a WebView
+  with BlackBerry's keyboard; OpenGL ES in a view and under one; text of a dozen writings; the file picker; Settings, AIDA64, Google's calculator; Play Store by touch, signed in.
+
+## TikTok Lite, 2026-12-27 (library 0.1.0.44)
+
+It ended as it started, then ran at 2 to 5 frames a second with its sound in pieces, and its feed did not turn by a finger. What each of that was:
+
+- **It ended at its start.** libmetasec_ov.so, its protection library, sums its own code and ends the process where a byte is not its file's; the loader writes system calls and thread-pointer reads
+  anew. That library's code (and DroidGuard's) is left as its file has it, and what runs is a translation made beside it (`core/src/arm/mg_shadow.c`; `shadow-stats`, `no-shadow-code`). Nothing it
+  asks is answered other than it is. **The W10M repository leaves this off until the owner has decided on it.**
+- **The home screen ended it** (navigator, under 150 MB of memory "available" to the phone, `vmem_avail` of /proc/vm/stats). A private mapping counts whole on this kernel as soon as one page of it
+  can be written, and twice for the moment of a fork; its protection library started /system/bin/sh a dozen times in its first minute, each by a copy of the process. Every private mapping is a
+  MAP_LAZY one now, which counts by the page (`probe/rsvprobe.c`), and a vfork's child runs in the thread that made it (`core/src/bionic/mg_proc.c`, `probe/vforkprobe.c`; `vfork-copies`): 72 MB
+  on its account 30 s after its start, before 247.
+- **A finger did not turn the feed.** A touch on a video went to the video's own window under the views, whose events nobody reads (SCREEN_PROPERTY_SENSITIVITY); and the player's own loop ran at a
+  priority under the app's threads, so that three swipes waited twenty seconds and came at once.
+- **Everybody waited for everybody.** QNX runs the highest ready thread and no other. The video player's two threads poll without a pause, at a priority over all others: both processors were theirs.
+  Threads have budgets now (SCHED_SPORADIC, `no-thread-budgets`), and what everybody waits for gets the priority to be done with it: who holds a Java monitor or runs a FutureTask that another
+  waits for, a collector in its pause and the threads it waits for (MeglerLend, `no-lending`; a libart.so of our own, below).
+- **One lock for all of malloc.** QNX's C library asks the system for memory with its heap's only lock held. `core/src/host/mg_heap_qnx.c` is a heap without that (`no-own-heap`), for all of the
+  player; `probe/heapbench.c` compares.
+
+A line of the log says of each gap in the sound what the thread that feeds it did. TikTok Lite's feed, seven swipes in 60 s, on a warm Leap:
+
+| | in the morning | now |
+|---|---|---|
+| its first video's first frame | 21 to 30 s after the start | 13 s |
+| gaps in the sound, 85 s | 60 to 100, the longest 680 ms | 6 to 8, 80 to 170 ms |
+| a collector's pause | 40 to 1415 ms | 25 to 76 ms |
+| its main thread at monitors, first seconds | 12 to 74 % | 0 to 8 % |
+| frames a second, a video that plays | 2 to 9 | 20 to 27 |
+
+**libart.so for BlackBerry 10** is built apart from the W10M root's (MeglerLend: `runtime/monitor.cc`, `runtime/thread_list.cc`): in the W10M repository's branch bb10-1226,
+`MEGLER_PYTHON=python tools/android9-art.sh`, and `MEGLER_ART_LIBS=<its lib-art>` for `tools/bb10-android-root.sh`. The pointer is null unless the core sets it.
+
+**Traps.**
+
+- `pthread_once` holds one lock of the C library's for all onces of the process while the function runs. One that calls dlopen, dlsym or dladdr waits for the loader's lock; a thread in dlopen has
+  that one and runs constructors that ask pthread_once (libcpp's). Both wait for good: one start in some dozens stood still so. `player_once` (app/bb10/player.h) instead.
+- A library loaded as a group of its own (the graphics driver) has the C library's malloc and free whatever the program defines: a heap is put in place by the linker (`--wrap`), never by functions
+  of the C library's names.
+- `mallopt(MALLOC_ARENA_SIZE)` takes 252 KB at most.
+- A signal of a process goes to the first of its threads that is ready, before one that waits in sigwait (`probe/termwho.c`).
+- **A folder just renamed may still be found by its old name** (the head of `probe/renamedir.c`): twice, with the services' shared folder. Rename, unpack anew under the old name, remove the renamed
+  one: and all of it is gone. `ls -id` of the old name first.
+
+## 0.1.0.45 to 49: what still held TikTok Lite up
+
+- **Its first videos broke off after a second or three**, in most starts by then. What it plays right after a start are files of its own, `files/feedCache/<number>`, and its player asks one with
+  lseek64(fd, 0, 0x7000) in the middle: Linux says EINVAL and the position stays. Here it went to the file's beginning, and to its end on Windows. Found by its loader's own log, all of it (its
+  `av_logger_nprintf_v2` made to print every level), which had no word of those videos, and then by a log of every read of its files. `seek_whence` in the core's tests.
+- **The lock of the app's mappings was held 6 to 19 s of every 20**, one time 13 s: what an app gives back with madvise was closed, and opened again 64 KB at a time by faults, each with a call of the
+  process manager's under that lock. The pages go back with their addresses open now (`mg_mem_touch_fills`, `probe/madvcost.c`), and ART's spaces are open from the first. "cpu: the mappings' lock was
+  held" in the log says who has it.
+- **A copy of the process** (Google Play services' DroidGuard and TikTok's own code make three or four in two minutes) held the heap's locks for up to 2.1 s at the copying thread's own priority. It
+  goes before the others until it has let go: 0.33 to 0.43 s (`probe/forkcost.c`: 63 ms for 96 MB on an idle phone). It would be gone from the app's process with Google Play services in one of
+  their own.
+- **Small files written over and over** (its loader's, 22 to 38 a second): their nine writes are one, and the cutting to nothing goes with it (`probe/smallwrites.c`).
+- **46 MB of its code was inflated from its APKs at every start.** It brings itself splits as it runs (Play Core); their compile had been cut off once, and was given up for good. It goes on now where it
+  was (`aot/<package>/.../classes.splits`, `classes.splits-now`): the class loader 1.7 -> 0.3 s, the first frame 9.0 -> 6.7 s after the start, a video's first frame 17.6 -> 13.6 to 16.9 s.
+
+**The core's whole test suite on the phone** (21,000 checks, some seven minutes; `tools/build-tests-qnx.sh`, the guest's libraries of `build/guest` in the shared folder) found what qemu had not: a
+trap that stands for a system call in an IT block of Thumb's stops a Krait whether its condition holds or not, and the thread went on without the block's state moved on (`mg_kuser_it_step`). An
+emulator leaves such an instruction out where the condition fails.
+
+**On the screen, 0.1.0.45 and 46** (the Leap, 2026-12-27): sound behind another app for half a minute without a gap; Now Playing; Megler's own question for a permission, allowed and refused; an app that
+starts itself again (it did not: the navigator gives an app its id for argv[0], and no file has that name); each page of the library's settings and of an app's.
+
+- An app that opened the camera or the microphone without looking at its permission had them whatever the user had said in Megler's App Permissions. The player refuses it now, as Android's services do.
+- A compile ended by the library's closing is not counted with those that ended their process (`aot/<package>.suspended`): Play Store had come to run without compiled code.
+- The phone's installer has five minutes, not one.
+
+**0.1.0.47 to 49**, before the first public package:
+
+- *Nothing is compiled beside an app on the screen.* After an update the library goes through every app's compiled code. TikTok Lite opened then showed its first video after 77 s. The app
+  in front holds a lock on `aot/in-front.lock`; the compile ends of it by itself, and is gone on with after the app: 24 s with nothing in memory yet, 14 to 17 warm.
+- *What the libraries are patched with is found first.* The WebView's 69 MB are looked through once for all apps, 15 to 19 s, by the first process that compiles: now before its
+  compile, not after. The records of the other Megler that the phone's apps still have stay beside the new one's (`ld-cache`).
+- Updates come from this repository's releases.
+
+0.1.0.49 on the Leap, installed with the kit: every app made again (24, some ten minutes); the feed's first video after 12.1 and 15.1 s, 28 to 30 pictures a second, no error of the decoder's, 6 and 1 gaps in
+the sound (124 and 15 ms); sound behind the calculator without a gap; Play Store signed in; the WebView test, the codec test, Hello. *Heat*: after two hours of builds put on it, on the charger, the battery was
+at 42 degrees and the processor at half its speed (a loop of the shell's 2.8 s, else 1.4): the same feed at 15 to 21 pictures, its first video after 23 s, and 80 right after the update. Eight minutes of rest put it right:
+nothing is to be measured on a warm phone.
+
+**A trap: the core's tests over SSH can stop the phone.** At 20:31 on 2026-12-27 it answered pings and nothing else, and had to be turned off by its key. BlackBerry divides the processors: 75% for
+what is in front, 7% for the rest of the apps, 18% kept for the system (`aps show`). What SSH starts is in the system's part. There a thread that has used its budget (SCHED_SPORADIC, base 10) keeps the
+processor until it blocks, and eight threads of a test that wait in a loop with no pause left the system's own programs, priority 10 too, 25 turns where they had 420; twenty left none (`probe/spinhog.c`).
+An app cannot do that: with twenty such threads in its part the system's programs do not notice. So everything that is tried over SSH is started with `on -X aps=foreground`.
+
+**Open.**
+
+- Play Store ended by itself twice (16:12 and 16:16), in AbstractFuture.toString, two threads at once; not seen in more than 20 starts after. The log now names the Java classes of the registers. A race of our own
+  that could free a handle C still kept is mended since (megler-w10m 5a46d8622); whether it was that is not known.
+- TikTok Lite's recording screen opens; as it fetches its tools it has Play Store started beside it, and the phone's 2 GB do not hold both: it was ended.
+- Short gaps in TikTok Lite's sound as its feed turns.
