@@ -5,7 +5,7 @@ param(
 )
 # Megler for BlackBerry 10: put on a rooted phone from a PC, over SSH (AutoRoot's), and its logs fetched.
 #   check    finds the phone, says what it is and whether Megler can be installed
-#   install  installs the library (Megler_*_BB10.bar beside this script), puts the APKs of the folder apks into its inbox, and those of the folder google where it asks for them
+#   install  installs the library (Megler_*_BB10.bar beside this script) and puts the APKs of the folder apks into its inbox
 #   logs     Megler's logs and what the phone is, in a zip beside this script, e-mail addresses taken out
 # The phone's root key is yours: the file AutoRoot made or came with, id_rsa4x; this kit has none.
 $ErrorActionPreference = 'Continue'
@@ -150,10 +150,23 @@ echo "== instructions of its processor"; [ -x "$P" ] && { "$P" --tool version 2>
     'install' {
         $bar = Get-ChildItem -Path $here -Filter 'Megler_*_BB10.bar' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (-not $bar) { Fail (T 'No Megler_*_BB10.bar beside this script.' 'Рядом со скриптом нет Megler_*_BB10.bar.') }
-        Say ((T 'Copying ' 'Копирую ') + "$($bar.Name) ($([math]::Round($bar.Length / 1MB)) MB)...")
-        OnPhone 'mkdir -p /var/rootdata' -Quiet | Out-Null
+        # (The package, and Megler unpacked from it, twice as large, beside the one that is there; at a first install Android's files, unpacked at the first start, too.)
+        $size = [math]::Ceiling($bar.Length / 1MB)
+        $free = 0
+        $first = $true
+        foreach ($l in (OnPhone ($common + 'mkdir -p /var/rootdata; [ -n "$L" ] && echo megler-is-there; df -k /accounts/1000 2>/dev/null') -Quiet)) {
+            if ($l -match '\s\d+\s+\d+\s+(\d+)\s+\d+%') { $free = [math]::Floor([long]$Matches[1] / 1024) }
+            if ($l -match 'megler-is-there') { $first = $false }
+        }
+        $needed = 3 * $size
+        if ($first) { $needed += 500 }
+        if ($free -gt 0 -and $free -lt $needed) {
+            Fail (T "Megler wants $needed MB of free space, and the phone has $free. Make room and run 2-install.cmd again." `
+                    "Megler нужно $needed МБ свободного места, а на телефоне $free. Освободите место и запустите 2-install.cmd ещё раз.")
+        }
+        Say ((T 'Copying ' 'Копирую ') + "$($bar.Name) ($size MB)...")
         ToPhone $bar.FullName '/var/rootdata/megler-library.bar'
-        Say (T 'Installing it (up to five minutes)...' 'Устанавливаю (до пяти минут)...')
+        Say (T 'Installing it (some minutes)...' 'Устанавливаю (несколько минут)...')
         $r = OnPhone ($common + @'
 slay -f megler-player megler-library > /dev/null 2>&1; sleep 1
 # (One that BlackBerry's keyboard service holds on to never ends, seen once: the installer would wait for it for two minutes and give up.)
@@ -161,7 +174,7 @@ i=0; while [ $i -lt 10 ] && pidin -F '%N' 2>/dev/null | grep -q megler-library; 
 if pidin -F '%N' 2>/dev/null | grep -q megler-library; then echo 'megler-library does not end'; rm -f /var/rootdata/megler-library.bar; exit; fi
 JF=/pps/system/installer/upd/current/job.megler-library.bar
 echo 'action::install' > $JF; echo 'package_location::/var/rootdata/megler-library.bar' >> $JF; echo 'extras::' >> $JF; chmod 666 $JF
-i=0; while [ $i -lt 300 ]; do sleep 1; i=$((i+1)); grep -q 'result::' $JF && break; done
+i=0; while [ $i -lt 900 ]; do sleep 1; i=$((i+1)); grep -q 'result::' $JF && break; done
 grep -E 'result|error' $JF
 rm -f /var/rootdata/megler-library.bar
 '@)
@@ -176,41 +189,10 @@ rm -f /var/rootdata/megler-library.bar
             foreach ($a in $apks) { Say "  $($a.Name)"; ToPhone $a.FullName "$M/inbox/$($a.Name)" }
             OnPhone 'chgrp 1000_shared $M/inbox/* 2>/dev/null; chmod g+rw $M/inbox/* 2>/dev/null' -Quiet | Out-Null
         }
-        # Google Play services, Google Play Store, the Google Services Framework and microG, for Megler's folder bundled: it asks whether Google Play is wanted (app/bb10-library).
-        # What is there already, by its size, is not sent again. A file takes its name once it is whole: Megler's library may have the one before under a second name.
-        $names = @{ 'PrebuiltGmsCore.apk' = 'Google Play services'; 'Phonesky.apk' = 'Google Play Store'; 'GoogleServicesFramework.apk' = 'Google Services Framework'; 'MicroGGmsCore.apk' = 'microG' }
-        $google = @(Get-ChildItem -Path (Join-Path $here 'google') -File -ErrorAction SilentlyContinue | Where-Object { $names.ContainsKey($_.Name) })
-        $asks = $google.Count -gt 0
-        if ($google.Count -gt 0) {
-            $there = OnPhone ('mkdir -p $M/bundled; chgrp 1000_shared $M $M/bundled 2>/dev/null; chmod g+rwx $M $M/bundled 2>/dev/null; rm -f $M/bundled/*.new' + "`n" +
-                              'ls -l $M/bundled; df -k /accounts/1000 2>/dev/null') -Quiet
-            $sizes = @{}
-            $free = 0
-            foreach ($l in $there) {
-                if ($l -match '\s(\d+)\s+\S+\s+\d+\s+[\d:]+\s+(\S+\.apk)\s*$') { $sizes[$Matches[2]] = [long]$Matches[1] }
-                elseif ($l -match '\s\d+\s+\d+\s+(\d+)\s+\d+%') { $free = [math]::Floor([long]$Matches[1] / 1024) }
-            }
-            $google = @($google | Where-Object { $sizes[$_.Name] -ne $_.Length })
-            $size = [math]::Ceiling(($google | Measure-Object -Property Length -Sum).Sum / 1MB)
-            # (Android's files, unpacked at the first start, and what is compiled want a gigabyte more.)
-            if ($google.Count -gt 0 -and $free -gt 0 -and $free -lt $size + 1000) {
-                Say (T "Google Play is left out: it wants $($size + 1000) MB of free space, and the phone has $free. Make room and run 2-install.cmd again, or go on without it." `
-                       "Google Play пропущен: ему нужно $($size + 1000) МБ свободного места, а на телефоне $free. Освободите место и запустите 2-install.cmd ещё раз или обойдитесь без него.")
-                $google = @()
-                $asks = $false
-            }
-            foreach ($a in $google) {
-                Say "  $($names[$a.Name]) ($([math]::Ceiling($a.Length / 1MB)) MB)..."
-                ToPhone $a.FullName "$M/bundled/$($a.Name).new"
-            }
-            if ($google.Count -gt 0) {
-                OnPhone 'for f in $M/bundled/*.new; do [ -f "$f" ] && chmod 664 "$f" && mv -f "$f" "${f%.new}"; done; chgrp 1000_shared $M/bundled/* 2>/dev/null' -Quiet | Out-Null
-            }
-        }
         Say ''
         Say (T 'Done. Open Megler on the phone: it unpacks Android''s files at its first start (some minutes), then takes in what is in its inbox.' `
                'Готово. Откройте Megler на телефоне: при первом запуске он несколько минут распаковывает файлы Android, затем берёт приложения из входящих.')
-        if ($asks) { Say (T 'It asks once whether you want Google Play.' 'Один раз он спросит, нужен ли Google Play.') }
+        Say (T 'It asks once whether you want Google Play.' 'Один раз он спросит, нужен ли Google Play.')
     }
     'logs' {
         $dir = Join-Path $env:TEMP ('megler-bb10-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))

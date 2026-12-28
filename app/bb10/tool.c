@@ -619,8 +619,8 @@ static int tool_install(const char *bar)
              "[ '%s' -ef '/var/rootdata/%s' ] || { rm -f '/var/rootdata/%s'; ln '%s' '/var/rootdata/%s' 2>/dev/null; } || cp '%s' '/var/rootdata/%s' || exit 1\n"
              "JF=/pps/system/installer/upd/current/job.%s\n"
              "echo 'action::install' > $JF; echo 'package_location::/var/rootdata/%s' >> $JF; echo 'extras::' >> $JF; chmod 666 $JF\n"
-             "i=0; while [ $i -lt 300 ]; do sleep 1; i=$((i+1)); grep -q 'result::' $JF && break; done\n"
-             "grep -E 'result|error' $JF || echo \"error: the phone's installer has not answered for five minutes\"; rm -f '/var/rootdata/%s'\n",
+             "i=0; while [ $i -lt 900 ]; do sleep 1; i=$((i+1)); grep -q 'result::' $JF && break; done\n"
+             "grep -E 'result|error' $JF || echo \"error: the phone's installer has not answered for a quarter of an hour\"; rm -f '/var/rootdata/%s'\n",
              bar, name, name, bar, name, bar, name, name, name, name);
     return tool_root(script);
 }

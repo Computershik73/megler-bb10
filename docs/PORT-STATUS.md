@@ -940,9 +940,9 @@ does not look for: it offers nothing, and the way from it is the kit's.
 **A phone whose root may run no file but the system's own** (BlackBerry's PathTrust; AutoRoot's option `use.berrycore`, which the test Leap has, takes it away): the kit ran its commands as a file and was refused at
 its first step, on a Q10. They go to the phone's shell as input now, as the library's own always did (`tool.c`, root_run).
 
-**Google Play comes with the kit**, as in the W10M packages (the owner's word, 2026-12-28): the kit's folder `google` has Google Play services, Play Store, the Google Services Framework and microG, and
-`2-install.cmd` puts them into Megler's `bundled/`, for the question of the first start that was there before them. The library takes them in under a second name (`ln`), without a copy of 370 MB; where that is
-refused it copies. Who has both of Google's in the library already is not asked; Settings' Google Services installs them for who had answered microG. The kit's steps and the library's were run on a PC against a stand-in of a
+**Google Play comes with Megler**, as in the W10M packages (the owner's word, 2026-12-28): Google Play services, Play Store, the Google Services Framework and microG are in the library's BAR (`google/`,
+`tools/build-library-qnx.sh`), for the question of the first start that was there before them; with 0.1.0.50 they were in the kit beside it, whose `2-install.cmd` put them into Megler's `bundled/`. The library
+takes them in under a second name (`ln`), without a copy of 370 MB; where that is refused, or others may not read the package's file, it copies. The BAR is 485 MB for it, 200 before, and 920 on the phone. Who has both of Google's in the library already is not asked; Settings' Google Services installs them for who had answered microG. The kit's steps and the library's were run on a PC against a stand-in of a
 phone whose root runs no file of ours, and test apps under qemu with microG's services and Google's on the root of 0.1.0.50. **Not yet on a phone**: this whole first start, and an app with microG's services.
 
 ## 0.1.0.51: 2026-12-28

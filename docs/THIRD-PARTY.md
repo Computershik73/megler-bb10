@@ -40,7 +40,7 @@ independent modules to produce an executable, regardless of the license terms of
 the resulting executable under terms of your choice, provided that you also meet, for each linked independent module, the terms and
 conditions of the license of that module."
 
-## In the kit's folder `google`
+## In the package's folder `google`
 
 As in the packages of Megler for Windows 10 Mobile. The APKs are as their makers signed them, none of them changed; Megler's licence does
 not cover them, and Megler runs without them.
@@ -52,5 +52,5 @@ not cover them, and Megler runs without them.
 | `GoogleServicesFramework.apk` | Google Services Framework 9 | Google, its own terms | `df055d4dc6f3cddf2924b2334341c8f3c4807330c31c756659be4f1566e889e4` |
 | `MicroGGmsCore.apk` | microG's Google Play services 0.3.17.252432 | the microG project, Apache-2.0; source: https://github.com/microg/GmsCore/tree/v0.3.17.252432 | `e5e6cba078bdec812b5450599350e5c1a12c8b7438da5bf77123af170f8c1a35` |
 
-The package itself (the BAR) has none of them. Its Android root holds code compiled ahead of time from that version of Google Play
-services (`ready/`), which saves the phone some minutes of compiling and is of no use without it.
+The Android root holds code compiled ahead of time from that version of Google Play services (`ready/`), which saves the phone some minutes
+of compiling.

@@ -14,9 +14,10 @@ not been tried. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
 **It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
 root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
 
-**To install it**: `Megler-BB10-<version>.zip` of the [releases](https://github.com/Computershik73/megler-bb10/releases) has everything it
-needs, Google Play Store, Google Play services and microG included, with scripts for a PC with Windows and what to do in English and
-Russian. After that Megler offers its new versions itself (`Megler-BB10-<version>.bar`, Megler alone).
+**To install it**: `Megler-BB10-<version>.zip` of the [releases](https://github.com/Computershik73/megler-bb10/releases) has Megler's
+package, scripts for a PC with Windows, and what to do in English and Russian; `Megler-BB10-<version>.bar` is that package by itself, which
+Megler offers to install as its new version from then on. The package has everything it needs, Google Play Store, Google Play services,
+microG and Android's Settings included.
 What goes wrong belongs in the [issues](https://github.com/Computershik73/megler-bb10/issues), with the logs that `3-logs.cmd` makes.
 
 ## What is where
@@ -42,5 +43,5 @@ Megler is made by Computershik: [Telegram channel @cmplog](https://t.me/cmplog),
 
 ## Licence
 
-GPL-3.0, as the W10M repository. What others' works its package holds, and under which licences, is in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md). The zip
+GPL-3.0, as the W10M repository. What others' works its package holds, and under which licences, is in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md). It
 also has Google Play Store, Google Play services and microG, as the W10M packages have: APKs of Google's and of the microG project's, unchanged, under their owners' terms.

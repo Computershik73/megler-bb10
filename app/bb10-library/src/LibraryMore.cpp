@@ -23,16 +23,21 @@ static QString sharedPath(const QString &rel) { return QString("/accounts/1000/s
 
 /* ------------------------------------------------------------------------------------------------------- Google Play */
 
-bool Library::googlePlayBundled() const
+/* Google's APKs, which Megler brings in its package (google/, tools/build-library-qnx.sh); one made without them has them of the shared folder's bundled/, where a cable may put them. */
+static const char *const GMS_APK = "PrebuiltGmsCore.apk", *const STORE_APK = "Phonesky.apk";
+static QString brought(const QString &name)
 {
-    return QFile::exists(sharedPath("bundled/PrebuiltGmsCore.apk")) || QFile::exists(sharedPath("bundled/Phonesky.apk"));
+    const QString own = QDir::currentPath() + "/app/native/google/" + name, given = sharedPath("bundled/" + name);
+    return QFile::exists(own) ? own : QFile::exists(given) ? given : QString();
 }
+
+bool Library::googlePlayBundled() const { return !brought(GMS_APK).isEmpty() || !brought(STORE_APK).isEmpty(); }
 
 bool Library::googleServicesInstalled() const { return QFile::exists(sharedPath("apks/com.google.android.gms.apk")); }
 
 /*
  * At every start, once the library has read its inbox: the question while it was never answered and Megler has Google's
- * APKs (bundled/); once Google Play is wanted, Google Play services and then Google Play Store taken into the library and
+ * APKs (brought); once Google Play is wanted, Google Play services and then Google Play Store taken into the library and
  * put on the home screen where they are not -- nothing waits for them: apps run with microG meanwhile (the owner's word on
  * W10M, 2026-11-04: never block apps on it). One who has put both in already is not asked: that is the answer.
  */
@@ -46,9 +51,8 @@ void Library::googlePlayTick()
         return;
     }
     if (choice != "yes") return;
-    if (!googleServicesInstalled() && QFile::exists(sharedPath("bundled/PrebuiltGmsCore.apk"))) addFile(sharedPath("bundled/PrebuiltGmsCore.apk"));
-    if (!QFile::exists(sharedPath("apks/com.android.vending.apk")) && QFile::exists(sharedPath("bundled/Phonesky.apk")))
-        addFile(sharedPath("bundled/Phonesky.apk"));
+    if (!googleServicesInstalled() && !brought(GMS_APK).isEmpty()) addFile(brought(GMS_APK));
+    if (!QFile::exists(sharedPath("apks/com.android.vending.apk")) && !brought(STORE_APK).isEmpty()) addFile(brought(STORE_APK));
     if (googleServicesInstalled() && !QFile::exists(sharedPath("library/com.google.android.gms.home"))) installHome("com.google.android.gms");
     if (QFile::exists(sharedPath("apks/com.android.vending.apk")) && !QFile::exists(sharedPath("library/com.android.vending.home")))
         installHome("com.android.vending");
@@ -281,8 +285,8 @@ void Library::downloadOta()
     m_otaFile = sharedPath("ota/Megler_" + m_otaVersion + "_BB10.bar");
     QFile::remove(m_otaFile + ".part");
     {
-        /* (The file, the copy the installer reads, and the new Megler beside this one, with the Android root in it, for as long as it is installed.) */
-        const qint64 needed = m_otaSize * 2 + (qint64(400) << 20);
+        /* (The file, and the new Megler beside this one for as long as it is installed, twice as large as its package.) */
+        const qint64 needed = m_otaSize * 3 + (qint64(100) << 20);
         struct statvfs v;
         if (statvfs(sharedPath("ota").toUtf8().constData(), &v) == 0 && qint64(v.f_bavail) * v.f_frsize < needed) {
             QVariantMap a;

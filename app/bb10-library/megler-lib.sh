@@ -48,14 +48,25 @@ APPS=$M/apps
 apps_list() { "$P" --tool apps $M; }
 
 # A file into the import's folder: one that an app handed over (from-apps/) is Megler's already and is moved, which costs
-# nothing on the same volume; one that Megler was given to keep (bundled/) gets a second name there, which costs nothing
-# either, where a copy of Google Play services is 260 MB; any other is copied.
+# nothing on the same volume; one that Megler brings (its package's google/, or bundled/) gets a second name there, which
+# costs nothing either, where a copy of Google Play services is 260 MB; any other is copied.
 take() {
   case $1 in
     $M/from-apps/*) mv "$1" "$2" 2>/dev/null || cp "$1" "$2" ;;
-    $M/bundled/*) ln "$1" "$2" 2>/dev/null || cp "$1" "$2" ;;
+    $M/bundled/*|*/app/native/google/*) named "$1" "$2" || cp "$1" "$2" ;;
     *) cp "$1" "$2" ;;
   esac
+}
+
+# A second name for a file, where every app may read it by that: an app reads the APKs as itself, and a package's own files
+# are the installer's to give or not to give to others.
+named() {
+  ln "$1" "$2" 2>/dev/null || return 1
+  case $(ls -l "$2" 2>/dev/null) in
+    -??????r*) return 0 ;;
+  esac
+  rm -f "$2"
+  return 1
 }
 
 # An APK or a bundle (.apks .xapk .apkm) taken into the library; its package said at the end.
@@ -252,9 +263,9 @@ case $op in
     echo "done: android-root -"
     ;;
   bundled)
-    # What Megler brings beside its own package, as the W10M package's bitgapps and platform-apps: microG's Google Play
-    # services and the Google Services Framework for the apps (services/), from bundled/ (the kit puts them there,
-    # tools/kit-bb10: its folder google); Android's own Settings (in this package) put in the library once.
+    # What Megler brings, as the W10M package's bitgapps and platform-apps: microG's Google Play services and the Google
+    # Services Framework for the apps (services/), from this package (google/, tools/build-library-qnx.sh) or, for one made
+    # without them, bundled/; Android's own Settings (in this package) put in the library once.
     # And the program that tells the apps' players of the phone's text messages and calls (bin/, app/bb10-phone).
     mkdir -p $M/services $M/bundled $M/bin
     if [ -f app/native/megler-phonewatch ] && [ "$(cat $M/bin/version.txt 2>/dev/null)" != "$(cat app/native/version.txt)" ]; then
@@ -268,15 +279,20 @@ case $op in
       rm -f /accounts/1000/shared/misc/megler/ota/$own
       "$P" --tool root "rm -f /var/rootdata/$own"
     fi
+    # (bundled/ is where the kits of 0.1.0.50 and 0.1.0.51 put the four of them: what this package has too is not kept twice.)
+    for f in app/native/google/*.apk; do
+      [ -f "$f" ] && [ -f $M/bundled/${f##*/} ] && rm -f $M/bundled/${f##*/}
+    done
     for pair in MicroGGmsCore.apk:microg.apk GoogleServicesFramework.apk:gsf.apk; do
-      from=$M/bundled/${pair%%:*}
+      from=$(pwd)/app/native/google/${pair%%:*}
+      [ -f "$from" ] || from=$M/bundled/${pair%%:*}
       to=$M/services/${pair##*:}
       [ -f "$from" ] || continue
       if [ "$(ls -l "$from" | sed 's/  */ /g' | cut -d' ' -f5)" != "$(ls -l "$to" 2>/dev/null | sed 's/  */ /g' | cut -d' ' -f5)" ]; then
         echo "step: copy ${pair%%:*}"
         # (a second name of the file, as in take; the one of a try cut short is taken away first: a copy would be written through it)
         rm -f "$to.new"
-        { ln "$from" "$to.new" 2>/dev/null || cp "$from" "$to.new"; } && mv "$to.new" "$to"
+        { named "$from" "$to.new" || cp "$from" "$to.new"; } && mv "$to.new" "$to"
       fi
     done
     if [ -f app/native/platform-apps/AndroidSettings.apk ] && [ ! -f $LIB/android-settings.offered ]; then
