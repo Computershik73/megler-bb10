@@ -10,8 +10,8 @@ BlackBerry Leap with 10.3.3, with the versions up to 0.1.0.50: Google Play with 
 frames a second, Reddit, AIDA64, Google's Calculator, Android's Settings, a WebView of Chromium's, sound behind other apps,
 notifications in the Hub, BlackBerry's keyboard, its file picker and camera. On a BlackBerry Classic, by
 [vietsman](https://github.com/vietsman): Open Camera, FX File Explorer, Spotify, TextNow, its keys, Back and trackpad. On a
-BlackBerry Passport 0.1.0.51 installs, and Google Play Store starts and draws; what ended it at the sign-in page there is in
-0.1.0.52 no more. The Z10, Z30, Q5 and Q10 have not been tried. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
+BlackBerry Passport 0.1.0.51 installs, and Google Play Store and Spotify start and draw; what ended them there, at a sign-in page and
+at a video, is in 0.1.0.52 no more. The Z10, Z30, Q5 and Q10 have not been tried. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
 
 **It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
 root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
