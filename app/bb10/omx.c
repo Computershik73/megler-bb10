@@ -169,7 +169,8 @@ static void rows_709(const uint8_t *src, unsigned stride, unsigned lines, const 
 
 /*
  * The matrix a stream's sequence parameters say its colours have (H.264, 7.3.2.1 and annex E: matrix_coefficients; 1 BT.709, 5
- * and 6 BT.601), 2 where they leave it out, -1 where there are none in the data's first units.
+ * and 6 BT.601), 2 where they leave it out, -1 where there are none in the data's first units. And the size of what is to be
+ * shown of its pictures (frame_cropping), which are a multiple of 16 on each side as they are coded.
  */
 typedef struct sps_bits { uint8_t b[512]; unsigned n, at; } sps_bits;
 static unsigned bits_of(sps_bits *s, unsigned n)
@@ -189,11 +190,11 @@ static unsigned ue_of(sps_bits *s)
 }
 static int se_of(sps_bits *s) { const unsigned v = ue_of(s); return v & 1 ? (int)(v / 2 + 1) : -(int)(v / 2); }
 
-static int sps_matrix(const uint8_t *p, size_t size)
+static int sps_read(const uint8_t *p, size_t size, unsigned *shown_w, unsigned *shown_h)
 {
     sps_bits s;
     size_t i = 0;
-    unsigned profile, chroma = 1, k, n;
+    unsigned profile, chroma = 1, k, n, w, h, whole, off[4] = { 0, 0, 0, 0 };
     for (;;) {
         while (i + 4 < size && i < 64 && !(p[i] == 0 && p[i + 1] == 0 && p[i + 2] == 1)) i++;
         if (i + 4 >= size || i >= 64) return -1;
@@ -237,11 +238,15 @@ static int sps_matrix(const uint8_t *p, size_t size)
     }
     ue_of(&s);
     bits_of(&s, 1);
-    ue_of(&s);
-    ue_of(&s);
-    if (!bits_of(&s, 1)) bits_of(&s, 1);
+    w = (ue_of(&s) + 1) * 16;
+    h = (ue_of(&s) + 1) * 16;
+    whole = bits_of(&s, 1);                   /* frame_mbs_only_flag: else a field's lines, and the frame has two of them */
+    if (!whole) bits_of(&s, 1), h *= 2;
     bits_of(&s, 1);
-    if (bits_of(&s, 1)) for (k = 0; k < 4; k++) ue_of(&s);
+    if (bits_of(&s, 1)) for (k = 0; k < 4; k++) off[k] = ue_of(&s);
+    off[0] = (off[0] + off[1]) * (chroma == 1 || chroma == 2 ? 2 : 1);
+    off[2] = (off[2] + off[3]) * (chroma == 1 ? 2 : 1) * (whole ? 1 : 2);
+    if (s.at <= s.n * 8 && w <= 8192 && h <= 8192 && off[0] < w && off[2] < h) *shown_w = w - off[0], *shown_h = h - off[2];
     if (!bits_of(&s, 1)) return 2;
     if (bits_of(&s, 1) && bits_of(&s, 8) == 255) bits_of(&s, 32);
     if (bits_of(&s, 1)) bits_of(&s, 1);
@@ -276,7 +281,8 @@ typedef struct omx_decoder {
     unsigned out_size;
     omx_picture *head, *tail;
     int npictures, fed;
-    int matrix;                                /* its colours', as its stream says (sps_matrix); 0 not said yet */
+    int matrix;                                /* its colours', as its stream says (sps_read); 0 not said yet */
+    unsigned shown_w, shown_h;                 /* its pictures', as the stream says; 0 not said yet */
     player_vpool *pool;                        /* video.c's, of its pictures */
     FILE *dumped;
     struct omx_decoder *other;                 /* the next of all that are open (g_all) */
@@ -378,6 +384,14 @@ static bool out_shape(omx_decoder *d)
         d->crop_w = crop.nWidth;
         d->crop_h = crop.nHeight;
     }
+    /*
+     * (MSM8974's says its pictures as they are coded, a multiple of 16 on each side, and that all of it is shown: a film of
+     * 1920x1080 had eight lines more, 1920x1088, on a Passport. The stream knows better.)
+     */
+    pthread_mutex_lock(&d->lock);
+    if (d->shown_w && d->crop_w > d->shown_w && d->crop_w - d->shown_w < 16) d->crop_w = d->shown_w;
+    if (d->shown_h && d->crop_h > d->shown_h && d->crop_h - d->shown_h < 32) d->crop_h = d->shown_h;
+    pthread_mutex_unlock(&d->lock);
     colour = (unsigned)p.format.video.eColorFormat;
     d->tiles = colour == OMX_TILED_NV12;
     player_log("omx: pictures %ux%u (shown %ux%u at %u,%u), rows of %u bytes, %u lines, %d buffers of %u bytes, %s (colour %x)", d->width, d->height,
@@ -678,12 +692,17 @@ bool player_omx_push(void *dec, const uint8_t *data, size_t size, int64_t time_u
 {
     omx_decoder *d = (omx_decoder *)dec;
     size_t at = 0;
+    unsigned shown_w = 0, shown_h = 0;
     int matrix;
     if (g_ending) return false;
     dump(d, data, size);
-    if ((matrix = sps_matrix(data, size)) >= 0 && matrix != d->matrix) {
+    if ((matrix = sps_read(data, size, &shown_w, &shown_h)) >= 0 && (matrix != d->matrix || shown_w != d->shown_w || shown_h != d->shown_h)) {
+        pthread_mutex_lock(&d->lock);
         d->matrix = matrix;
-        player_log("omx: the stream's colours: %s", matrix == 1 ? "BT.709" : matrix == 5 || matrix == 6 ? "BT.601" : "not said, taken by the picture's size");
+        d->shown_w = shown_w;
+        d->shown_h = shown_h;
+        pthread_mutex_unlock(&d->lock);
+        player_log("omx: the stream's pictures are %ux%u, its colours: %s", shown_w, shown_h, matrix == 1 ? "BT.709" : matrix == 5 || matrix == 6 ? "BT.601" : "not said, taken by the picture's size");
     }
     do {
         OMX_BUFFERHEADERTYPE *b;

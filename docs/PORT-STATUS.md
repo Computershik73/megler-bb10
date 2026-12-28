@@ -1045,7 +1045,9 @@ BAR, makes the root in 38 seconds, takes in Google Play services and Play Store,
   for its advertisements: likely the same, its log is still to be seen.
 - **The row of unused apps in Play Store's settings**: it starts Google's permission controller by its name, and there is none here. It opens nothing now and says so (`megler.AppRunner`).
 - **A video** (Spotify, at the film of its first advertisement): a read behind the end of the decoder's buffer. MSM8974's H.264 decoder gives plain NV12 (colour 0x27), not MSM8960's tiles; both are read now
-  (`app/bb10/omx.c`; tried on a PC with buffers that end where the memory does), and FFmpeg decodes where a phone has a third layout.
+  (`app/bb10/omx.c`; tried on a PC with buffers that end where the memory does), and FFmpeg decodes where a phone has a third layout. At 1920x1080 nothing was read behind the end, and CloudStream showed a jumble
+  of stripes: a picture of the screen, its tiles put back into plain rows of 1920, is the film's own title. That decoder also says its pictures as they are coded, 1920x1088: what is shown of them is read from the
+  stream's own parameters. CloudStream had 24 pictures a second of 25 on the screen at 1080p, by the slower reading.
 - **"Continue with Facebook" opened BlackBerry's browser**, of 2015, which knows no scheme of the apps here (`fbconnect://cct.<package>`): nobody came back. A page an app opens in a browser's Custom Tab is a screen of
   Megler's on top of the app now, in the WebView (`megler.BrowserTab`; `megler_system_host.web_tabs`, which only this shell sets), unless the user has chosen an Android browser. Its test signs in on a page of its own server.
 - **"Continue with Google" in Spotify** ended it: no log of that start is left; the page is Google's sign-in in the WebView, as in Play Store.
