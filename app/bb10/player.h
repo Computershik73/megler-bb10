@@ -43,6 +43,9 @@ void player_wake(void);
 /* egl.c: the core's EGL and OpenGL ES, BB10's own but for the ANGLE calls it makes of a shell (mg_egl_set_provider). */
 void *player_egl_resolve(const char *name);
 void mg_egl_set_provider(void *(*resolve)(const char *name));
+/* drivers/mg_java_webview.c: the WebView's render thread's EGL context, once it has one; NULL before. gpu.c's context shares
+   with it (megler_gfx_host.gl_share_context), so a texture the render thread draws a page into is the window's to draw by name. */
+void *mg_java_webview_context(void);
 /* The window's buffers for OpenGL ES, made once (egl.c, from acquire_target). */
 bool player_window_gl(int width, int height);
 /* A window's buffers of `size`, shown over all of it, and its own size as the app is held (window.c). */

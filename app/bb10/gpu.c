@@ -254,6 +254,7 @@ static screen_window_t g_child;
 static int g_cw, g_ch;                       /* the window surface's size */
 static bool g_failed;                        /* the GPU's drawing given up for this process */
 static gcan *g_window;                       /* the canvas on the GPU */
+static bool g_shared;                        /* the window's context shares with the WebView's render thread's (textures by name) */
 
 /* Programs: a colour; a bitmap (the paint's alpha); a tinted bitmap; a glyph; a round shape; the window's present. */
 static GLuint g_prog_color, g_prog_tex, g_prog_tint, g_prog_mask, g_prog_round, g_prog_ring, g_prog_present, g_prog_radial, g_prog_matrix, g_prog_filter;
@@ -862,8 +863,21 @@ static bool window_make(int w, int h)
         player_log("gpu: no EGL configuration for the window");
         return false;
     }
-    g_ctx = p_eglCreateContext(g_dpy, g_config, EGL_NO_CONTEXT, context_attribs);
-    if (g_ctx == EGL_NO_CONTEXT) return false;
+    {
+        /*
+         * The WebView's render thread's context, where it has one: the two share their textures, so a page the render thread
+         * draws into a texture is the window's to draw by its name (mg_java_webview.c, mg_java_gl_shares_textures). Where the
+         * render thread's context is made later, it is made with this one as its share_context (gl_share_context below).
+         */
+        void *share = mg_java_webview_context();
+        g_ctx = p_eglCreateContext(g_dpy, g_config, share ? share : EGL_NO_CONTEXT, context_attribs);
+        if (g_ctx == EGL_NO_CONTEXT && share) {
+            player_log("gpu: the window's context does not share with the WebView's (EGL error 0x%x): its pages are drawn in software", p_eglGetError());
+            g_ctx = p_eglCreateContext(g_dpy, g_config, EGL_NO_CONTEXT, context_attribs);
+        }
+        if (g_ctx == EGL_NO_CONTEXT) return false;
+        g_shared = true;
+    }
     snprintf(group, sizeof(group), "megler-%d", (int)getpid());
     /* (The app's window group is made with its window: player.c.) */
     if (screen_create_window_type(&g_child, g_player.ctx, SCREEN_CHILD_WINDOW) != 0) {
@@ -3695,10 +3709,80 @@ static void video_tex_gone(unsigned tex)
     p_glDeleteTextures(1, &t);
 }
 
+/*
+ * The WebView's pages (mg_java_webview.c, mg_java_gl_shares_textures): the render thread draws a page into a texture of its
+ * context, and the window's context shares it by name (the two are of one share group, g_shared). texture_frame hands the
+ * texture's name over (the id's picture); the views draw it as a bitmap, its rows bottom first as OpenGL has them.
+ */
+typedef struct gwebview {
+    int id;
+    GLuint tex;
+    int w, h;                                /* the texture's size */
+    unsigned version;                        /* each new picture of the id */
+} gwebview;
+static gwebview g_webviews[8];
+
+static gwebview *webview_of(int id, bool make)
+{
+    gwebview *room = NULL;
+    int i;
+    for (i = 0; i < 8; i++) {
+        if (g_webviews[i].id == id) return &g_webviews[i];
+        if (!g_webviews[i].id && !room) room = &g_webviews[i];
+    }
+    if (!make || !room) return NULL;
+    memset(room, 0, sizeof(*room));
+    room->id = id;
+    return room;
+}
+
+/* The id's picture as the render thread last handed it over: false where there is none. (g_lock held.) */
+static bool webview_get(int id, gwebview *out)
+{
+    gwebview *v = webview_of(id, false);
+    if (!v || !v->tex) return false;
+    *out = *v;
+    return true;
+}
+
+static void webview_forget(int id)
+{
+    gwebview *v = webview_of(id, false);
+    if (v) memset(v, 0, sizeof(*v));
+}
+
+/* A page's texture drawn in a view's place: the whole of it, its row 0 at the bottom (OpenGL's rows), premultiplied. */
+static void webview_draw(gcan *c, const gwebview *wv, float l, float t, float r, float b, int alpha)
+{
+    gstate *s = top(c);
+    const float *m = s->m, a = (float)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha) / 255.0f, col[4] = { a, a, a, a }, ex[4] = { 0, 0, 0, 0 };
+    const bool upright = m[1] == 0 && m[3] == 0 && m[0] > 0 && m[4] > 0;
+    const float x0 = m[0] * l + m[2], y0 = m[4] * t + m[5], x1 = m[0] * r + m[2], y1 = m[4] * b + m[5];
+    g_kind = K_BITMAP;
+    if (upright) {
+        rect_cut(c, wv->tex, x0, y0, x1, y1, 0, 1, 1, 0, col, ex, 1);
+    } else {
+        static const float whole[8] = { 0, 1, 1, 1, 0, 0, 1, 0 };
+        float pos[8], *q = room(c, g_prog_tex, wv->tex, 1, 6);
+        quad_mapped(c, m, l, t, r, b, pos);
+        if (q) quad_vtx(q, pos, whole, col, ex, 1);
+    }
+    g_said.native++;
+}
+
 static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, float t, float r, float b, int alpha)
 {
     gcan *c = C;
-    player_vframe *f = player_video_newest(id);
+    player_vframe *f;
+    gwebview wv;
+    pthread_mutex_lock(&g_lock);
+    if (webview_get(id, &wv)) {
+        pthread_mutex_unlock(&g_lock);
+        if (c->g && !c->g->lost && gpu_ready(c) && native_ok(c)) webview_draw(c, &wv, l, t, r, b, alpha);
+        return;
+    }
+    pthread_mutex_unlock(&g_lock);
+    f = player_video_newest(id);
     if (!f) return;
     if (c->g && !c->g->lost && gpu_ready(c)) {
         gstate *s = top(c);
@@ -3796,13 +3880,30 @@ static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, 
     }
 }
 
-/* megler_gfx_host.texture_frame: an app's own OpenGL ES frames for a view are read back (false); an id done with lets its video's picture go. */
+/*
+ * megler_gfx_host.texture_frame: the WebView's render thread's picture of `id` is a texture of its context, the window's to draw
+ * by its name (share_handle: the texture's name, width x height); an id done with (NULL) lets its picture go.
+ */
 static bool MEGLER_CB w_texture_frame(void *user, int id, void *share_handle, int width, int height)
 {
     (void)user;
-    (void)width;
-    (void)height;
-    if (share_handle) return false;
+    if (share_handle) {
+        gwebview *v;
+        if (!g_shared || !g_ctx || width <= 0 || height <= 0) return false;
+        pthread_mutex_lock(&g_lock);
+        v = webview_of(id, true);
+        if (v) {
+            v->tex = (GLuint)(uintptr_t)share_handle;
+            v->w = width;
+            v->h = height;
+            v->version++;
+        }
+        pthread_mutex_unlock(&g_lock);
+        return v != NULL;
+    }
+    pthread_mutex_lock(&g_lock);
+    webview_forget(id);
+    pthread_mutex_unlock(&g_lock);
     player_video_forget(id);
     return true;
 }
@@ -4017,6 +4118,13 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
     return B.present ? B.present(user, c->soft, x, y, width, height) : false;
 }
 
+/* megler_gfx_host.gl_share_context: the window's context, which the WebView's render thread's context shares with (textures by name). */
+static void *MEGLER_CB w_gl_share_context(void *user)
+{
+    (void)user;
+    return g_ctx != EGL_NO_CONTEXT ? (void *)g_ctx : NULL;
+}
+
 /* Whether the window's pictures are the GPU's now. */
 bool player_gpu_shows(void) { return g_window != NULL; }
 
@@ -4047,6 +4155,7 @@ megler_gfx_host player_gpu_host(megler_gfx_host base)
     h.present = w_present;
     h.texture_frame = w_texture_frame;
     h.draw_texture = w_draw_texture;
+    h.gl_share_context = w_gl_share_context;
     h.draw_canvas = w_draw_canvas;
     /* (The GPU's picture is never read back by it, and base's canvases draw into the memory.) */
     h.canvas_discard = w_canvas_free;
