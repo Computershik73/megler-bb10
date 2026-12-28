@@ -181,6 +181,7 @@ void player_keyboard_screen(screen_event_t sev);
 void player_input_begin(void);
 bool player_input_screen(screen_event_t sev, int type);
 bool player_input_key(screen_event_t sev);
+int player_key_norm(int sym, int cap);
 /* keyboard.c: the screen kept on while the app asks (megler_display_host), or under the flag keep-awake. */
 megler_display_host player_display_host(void);
 void player_awake_apply(void);

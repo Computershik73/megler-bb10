@@ -1703,11 +1703,18 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
         dispatchDraw(c);
         if (mOverlay != null && !mOverlay.isEmpty()) mOverlay.meglerDraw(c);
     }
+    /**
+     * Megler: what a view draws under its own content, before onDraw: a SurfaceView's frame, which on Android is the surface
+     * behind the window. A subclass's onDraw that does not call up (Open Camera's MySurfaceView draws its focus rectangle
+     * there) must not lose it.
+     */
+    protected void meglerDrawUnder(Canvas c) {}
     /** Background, content, children, foreground; the canvas is already in this view's coordinates. */
     public void draw(Canvas c) {
         mPrivateFlags &= ~PFLAG_DIRTY;
         drawBackground(c);
         final int fading = mHorizontalFades || mVerticalFades ? edges().begin(c, mHorizontalFades, mVerticalFades) : -1;
+        meglerDrawUnder(c);
         onDraw(c);
         dispatchDraw(c);
         if (fading >= 0) mEdges.end(c, fading);

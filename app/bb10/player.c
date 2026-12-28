@@ -1223,6 +1223,25 @@ int main(int argc, char **argv)
                 player_log_flush();                     /* (the navigator waits a moment, and no longer) */
                 megler_stop();
                 quit = 1;
+            } else if (code == NAVIGATOR_SYSKEY_PRESS) {
+                /* The Classic's Back belt key (10.3.1): a system key, not a keysym (the End key is one too, and the
+                   navigator goes home for it). The app says whether it took it; one that went to the back leaves the key
+                   to the navigator, which goes home. */
+                int key = navigator_event_get_syskey_key(ev);
+                const char *id = navigator_event_get_syskey_id(ev);
+                int taken = 0;
+                player_log("navigator: syskey %d (id %s)", key, id ? id : "?");
+                if (key == NAVIGATOR_SYSKEY_BACK) {
+                    if (player_keyboard_back()) {
+                        taken = 1;
+                        player_log("navigator: back key closed the keyboard");
+                    } else {
+                        int r = megler_back(500, 3000);
+                        player_log("navigator: back key (%d)", r);
+                        taken = r != MEGLER_BACK_LEAVE;
+                    }
+                }
+                if (id) navigator_syskey_press_response(id, taken != 0);
             } else if (code == NAVIGATOR_SWIPE_DOWN || code == NAVIGATOR_BACK) {
                 /* BB10 has no Back key: the swipe down from the top edge is it here (the keyboard's while it is up). */
                 if (!player_keyboard_back()) {
@@ -1248,6 +1267,8 @@ int main(int argc, char **argv)
                     megler_resume_databases();
                     g_settled = 0;
                 }
+            } else {
+                player_log("navigator: event %d", code);
             }
         }
     }

@@ -21,6 +21,22 @@ static int meta_of(int mods)
            (mods & KEYMOD_NUM_LOCK ? 0x200000 : 0);
 }
 
+/*
+ * A key's symbol as the phone sends it: on the Q10 some special keys arrive cut to their low byte (Shift 0xF0E1 -> 0xE1,
+ * Alt 0xF0E9 -> 0xE9, Sym 0xF0D3 -> 0xD3, Delete 0xF0FF -> 0xFF). A real character from the symbol layer has its own cap;
+ * a special key's cap is 0 or the same byte (bb10-pitfalls).
+ */
+int player_key_norm(int sym, int cap)
+{
+    if (sym >= 0x80 && sym < 0x100 && (cap == 0 || cap == sym)) {
+        switch (sym) {
+        case 0xE1: case 0xE2: case 0xE3: case 0xE4: case 0xE9: case 0xEA: case 0xD3: case 0xFF:
+            return 0xF000 + sym;
+        }
+    }
+    return sym;
+}
+
 /* Android's KEYCODE_* of a key by what is on its cap; 0: none. */
 static int android_key(int cap)
 {
@@ -32,6 +48,11 @@ static int android_key(int cap)
         { KEYCODE_LEFT_SHIFT, 59 }, { KEYCODE_RIGHT_SHIFT, 60 }, { KEYCODE_LEFT_ALT, 57 }, { KEYCODE_RIGHT_ALT, 58 }, { KEYCODE_LEFT_CTRL, 113 }, { KEYCODE_RIGHT_CTRL, 114 },
         { KEYCODE_CAPS_LOCK, 115 }, { KEYCODE_F1, 131 }, { KEYCODE_F2, 132 }, { KEYCODE_F3, 133 }, { KEYCODE_F4, 134 }, { KEYCODE_F5, 135 }, { KEYCODE_F6, 136 }, { KEYCODE_F7, 137 },
         { KEYCODE_F8, 138 }, { KEYCODE_F9, 139 }, { KEYCODE_F10, 140 }, { KEYCODE_F11, 141 }, { KEYCODE_F12, 142 },
+        /* The Classic's BlackBerry-logo (Menu) belt key and the SYM key (0xF0D3, which BB10's keycodes.h has no name for):
+           Screen keyboard events, not navigator syskeys. */
+        { KEYCODE_MENU, 82 }, { 0xF0D3, 63 },
+        /* BlackBerry's action keys (the stock browser's AC_* codes): back, forward, refresh, find, bookmarks. */
+        { 0xF232, 4 }, { 0xF233, 125 }, { 0xF235, 285 }, { 0xF22E, 84 }, { 0xF238, 174 },
     };
     size_t i;
     if (cap >= 'a' && cap <= 'z') return 29 + cap - 'a';
@@ -50,8 +71,11 @@ bool player_input_key(screen_event_t sev)
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_CAP, &cap);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_SYM, &sym);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_MODIFIERS, &mods);
+    sym = player_key_norm(sym, cap);
+    cap = player_key_norm(cap, sym);
     key = android_key(flags & KEY_CAP_VALID ? cap : sym);
     if (!key && (flags & KEY_SYM_VALID)) key = android_key(sym);
+    player_log("key: android %d from sym 0x%x cap 0x%x flags 0x%x mods 0x%x", key, sym, cap, flags, mods);
     if (!key) return false;
     if (!said) {
         said = true;
@@ -135,6 +159,7 @@ static void pad_event(screen_event_t sev, int type)
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG0, left);
     if (type == SCREEN_EVENT_GAMEPAD) screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG1, right);
     changed = buttons ^ g_pads[slot].buttons;
+    if (changed) player_log("input: gamepad %d buttons 0x%x -> 0x%x", slot + 1, g_pads[slot].buttons, buttons);
     g_pads[slot].buttons = buttons;
     for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (changed & keys[i].button) megler_device_key(MEGLER_DEVICE_ID_GAMEPADS + slot, keys[i].key, (buttons & keys[i].button) != 0, 0);

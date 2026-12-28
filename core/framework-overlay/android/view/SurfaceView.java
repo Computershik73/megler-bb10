@@ -265,7 +265,12 @@ public class SurfaceView extends View {
     @Override public void draw(Canvas c) {
         super.draw(c);
     }
-    @Override protected void onDraw(Canvas c) {
+    /**
+     * The surface's frame, drawn under the view's own content (View.meglerDrawUnder): a subclass's onDraw that does not call
+     * up -- Open Camera's MySurfaceView draws its focus rectangle there -- would otherwise leave the preview black, and the
+     * frame never counted as drawn (meglerFrameDrawn), so the camera showed one picture in 846.
+     */
+    @Override protected void meglerDrawUnder(Canvas c) {
         int gpu = mGpuId;
         if (gpu != 0 && mGpuAt != 0 && !mGLHole) {
             int w = getWidth(), h = getHeight(), vw = mGpuW, vh = mGpuH;

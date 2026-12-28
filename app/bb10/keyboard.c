@@ -519,10 +519,13 @@ static void commit_codepoint(unsigned c)
 /* A key typed on the virtual keyboard (or a Bluetooth one): Screen's keyboard event. */
 void player_keyboard_screen(screen_event_t sev)
 {
-    int flags = 0, sym = 0, mods = 0;
+    int flags = 0, sym = 0, cap = 0, mods = 0;
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_FLAGS, &flags);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_SYM, &sym);
+    screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_CAP, &cap);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_MODIFIERS, &mods);
+    sym = player_key_norm(sym, cap);
+    player_log("key: sym 0x%x cap 0x%x flags 0x%x mods 0x%x (field %d, keyboard up %d)", sym, cap, flags, mods, g_field, g_up);
     /* (With no field to type in, or as a shortcut, it is a key: input.c.) */
     if (((!g_field && !g_up) || (mods & KEYMOD_CTRL)) && player_input_key(sev)) return;
     if (!(flags & KEY_DOWN) || !(flags & KEY_SYM_VALID)) return;
@@ -538,6 +541,9 @@ void player_keyboard_screen(screen_event_t sev)
     case KEYCODE_END: megler_text_key(MEGLER_TEXT_END); return;
     default: break;
     }
+    /* (A key that is not text -- the Menu belt key, Escape, Tab, the function keys -- goes to the app as a key even while a
+       field has the focus: Android's text fields get those as key events too.) */
+    if (sym >= 0xF000 && sym < 0xF900) { player_input_key(sev); return; }
     if (sym >= 0x20 && (sym < 0xD800 || (sym > 0xDFFF && sym < 0xF000) || (sym >= 0xF900 && sym < 0x110000))) commit_codepoint((unsigned)sym);
 }
 

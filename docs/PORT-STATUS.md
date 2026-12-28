@@ -865,3 +865,42 @@ An app cannot do that: with twenty such threads in its part the system's program
   that could free a handle C still kept is mended since (megler-w10m 5a46d8622); whether it was that is not known.
 - TikTok Lite's recording screen opens; as it fetches its tools it has Play Store started beside it, and the phone's 2 GB do not hold both: it was ended.
 - Short gaps in TikTok Lite's sound as its feed turns.
+
+## On the Classic (Q20), 2026-12-27 night: camera preview, the keys and the Back key (player after 0.1.0.49)
+
+Tried on the Classic (SQC100-4, 10.3.3.3216, 720x720) with the library and player built from this branch: Open Camera, the Q20 Hardware Test app
+(`org.bb2droid.hwtest`, its Keyboard screen draws the Classic's keys and lights each one it sees), FX File Explorer, Fossify Clock, Notes and
+Spotify. The player here has the optional libraries built for QNX (SQLite 3.54.0, WebP 1.6.0, BearSSL 0.6, eSpeak NG 1.52.0, FFmpeg) and the
+framework is compiled ahead of time on the phone (`mg_tests --dex2oat`, ART kept).
+
+**A camera preview that stayed black.** Open Camera's preview view (`MySurfaceView`) overrides `onDraw` and does not call up. The framework's
+`SurfaceView` drew the camera's frame in `onDraw`, so the frame was never drawn and never counted as drawn (`meglerFrameDrawn`): the camera
+showed one picture in 846. `View.draw` now calls a protected `meglerDrawUnder(Canvas)` after `drawBackground` and before `onDraw`, and
+`SurfaceView` draws its frame there; a subclass's `onDraw` is drawn over it. Seen on the Classic: the front camera's preview is live (the
+rear lens lay on the desk: its frames are black, and `camtest` measured rear luma 1 against front 138 to 139).
+
+**The Classic's keys.** They arrive as Screen keyboard events, not as navigator syskeys (except Back, below). Seen on the Hardware Test app's
+Keyboard screen with physical presses: all 26 letters, Shift, Alt, Sym, Enter, Del, Space, `$`, `0`, the two volume keys and the trackpad's
+pointer moves (34 of its 39 keys lit). Added in `app/bb10/input.c` and `keyboard.c`:
+
+- A key's symbol cut to its low byte on the Q10 (Shift 0xF0E1 -> 0xE1, Alt 0xF0E9 -> 0xE9, Sym 0xF0D3 -> 0xD3, Delete 0xF0FF -> 0xFF) is put
+  back to 0xF0xx (`player_key_norm`), and a key that is not text (0xF000 to 0xF8FF: the Menu belt key, Escape, Tab, the function keys) goes
+  to the app as a key even while a text field has the focus.
+- The BlackBerry-logo (Menu) belt key, 0xF067, is `KEYCODE_MENU` (82); SYM (0xF0D3) is `KEYCODE_SYM` (63); the stock browser's action codes
+  0xF232, 0xF233, 0xF235, 0xF22E and 0xF238 are Back (4), Forward (125), Refresh (285), Search (84) and Bookmark (174).
+
+**The Back belt key.** It is a navigator syskey: `NAVIGATOR_SYSKEY_PRESS` with `navigator_event_get_syskey_key(ev) == NAVIGATOR_SYSKEY_BACK`
+(2), not a Screen keyboard event (the same as the browser's native chrome found). The player answers it: the soft keyboard's Back closes the
+keyboard, else `megler_back(500, 3000)` sends `KEYCODE_BACK` to the app, and `navigator_syskey_press_response(id, taken)` says whether the
+app took it (one that went to the back leaves the key to the navigator, which goes home). Other syskeys (End, Send) are declined. The
+injection tools (`bb10-key`, `bb10-keypad-inject`) bypass the navigator's syskey path: `bb10-keypad-inject 0xf232` only makes the navigator
+minimise the app, so the Back key can be tried by a physical press alone.
+
+**Open on the Classic.**
+
+- The Back, Menu, Call and End belt keys and the trackpad press by physical press, with the player's `navigator: syskey` and `key:` log lines
+  to say what the phone sends for each. The trackpad press showed as `BUTTON_A` (96) three times from the phone's "Game controller" device
+  (`SCREEN_A_GAME_BUTTON`), not as `DPAD_CENTER` (23) as the Classic's Android key layout has it.
+- The Flashlight app's torch (camera2 `setTorchMode` off the main thread, callbacks only for cameras with a torch) and Spotify after its
+  compile, both to be tried again on the screen.
+- The other lightweight apps of the seven (NoNonsense Notes, File Manager, Calculator, Notes, Flashlight, Open Camera, Clock) on this library.
