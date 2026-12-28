@@ -1044,6 +1044,14 @@ BAR, makes the root in 38 seconds, takes in Google Play services and Play Store,
   Classic have not. The player answers it itself (`app/bb10/egl.c`, `p_internal_format`). APKMirror Installer, which ended a third of a second after its first screen in the issue's film, has a WebView
   for its advertisements: likely the same, its log is still to be seen.
 - **The row of unused apps in Play Store's settings**: it starts Google's permission controller by its name, and there is none here. It opens nothing now and says so (`megler.AppRunner`).
+- **A video** (Spotify, at the film of its first advertisement): a read behind the end of the decoder's buffer. MSM8974's H.264 decoder gives plain NV12 (colour 0x27), not MSM8960's tiles; both are read now
+  (`app/bb10/omx.c`; tried on a PC with buffers that end where the memory does), and FFmpeg decodes where a phone has a third layout.
+- **"Continue with Facebook" opened BlackBerry's browser**, of 2015, which knows no scheme of the apps here (`fbconnect://cct.<package>`): nobody came back. A page an app opens in a browser's Custom Tab is a screen of
+  Megler's on top of the app now, in the WebView (`megler.BrowserTab`; `megler_system_host.web_tabs`, which only this shell sets), unless the user has chosen an Android browser. Its test signs in on a page of its own server.
+- **"Continue with Google" in Spotify** ended it: no log of that start is left; the page is Google's sign-in in the WebView, as in Play Store.
 - **"GitHub has no Megler for BlackBerry 10 yet"** on the first start: half of GitHub's answer, taken for all of it (`app/bb10/fetch.c`). On the Leap it had been so three times out of nine.
+
+Found beside them, by running the WebView's test app whole on ART (until then only its runs on Megler's own VM had been looked at, which goes on after such a fault): **a page's film in full screen** ended an app
+on every phone, for Chromium asked for a draw functor where pages are drawn in software (`megler.FullPage`).
 
 Still slow there: the first start of an app, before Megler has compiled it (Play Store: 5.6 seconds of processor time to its first picture).

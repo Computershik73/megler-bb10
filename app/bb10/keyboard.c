@@ -428,6 +428,7 @@ megler_system_host player_system_host(void)
     megler_system_host h;
     memset(&h, 0, sizeof(h));
     h.open_url = s_open_url;
+    h.web_tabs = true;                     /* (BlackBerry 10's browser is of 2015, and knows no scheme of an app's here) */
     h.launch_app = s_launch;
     h.install_apk = s_install_apk;
     h.install_folder = s_install_folder;
