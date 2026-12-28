@@ -880,8 +880,8 @@ showed one picture in 846. `View.draw` now calls a protected `meglerDrawUnder(Ca
 rear lens lay on the desk: its frames are black, and `camtest` measured rear luma 1 against front 138 to 139).
 
 **The Classic's keys.** They arrive as Screen keyboard events, not as navigator syskeys (except Back, below). Seen on the Hardware Test app's
-Keyboard screen with physical presses: all 26 letters, Shift, Alt, Sym, Enter, Del, Space, `$`, `0`, the two volume keys and the trackpad's
-pointer moves (34 of its 39 keys lit). Added in `app/bb10/input.c` and `keyboard.c`:
+Keyboard screen with physical presses: all 26 letters, Shift, Alt, Sym, Enter, Del, Space, `$`, `0` and the two volume keys (34 of its 39
+keys lit). Added in `app/bb10/input.c` and `keyboard.c`:
 
 - A key's symbol cut to its low byte on the Q10 (Shift 0xF0E1 -> 0xE1, Alt 0xF0E9 -> 0xE9, Sym 0xF0D3 -> 0xD3, Delete 0xF0FF -> 0xFF) is put
   back to 0xF0xx (`player_key_norm`), and a key that is not text (0xF000 to 0xF8FF: the Menu belt key, Escape, Tab, the function keys) goes
@@ -892,15 +892,32 @@ pointer moves (34 of its 39 keys lit). Added in `app/bb10/input.c` and `keyboard
 **The Back belt key.** It is a navigator syskey: `NAVIGATOR_SYSKEY_PRESS` with `navigator_event_get_syskey_key(ev) == NAVIGATOR_SYSKEY_BACK`
 (2), not a Screen keyboard event (the same as the browser's native chrome found). The player answers it: the soft keyboard's Back closes the
 keyboard, else `megler_back(500, 3000)` sends `KEYCODE_BACK` to the app, and `navigator_syskey_press_response(id, taken)` says whether the
-app took it (one that went to the back leaves the key to the navigator, which goes home). Other syskeys (End, Send) are declined. The
-injection tools (`bb10-key`, `bb10-keypad-inject`) bypass the navigator's syskey path: `bb10-keypad-inject 0xf232` only makes the navigator
-minimise the app, so the Back key can be tried by a physical press alone.
+app took it (one that went to the back leaves the key to the navigator, which goes home). Other syskeys are declined. Seen on the Classic
+with the Hardware Test app (its log, `navigator: syskey 2 (id 41)` then `navigator: back key (0)`): the first two Back presses were taken by
+the app (`MEGLER_BACK_TAKEN`), the third ended it (`MEGLER_BACK_ENDED`, 2), and the app was not minimised. The injection tools (`bb10-key`,
+`bb10-keypad-inject`) bypass the navigator's syskey path: `bb10-keypad-inject 0xf232` only makes the navigator minimise the app, so the Back
+key can be tried by a physical press alone.
+
+**Each app's bar carries its own copy of the player.** The library's `home` step builds every app's bar with the player it has at that time
+(`--tool bar ... $P`), and the navigator runs that copy from the app's own appdata folder. A player rebuilt in the library's `app/native`
+does not reach an app already installed: its bar's `megler-player` has to be replaced too (or the bar made again). The first Classic test of
+the Back key ran the old copy and saw nothing; after the eight bars' copies were replaced, the same press worked.
+
+**The belt keys, seen on the Classic.**
+
+| key | what the phone sends | what the app gets |
+|---|---|---|
+| Back | navigator syskey 2 (`NAVIGATOR_SYSKEY_BACK`) | `KEYCODE_BACK` (4) through `megler_back` |
+| BlackBerry logo (Menu) | Screen keyboard 0xF067 (flags 0xC1 down, 0xC0 up) | `KEYCODE_MENU` (82) |
+| Sym | Screen keyboard 0xF0D3 | `KEYCODE_SYM` (63) |
+| Call (Send) | navigator syskey 0 (`NAVIGATOR_SYSKEY_SEND`) | declined: the navigator opens the phone app |
+| End | navigator syskey 1 (`NAVIGATOR_SYSKEY_END`) | declined: the navigator goes home |
 
 **Open on the Classic.**
 
-- The Back, Menu, Call and End belt keys and the trackpad press by physical press, with the player's `navigator: syskey` and `key:` log lines
-  to say what the phone sends for each. The trackpad press showed as `BUTTON_A` (96) three times from the phone's "Game controller" device
-  (`SCREEN_A_GAME_BUTTON`), not as `DPAD_CENTER` (23) as the Classic's Android key layout has it.
+- The trackpad press: it showed as `BUTTON_A` (96) three times from the phone's "Game controller" device (`SCREEN_A_GAME_BUTTON`), not as
+  `DPAD_CENTER` (23) as the Classic's Android key layout has it; the phone exposes the optical trackpad as a gamepad (its axes as sticks).
+  What the trackpad should be to an Android app (a pointer, or the D-pad) is to be decided and tried.
 - The Flashlight app's torch (camera2 `setTorchMode` off the main thread, callbacks only for cameras with a torch) and Spotify after its
-  compile, both to be tried again on the screen.
+  compile, both to be tried again on the screen with the new player in their bars.
 - The other lightweight apps of the seven (NoNonsense Notes, File Manager, Calculator, Notes, Flashlight, Open Camera, Clock) on this library.
