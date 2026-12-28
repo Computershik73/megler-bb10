@@ -33,6 +33,7 @@
 #include <bps/mediacontroller.h>
 #include <bps/screencapture.h>
 #include <sys/keycodes.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <spawn.h>
@@ -974,17 +975,49 @@ static int tool_probe(const char *storage)
 }
 
 /* The core up with the shared storage, for the tools that write into an app's storage. */
-static bool tool_core(const char *storage)
+static bool tool_core_in(const char *storage, const char *data_dir)
 {
     static megler_config cfg;
     static char data[1100];
-    snprintf(data, sizeof(data), "%s/.megler-tool", storage);
+    if (data_dir) snprintf(data, sizeof(data), "%s", data_dir);
+    else snprintf(data, sizeof(data), "%s/.megler-tool", storage);
     mkdir(data, 0755);
     cfg.data_dir = data;
     cfg.package_dir = data;
     cfg.storage_dir = storage;
     cfg.log = quiet_log;
     return megler_init(&cfg);
+}
+
+static bool tool_core(const char *storage) { return tool_core_in(storage, NULL); }
+
+/*
+ * The app's own data folder (its sandbox's: /accounts/1000/appdata/megler.<package>[.testDev_...]/data/megler), where its
+ * internal files (/data/data/<package>) are: the player's --data-home. False when its BAR is not installed (the app is not
+ * on the home screen), as no such folder is there yet.
+ */
+static bool app_data_dir(const char *package, char *out, size_t cap)
+{
+    DIR *d = opendir("/accounts/1000/appdata");
+    struct dirent *e;
+    char prefix[300], path[1100];
+    struct stat st;
+    size_t n;
+    bool found = false;
+    if (!d) return false;
+    snprintf(prefix, sizeof(prefix), "megler.%s", package);
+    n = strlen(prefix);
+    while ((e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, prefix, n)) continue;
+        if (e->d_name[n] && strncmp(e->d_name + n, ".testDev_", 9) && strncmp(e->d_name + n, ".testRel_", 9)) continue;
+        snprintf(path, sizeof(path), "/accounts/1000/appdata/%s/data", e->d_name);
+        if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        snprintf(out, cap, "%s/megler", path);
+        found = true;
+        break;
+    }
+    closedir(d);
+    return found;
 }
 
 static void MEGLER_CB zip_progress(void *user, uint64_t done, uint64_t total)
@@ -1000,14 +1033,23 @@ static void MEGLER_CB zip_progress(void *user, uint64_t done, uint64_t total)
 
 /*
  * An app's page, Install Data from ZIP (megler_data_zip_install: its .obb into Android/obb/<package>, the rest into
- * Android/data/<package>/files), Install ZIP to SD Card (megler_sdcard_zip_install: into /sdcard/<subdir> as the ZIP has
+ * Android/data/<package>/files, and its internal data -- shared_prefs, databases, app_webview, ... -- into the app's own
+ * data folder, its sandbox's), Install ZIP to SD Card (megler_sdcard_zip_install: into /sdcard/<subdir> as the ZIP has
  * it), Remove from SD Card (megler_sdcard_installed, remove) -- the W10M shell's. The answer as the core says it, a JSON
  * line after "result: ".
  */
 static int tool_zip(const char *what, const char *zip, const char *storage, const char *package, const char *subdir)
 {
-    char *r;
-    if (!tool_core(storage)) { printf("error: megler_init failed\n"); return 1; }
+    char *r, data[1100];
+    if (!strcmp(what, "data")) {
+        /* (The core's data folder is the app's own, so that its internal data goes where the app finds it.) */
+        if (!app_data_dir(package, data, sizeof(data))) {
+            printf("error: the app's own data folder is not there: put %s on the home screen first\n", package);
+            printf("result: {\"ok\":false,\"error\":\"the app's own data folder is not there: put the app on the home screen first\"}\n");
+            return 1;
+        }
+        if (!tool_core_in(storage, data)) { printf("error: megler_init failed\n"); return 1; }
+    } else if (!tool_core(storage)) { printf("error: megler_init failed\n"); return 1; }
     if (!strcmp(what, "data")) r = megler_data_zip_install(zip, storage, package, zip_progress, NULL);
     else if (!strcmp(what, "sdcard")) r = megler_sdcard_zip_install(zip, storage, package, subdir, zip_progress, NULL);
     else r = megler_sdcard_installed(storage, package, !strcmp(what, "remove"));

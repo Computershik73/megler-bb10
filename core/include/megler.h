@@ -294,6 +294,12 @@ MEGLER_API char *megler_bundle_unpack(const char *bundle_path, const char *apk_p
  *                                                             into Android/data/<package> where it starts with files/
  *                                                             or cache/
  *
+ * An app's internal data (/data/data/<package>: shared_prefs, databases, app_webview, no_backup, code_cache,
+ * app_textures, device_protected, lib) goes to the app's own data folder instead (<data_dir>/apps/<package>/data, where
+ * the app finds it as /data/data/<package>): a path the ZIP gives as data/data/<package>/... or data/user/0/<package>/...
+ * (any folder of it), and one under Android/data/<package>/ (or data/<package>/, or <package>/) whose first folder is one
+ * only internal data has. files/ and cache/ under Android/data/<package>/ stay the app's external ones.
+ *
  * A folder every file of the ZIP is in, as a ZIP made of a folder has one ("Grand Theft Auto Vice City/" over a game's
  * files), is left out first, unless it is one of those above (Android, sdcard, storage, obb, data, the package), files or
  * cache. Another package's folders, and paths that would leave the app's, are left out. Files there already are written

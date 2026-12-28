@@ -955,6 +955,39 @@ read crashes a tool process), but the acceleration code in `/base/sbin/screen` a
 
 **Volume, mute, power and media keys.** The Classic's side keys and the power key arrive as Screen keyboard events with BlackBerry's consumer keycodes (`KEYCODE_CONSUMER_KEYS` = 0xF200: volume up 0xF21D, down 0xF21E, mute 0xF21C, power 0xF200, sleep 0xF202, play 0xF210, play/pause 0xF21A, stop 0xF217, next 0xF215, previous 0xF216). `android_key` in `app/bb10/input.c` maps them to Android's KEYCODE_VOLUME_UP (24), VOLUME_DOWN (25), VOLUME_MUTE (164), POWER (26), SLEEP (223), MEDIA_PLAY (126), MEDIA_PLAY_PAUSE (85), MEDIA_STOP (86), MEDIA_NEXT (87), MEDIA_PREVIOUS (88), MEDIA_RECORD (130).
 
+**Install Data from ZIP and the app's internal data.** The app page's Install Data from ZIP wrote only the app's part of the shared storage
+(`storage/apps/<package>/sdcard/Android/data/<package>/...`), where an app's internal files (`/data/data/<package>`: `shared_prefs`,
+`databases`, `app_webview`, `files`, ...) are not. `core/src/apk/mg_bundle.c` now routes them to the app's own data folder
+(`<data_dir>/apps/<package>/data`, `mg_run_internal_dir`): a ZIP path `data/data/<package>/...` or `data/user/0/<package>/...` (any folder
+of it), and one under `Android/data/<package>/` (or `data/<package>/`, or `<package>/`) whose first folder is one only internal data has
+(`shared_prefs/`, `databases/`, `app_webview/`, `no_backup/`, `code_cache/`, `app_textures/`, `device_protected/`, `lib/`). `files/` and
+`cache/` under `Android/data/<package>/` stay the app's external ones (`getExternalFilesDir`, `getExternalCacheDir`). The player's
+`--tool data-zip` (`app/bb10/tool.c`) finds the app's sandbox by its bar's id (`/accounts/1000/appdata/megler.<package>[.testDev_...]/data/megler`)
+and starts the core with that as its data folder, so the internal files land where the app reads them; an app not on the home screen has no
+such folder yet and the tool says so. Seen on the Classic, run as devuser: a ZIP with `data/data/<package>/shared_prefs/...`,
+`databases/...`, `Android/data/<package>/app_webview/...` and `Android/data/<package>/files/...` put the first three into
+`/accounts/1000/appdata/megler.<package>.testDev_.../data/megler/apps/<package>/data/...` (owned devuser:devN) and the last into the app's
+sdcard storage. The TextNow session ZIP (`~/.capy/work/textnow-data/TextNow-data.zip`, 8.7 MB, 664 entries: `shared_prefs` 254, `databases`
+34, `files` 260, `app_webview` 115, from the Android phone's `/data/user/0/com.enflick.android.TextNow`) is laid out under
+`data/data/com.enflick.android.TextNow/` for that reason, and is on the Classic at `/accounts/1000/shared/downloads/TextNow-data.zip`.
+
+**TextNow logged in.** With its session data in its internal data folder, TextNow 26.49.0 on the Classic is past the sign-in screen and
+logged in. Two things then failed:
+
+- **Calls: "unable to connect to network".** liblinphone logs `[Android Platform Helper] No DNS server available!` before it makes its SIP
+  account: `megler.Native.dnsServers()` (`mg_net_dns_servers`, `core/src/host/mg_host_posix.c`) read `/etc/resolv.conf`, which BlackBerry 10
+  does not have. BlackBerry 10 keeps each interface's name servers in its networking PPS, `/pps/services/networking/interfaces/<interface>`
+  (`connected:b:true`, `nameservers:json:["192.168.0.254"]` on the Wi-Fi `bcm0`; the cellular `msm*` are empty when the radio is down).
+  `mg_net_dns_servers` now reads them on QNX (`qnx_dns_servers`): the connected interfaces' first, then any other's that has name servers,
+  each address once. Checked on the Classic as root and as devuser: one server, 192.168.0.254.
+- **A white screen after sending a message.** TextNow starts `com.humansecurity.mobile_sdk.block.HSBlockActivity`, a WebView page, and
+  Chromium logs `dns_config_service_android.cc(81) Failed to read DnsConfig` (the same empty `Native.dnsServers()`), then
+  `tile_manager.cc(984) tile memory limits exceeded, some content may not draw` (74 times) and EGL errors (`eglCreateContext was refused
+  (EGL error 0x3004)`, `eglMakeCurrent was refused (EGL error 0x3009)`): the WebView's GL context is not made on the Classic, so Chromium
+  draws in software, and with no DNS config its page cannot load. The DNS fix is in the player; the page is to be tried again after TextNow
+  is restarted with it. The WebView's 32-bit graphics memory caps (`--force-gpu-mem-available-mb=64`, `--force-gpu-mem-discardable-limit-mb=32`,
+  `core/framework-overlay/megler/WebViewFlags.java`) are still there; the flag `webview-gpu-full` leaves Chromium's own budgets.
+
 **Open on the Classic.**
 
 - The trackpad's D-pad mapping on the screen with BlackBerry 10's own converter numbers (the Hardware Test app's Trackpad screen and its
@@ -962,4 +995,6 @@ read crashes a tool process), but the acceleration code in `/base/sbin/screen` a
 - The Flashlight app's torch (camera2 `setTorchMode` off the main thread, callbacks only for cameras with a torch) and Spotify after its
   compile, both to be tried again on the screen with the new player in their bars.
 - The other lightweight apps of the seven (NoNonsense Notes, File Manager, Calculator, Notes, Flashlight, Open Camera, Clock) on this library.
-- TextNow past its sign-in screen (it needs an account).
+- TextNow with the new player: its calls (DNS from the networking PPS) and its WebView page (Chromium's DnsConfig), after a restart.
+- Install Data from ZIP from the library's app page for an app's internal data (the tool was run as devuser from a shell; the library's own
+  step is the same command).
