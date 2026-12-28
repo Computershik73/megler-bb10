@@ -6,6 +6,7 @@
 #include "player.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <pthread.h>
@@ -16,6 +17,9 @@
 
 static snd_pcm_t *g_pcm;
 static int g_rate;                       /* the stream's, for the 10 s line */
+static int g_frag_frames;                /* the device's fragment, in frames (16-bit stereo: 4 bytes a frame) */
+static int16_t *g_acc;                   /* the mixer's frames waiting for a full fragment */
+static int g_acc_frames;
 
 /*
  * A call's sound (megler_audio_host.route: AudioManager's MODE_IN_COMMUNICATION, setSpeakerphoneOn): the stream's audio
@@ -102,6 +106,11 @@ static bool MEGLER_CB a_open(void *user, int rate)
     snd_pcm_plugin_prepare(g_pcm, SND_PCM_CHANNEL_PLAYBACK);
     player_log("audio: QSA card %d device %d, %d Hz stereo, fragments of %d bytes", card, device, rate, setup.buf.block.frag_size);
     g_rate = rate;
+    g_frag_frames = setup.buf.block.frag_size > 0 ? setup.buf.block.frag_size / 4 : 0;
+    g_acc_frames = 0;
+    free(g_acc);
+    g_acc = g_frag_frames > 0 ? (int16_t *)malloc((size_t)g_frag_frames * 4) : NULL;
+    if (!g_acc) g_frag_frames = 0;
     route_apply();
     return true;
 }
@@ -132,11 +141,10 @@ static void a_said(void)
     g_said_at = now;
 }
 
-static void MEGLER_CB a_write(void *user, const int16_t *samples, int frames)
+static void a_write_raw(const int16_t *samples, int frames)
 {
     size_t bytes = (size_t)frames * 4, done = 0;
     long long t0;
-    (void)user;
     if (!g_pcm) return;
     t0 = a_now_us();
     g_frames += frames;
@@ -159,6 +167,33 @@ static void MEGLER_CB a_write(void *user, const int16_t *samples, int frames)
     }
     g_wait_us += a_now_us() - t0;
     a_said();
+}
+
+/*
+ * The mixer's chunk is 10 ms (441 frames), the device's fragment larger (941 frames on the Classic's 44.1 kHz stream): a write
+ * of less than a fragment blocks until a whole fragment is free, so the mixer ran at the fragment's pace -- half speed, the
+ * device dry between writes (Spotify's crackle). Frames wait here for a full fragment, which goes in one write.
+ */
+static void MEGLER_CB a_write(void *user, const int16_t *samples, int frames)
+{
+    (void)user;
+    if (!g_pcm) return;
+    if (g_frag_frames <= 0 || !g_acc) {
+        a_write_raw(samples, frames);
+        return;
+    }
+    while (frames > 0) {
+        int n = g_frag_frames - g_acc_frames;
+        if (n > frames) n = frames;
+        memcpy(g_acc + (size_t)g_acc_frames * 2, samples, (size_t)n * 4);
+        g_acc_frames += n;
+        samples += (size_t)n * 2;
+        frames -= n;
+        if (g_acc_frames == g_frag_frames) {
+            a_write_raw(g_acc, g_acc_frames);
+            g_acc_frames = 0;
+        }
+    }
 }
 
 /*

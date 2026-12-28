@@ -54,6 +54,11 @@ static int android_key(int cap)
         { KEYCODE_MENU, 82 }, { 0xF0D3, 63 },
         /* BlackBerry's action keys (the stock browser's AC_* codes): back, forward, refresh, find, bookmarks. */
         { 0xF232, 4 }, { 0xF233, 125 }, { 0xF235, 285 }, { 0xF22E, 84 }, { 0xF238, 174 },
+        /* BlackBerry's consumer keys (sys/keycodes.h KEYCODE_CONSUMER_KEYS = 0xF200): the Classic's volume and mute keys,
+           the power key, and the media keys a headset or a keyboard sends. */
+        { KEYCODE_VOLUME_UP, 24 }, { KEYCODE_VOLUME_DOWN, 25 }, { KEYCODE_MUTE, 164 }, { KEYCODE_POWER, 26 }, { KEYCODE_SLEEP, 223 },
+        { KEYCODE_PLAY, 126 }, { KEYCODE_PLAY_PAUSE, 85 }, { KEYCODE_STOP, 86 }, { KEYCODE_SCAN_NEXT, 87 }, { KEYCODE_SCAN_PREVIOUS, 88 },
+        { KEYCODE_RECORD, 130 }, { KEYCODE_MENU_VALUE_INCREASE, 24 }, { KEYCODE_MENU_VALUE_DECREASE, 25 },
     };
     size_t i;
     if (cap >= 'a' && cap <= 'z') return 29 + cap - 'a';
