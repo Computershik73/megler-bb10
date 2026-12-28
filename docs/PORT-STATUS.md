@@ -1028,7 +1028,7 @@ The merge of 0.1.0.51 (upstream's b9a9222ae, 0.1.0.52) brought the BlackBerry Cl
 
 What was still missing on the BlackBerry Classic (SQC100-4, 10.3.3.3216):
 
-- **A key in a WebView ended the app.** Brochure's log at its first Back key: `WebView.dispatchKeyEvent` -> `ContentUiEventHandler.dispatchKeyEvent` -> `GamepadList` -> `GamepadDevice.<init>` -> `InputDevice.getVibratorManager().getVibratorIds()` -> `NullPointerException` in native code -> `FATAL: Uncaught Java exception in native code` (libwebviewchromium.so). The framework's `android.view.InputDevice.getVibratorManager()` returned null; it now returns a `VibratorManager` (`core/framework/src/android/view/InputDevice.java`), as Android's does. Any key typed into a WebView would have done it, not only Back.
+- **A key in a WebView ended the app.** Brochure's log at its first Back key: `WebView.dispatchKeyEvent` -> `ContentUiEventHandler.dispatchKeyEvent` -> `GamepadList` -> `GamepadDevice.<init>` -> `InputDevice.getVibratorManager().getVibratorIds()` -> `NullPointerException` in native code -> `FATAL: Uncaught Java exception in native code` (libwebviewchromium.so). The framework's `android.view.InputDevice.getVibratorManager()` returned null; it now returns a `VibratorManager` (`core/framework/src/android/view/InputDevice.java`), as Android's does: the phone's vibrator for the touch screen, one that names none for the other devices. The first key of any device Chromium takes for a gamepad would have done it, not only Back -- the trackpad until 0.1.0.51, a Bluetooth gamepad on any phone.
 - **The WebView's V8 flags** can be tried without a build: `<data>/flags/webview-js-flags` (one line) is appended to Chromium's `js-flags` (`core/framework-overlay/megler/WebViewFlags.java`).
 - **The Q20 Hardware Test app** (`org.bb2droid.hwtest`) installed on the BlackBerry Classic from the library's inbox and home flags; its Keyboard screen draws the BlackBerry Classic's keys and lights each one it sees.
 
@@ -1036,3 +1036,16 @@ What was still missing on the BlackBerry Classic (SQC100-4, 10.3.3.3216):
 
 **To be tried on the BlackBerry Classic:** the Hardware Test app's Keyboard screen with every key, the trackpad and its press, the Back key in Brochure (a page with history goes back; the first page goes home) and in the Hardware Test app (Back twice leaves), and the volume, mute and power keys.
 
+## On a BlackBerry Passport, 2026-12-28
+
+By the logs of 0.1.0.51 from a Passport (four cores, Adreno 330 with OpenGL ES 3.0, a screen of 1440x1440 drawn at 1280x1280) and by issue 1 (SQW100-1, 10.3.3.3216). Megler installs from the
+BAR, makes the root in 38 seconds, takes in Google Play services and Play Store, puts them on the home screen; Play Store draws its first screen 4.5 seconds after the tap. What ended it:
+
+- **A web page inside an app**, Google's sign-in page first of all: a call of NULL in BB10's own libGLESv2 (`libGLESv2.so.1+0xe8ea`). Its `glGetInternalformativ` takes the driver's function out of the
+  wrong table (the extensions', +40, for the main one, +36); all the other 273 functions take theirs from where they are. ANGLE in the WebView asks it as it begins with OpenGL ES 3, which the Leap and the
+  Classic have not. The player answers it itself (`app/bb10/egl.c`, `p_internal_format`). APKMirror Installer, which ended a third of a second after its first screen in the issue's film, has a WebView
+  for its advertisements: likely the same, its log is still to be seen.
+- **The row of unused apps in Play Store's settings**: it starts Google's permission controller by its name, and there is none here. It opens nothing now and says so (`megler.AppRunner`).
+- **"GitHub has no Megler for BlackBerry 10 yet"** on the first start: half of GitHub's answer, taken for all of it (`app/bb10/fetch.c`). On the Leap it had been so three times out of nine.
+
+Still slow there: the first start of an app, before Megler has compiled it (Play Store: 5.6 seconds of processor time to its first picture).

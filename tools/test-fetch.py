@@ -5,7 +5,7 @@
 
 It is built with BearSSL's source (build/bearssl, tools/build-bearssl-qnx.sh brings it) and its waits made short, and asks an HTTPS server
 of this script's own, whose certificate is of an authority made here: connections cut at random places, servers that go on from where it was
-and servers that do not, redirects, a server that falls silent, a full disk, a wrong sum, an authority nobody knows.
+and servers that do not, answers in pieces, redirects, a server that falls silent, a full disk, a wrong sum, an authority nobody knows.
 """
 import glob, hashlib, os, random, ssl, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -83,7 +83,22 @@ class Server(BaseHTTPRequestHandler):
         n = len(DATA)
         what = path.split('/')[1]
         if what == 'plain': self.head(200, {'Content-Length': n}); self.wfile.write(DATA)
-        elif what == 'nolength': self.head(200, {}); self.wfile.write(DATA)
+        elif what in ('nolength', 'brokenoff'):  # its end is the connection's, said by TLS or not
+            self.head(200, {}); self.wfile.write(DATA if what == 'nolength' else DATA[:600_000]); self.wfile.flush()
+            if what == 'nolength':
+                try: self.connection.unwrap()
+                except OSError: pass
+        elif what in ('pieces', 'piecescut', 'piecesbad'):  # HTTP/1.1's chunks: whole, cut twice, and with a length that is none
+            times = sum(1 for a in Server.asked if a[0] == path)
+            self.head(200, {'Transfer-Encoding': 'chunked'})
+            end, k = 700_000 if what == 'piecescut' and times < 3 else n, 0
+            while k < end:
+                part = DATA[k:k + random.choice((1, 15, 16, 4096, 70_000, 300_000))]
+                self.wfile.write((random.choice(('%x', '%X', '%06x')) % len(part) + random.choice(('', ';its=name', ' ')) + '\r\n').encode() + part + b'\r\n')
+                k += len(part)
+                if what == 'piecesbad' and k > 100_000: self.wfile.write(b'what?\r\n'); break
+            if end == n: self.wfile.write(b'0\r\n\r\n')
+            self.cut()
         elif what == 'cut':                      # some of it a connection, and on from where it was
             some = random.randint(1, 700_000)
             self.head(206 if range_ else 200, {'content-length': n - at, 'content-range': 'bytes %d-%d/%d' % (at, n - 1, n)} if range_ else {'content-length': n})
@@ -168,6 +183,10 @@ def case(what, path, good, want='', sum_=SUM, out='got', at=None):
 
 case('all of it at once', 'plain', True)
 case('no length said', 'nolength', True)
+case('no length said, and it broke off', 'brokenoff', False, 'not the end of it')
+for i in range(4): case('in pieces', 'pieces/%d' % i, True)
+case('in pieces, and cut twice', 'piecescut/1', True, 'in 3 pieces')
+case('in pieces, one of no length', 'piecesbad', False, 'in no known way')
 for i in range(12): case('cut at random places, on from there', 'cut/%d' % i, True, 'pieces')
 case('cut, always from the beginning', 'deaf/1', True, 'in 3 pieces')
 case('cut, on from another place than asked', 'elsewhere', True, 'in 2 pieces')

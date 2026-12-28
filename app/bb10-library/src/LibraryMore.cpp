@@ -215,7 +215,18 @@ void Library::onReleases(int code, QProcess::ExitStatus status)
         return;
     }
     bb::data::JsonDataAccess json;
-    QVariantList releases = json.load(sharedPath("ota/releases.json")).toList();
+    QVariant answer = json.load(sharedPath("ota/releases.json"));
+    if (json.hasError() || answer.type() != QVariant::List) {
+        /* (Not "GitHub has no Megler": it was said of every answer that could not be read, half of one too.) */
+        QVariantMap a;
+        a["why"] = json.hasError() ? json.error().errorMessage().simplified() : QString("no list of releases");
+        a["time"] = when;
+        m_otaState = tf("ota.summary.failed", a);
+        log("library: updates: GitHub's answer cannot be read: " + a["why"].toString() + " (" + said + ")");
+        emit otaChanged();
+        return;
+    }
+    QVariantList releases = answer.toList();
     QString best, url, digest, notes;
     qint64 size = 0;
     foreach (const QVariant &rv, releases) {
