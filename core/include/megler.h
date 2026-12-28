@@ -436,6 +436,10 @@ typedef struct megler_window_host {
  *           as Windows' own slider has it, and `mute` 1 muted, 0 unmuted, -1 left as it is. Asked only while
  *           megler_set_media_volume said Windows lets it be set. True when Windows took it; Windows' word of the change
  *           comes back through megler_set_media_volume as any other. Called on the app's threads. May be left NULL.
+ *   rest    the app has played nothing for three seconds -- a video paused, a song over --, and nothing is written until it
+ *           plays again, when write is called as ever: the output can be let go of meanwhile, as Android's goes into standby.
+ *           What write was given last is silence and need not be heard. Called on the mixer's thread. May be left NULL: silence
+ *           is written then, for as long as the app runs.
  */
 enum { MEGLER_AUDIO_ROUTE_DEFAULT = 0, MEGLER_AUDIO_ROUTE_EARPIECE = 1, MEGLER_AUDIO_ROUTE_SPEAKER = 2 };
 typedef struct megler_audio_host {
@@ -444,6 +448,7 @@ typedef struct megler_audio_host {
     void (MEGLER_CB *write)(void *user, const int16_t *samples, int frames);
     void (MEGLER_CB *route)(void *user, int route);
     bool (MEGLER_CB *volume)(void *user, float level, int mute);
+    void (MEGLER_CB *rest)(void *user);
 } megler_audio_host;
 
 /*

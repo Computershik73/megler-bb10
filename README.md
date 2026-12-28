@@ -5,8 +5,8 @@ Android apps on BlackBerry 10 (QNX 8, ARMv7), by the core of
 BlackBerry process, and the core stands in for the Linux kernel, bionic and the system's services. BlackBerry's own Android
 runtime (4.3) is not used.
 
-**State, 2026-12-27.** The library (0.1.0.49) installs APKs, each an app of its own on the home screen. Tried on one phone, a
-BlackBerry Leap with 10.3.3: Google Play with an account signed in, TikTok Lite at 25 to 30 frames a second, AIDA64, Google's
+**State, 2026-12-27.** The library (0.1.0.50) installs APKs, each an app of its own on the home screen. Tried on one phone, a
+BlackBerry Leap with 10.3.3: Google Play with an account signed in, TikTok Lite at 25 to 30 frames a second, Reddit, AIDA64, Google's
 Calculator, Android's Settings, a WebView of Chromium's, sound behind other apps, notifications in the Hub, BlackBerry's keyboard,
 its file picker and camera. The Z10, Z30, Q5, Q10, Classic and Passport have not been tried. What is open is in
 [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
@@ -14,8 +14,9 @@ its file picker and camera. The Z10, Z30, Q5, Q10, Classic and Passport have not
 **It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
 root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
 
-**To install it**: `Megler-BB10-<version>.zip` of the [releases](https://github.com/Computershik73/megler-bb10/releases) has the
-package, scripts for a PC with Windows, and what to do in English and Russian. After that Megler offers its new versions itself.
+**To install it**: `Megler-BB10-<version>.zip` of the [releases](https://github.com/Computershik73/megler-bb10/releases) has everything it
+needs, Google Play Store, Google Play services and microG included, with scripts for a PC with Windows and what to do in English and
+Russian. After that Megler offers its new versions itself (`Megler-BB10-<version>.bar`, Megler alone).
 What goes wrong belongs in the [issues](https://github.com/Computershik73/megler-bb10/issues), with the logs that `3-logs.cmd` makes.
 
 ## What is where
@@ -41,5 +42,5 @@ Megler is made by Computershik: [Telegram channel @cmplog](https://t.me/cmplog),
 
 ## Licence
 
-GPL-3.0, as the W10M repository. What others' works its package holds, and under which licences, is in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md). Google's apps and
-services are in neither; the package has code compiled ahead of time from Google Play services, which is of use only where its owner has installed them.
+GPL-3.0, as the W10M repository. What others' works its package holds, and under which licences, is in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md). The zip
+also has Google Play Store, Google Play services and microG, as the W10M packages have: APKs of Google's and of the microG project's, unchanged, under their owners' terms.

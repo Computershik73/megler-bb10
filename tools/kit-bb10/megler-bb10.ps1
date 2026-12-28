@@ -5,7 +5,7 @@ param(
 )
 # Megler for BlackBerry 10: put on a rooted phone from a PC, over SSH (AutoRoot's), and its logs fetched.
 #   check    finds the phone, says what it is and whether Megler can be installed
-#   install  installs the library (Megler_*_BB10.bar beside this script) and puts the APKs of the folder apks into its inbox
+#   install  installs the library (Megler_*_BB10.bar beside this script), puts the APKs of the folder apks into its inbox, and those of the folder google where it asks for them
 #   logs     Megler's logs and what the phone is, in a zip beside this script, e-mail addresses taken out
 # The phone's root key is yours: the file AutoRoot made or came with, id_rsa4x; this kit has none.
 $ErrorActionPreference = 'Continue'
@@ -96,7 +96,8 @@ $phone = FindPhone
 Say ''
 Say "=== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Step, $phone"
 
-# (A script with LF ends goes to /var/rootdata: BlackBerry 10 runs none out of /tmp.)
+# (A script with LF ends goes to /var/rootdata, and its shell reads it as input. Run as a file, `sh <file>`, it is refused, "Operation not permitted", where root may run
+# nothing but what BlackBerry's PathTrust trusts, which is every rooted phone without AutoRoot's option use.berrycore: seen on a Q10.)
 function OnPhone([string]$script, [switch]$Quiet) {
     $local = Join-Path $env:TEMP 'megler-kit-step.sh'
     [IO.File]::WriteAllText($local, ("M=$M`n" + $script).Replace("`r`n", "`n"), $utf8)
@@ -107,7 +108,7 @@ function OnPhone([string]$script, [switch]$Quiet) {
     if (-not $copied) {
         Fail (T 'The phone did not take the commands. Is it rooted with AutoRoot, and is this its key?' 'Телефон не принял команды. На нём root от AutoRoot, и это его ключ?')
     }
-    $out = & $ssh @opts "root@$phone" 'sh /var/rootdata/megler-kit-step.sh; rm -f /var/rootdata/megler-kit-step.sh' 2>&1 | ForEach-Object { "$_" }
+    $out = & $ssh @opts "root@$phone" 'cat /var/rootdata/megler-kit-step.sh | sh; rm -f /var/rootdata/megler-kit-step.sh' 2>&1 | ForEach-Object { "$_" }
     foreach ($l in $out) { if ($Quiet) { Add-Content -Path $logFile -Value $l -Encoding UTF8 } else { Say $l } }
     return , @($out)
 }
@@ -125,17 +126,25 @@ $whatPhone = @'
 echo "== phone"; grep -E '^(modelname|modelnumber|hardwareid|scmbundle|scmbundle0)::?' /pps/services/deviceproperties 2>/dev/null; uname -srm
 pidin info 2>/dev/null | sed -n 1,4p
 echo "== development mode"; grep -i dev_mode /pps/system/development/devmode 2>/dev/null
+echo "== root"; ls -l /base/bin/__root /base/bin/u_root 2>&1; for F in /var/rootdata/use.*; do echo "$F"; done
 echo "== room (KB)"; df -k /accounts/1000 2>/dev/null
 echo "== Megler"; [ -n "$L" ] && cat $L/native/version.txt 2>/dev/null || echo "not installed"
-grep '^megler\.' /pps/system/installer/registeredapps/applications 2>/dev/null | sed 's/::.*//; s/\.testDev.*//'
+cat /pps/system/installer/registeredapps/applications 2>/dev/null | grep '^megler\.' | sed 's/::.*//; s/\.testDev.*//'
 '@ + "`n"
 
 switch ($Step) {
     'check' {
-        OnPhone ($common + $whatPhone + @'
-echo "== instructions of its processor"; [ -x "$P" ] && "$P" --tool version
-'@) | Out-Null
+        $r = OnPhone ($common + $whatPhone + @'
+if [ ! -f /var/rootdata/use.root ]; then echo 'no use.root'; fi
+echo "== instructions of its processor"; [ -x "$P" ] && { "$P" --tool version 2>/dev/null || echo "(not asked: this phone lets root run none but its own programs)"; }
+'@)
         Say ''
+        if (($r -join ' ') -notmatch '== phone') { Fail (T 'The phone did not run the commands: see the lines above.' 'Телефон не выполнил команды: см. строки выше.') }
+        if (($r -join ' ') -match 'no use\.root') {
+            Say (T 'This phone''s root has no use.root: Megler will open, but cannot put apps on the home screen. AutoRoot''s own option for it is an empty file, /var/rootdata/use.root, and a restart; it lets every app on the phone ask for root.' `
+                   'У root этого телефона нет use.root: Megler откроется, но не сможет ставить приложения на домашний экран. Включается это в AutoRoot пустым файлом /var/rootdata/use.root и перезагрузкой; root тогда сможет попросить любое приложение телефона.')
+            Say ''
+        }
         Say (T 'If you see the phone above, go on with 2-install.cmd.' 'Если телефон выше виден, продолжайте: 2-install.cmd.')
     }
     'install' {
@@ -147,12 +156,19 @@ echo "== instructions of its processor"; [ -x "$P" ] && "$P" --tool version
         Say (T 'Installing it (up to five minutes)...' 'Устанавливаю (до пяти минут)...')
         $r = OnPhone ($common + @'
 slay -f megler-player megler-library > /dev/null 2>&1; sleep 1
+# (One that BlackBerry's keyboard service holds on to never ends, seen once: the installer would wait for it for two minutes and give up.)
+i=0; while [ $i -lt 10 ] && pidin -F '%N' 2>/dev/null | grep -q megler-library; do sleep 1; i=$((i+1)); done
+if pidin -F '%N' 2>/dev/null | grep -q megler-library; then echo 'megler-library does not end'; rm -f /var/rootdata/megler-library.bar; exit; fi
 JF=/pps/system/installer/upd/current/job.megler-library.bar
 echo 'action::install' > $JF; echo 'package_location::/var/rootdata/megler-library.bar' >> $JF; echo 'extras::' >> $JF; chmod 666 $JF
 i=0; while [ $i -lt 300 ]; do sleep 1; i=$((i+1)); grep -q 'result::' $JF && break; done
 grep -E 'result|error' $JF
 rm -f /var/rootdata/megler-library.bar
 '@)
+        if (($r -join ' ') -match 'does not end|navigator service failed') {
+            Fail (T 'Megler, as it is on the phone, does not close. Restart the phone, do not open Megler, and run 2-install.cmd again.' `
+                    'Megler на телефоне не закрывается. Перезагрузите телефон и, не открывая Megler, запустите 2-install.cmd ещё раз.')
+        }
         if (($r -join ' ') -notmatch 'success') { Fail (T 'The phone did not install it: see the line above.' 'Телефон не установил её: см. строку выше.') }
         $apks = @(Get-ChildItem -Path (Join-Path $here 'apks') -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(apk|apks|xapk|apkm)$' })
         if ($apks.Count -gt 0) {
@@ -160,14 +176,46 @@ rm -f /var/rootdata/megler-library.bar
             foreach ($a in $apks) { Say "  $($a.Name)"; ToPhone $a.FullName "$M/inbox/$($a.Name)" }
             OnPhone 'chgrp 1000_shared $M/inbox/* 2>/dev/null; chmod g+rw $M/inbox/* 2>/dev/null' -Quiet | Out-Null
         }
+        # Google Play services, Google Play Store, the Google Services Framework and microG, for Megler's folder bundled: it asks whether Google Play is wanted (app/bb10-library).
+        # What is there already, by its size, is not sent again. A file takes its name once it is whole: Megler's library may have the one before under a second name.
+        $names = @{ 'PrebuiltGmsCore.apk' = 'Google Play services'; 'Phonesky.apk' = 'Google Play Store'; 'GoogleServicesFramework.apk' = 'Google Services Framework'; 'MicroGGmsCore.apk' = 'microG' }
+        $google = @(Get-ChildItem -Path (Join-Path $here 'google') -File -ErrorAction SilentlyContinue | Where-Object { $names.ContainsKey($_.Name) })
+        $asks = $google.Count -gt 0
+        if ($google.Count -gt 0) {
+            $there = OnPhone ('mkdir -p $M/bundled; chgrp 1000_shared $M $M/bundled 2>/dev/null; chmod g+rwx $M $M/bundled 2>/dev/null; rm -f $M/bundled/*.new' + "`n" +
+                              'ls -l $M/bundled; df -k /accounts/1000 2>/dev/null') -Quiet
+            $sizes = @{}
+            $free = 0
+            foreach ($l in $there) {
+                if ($l -match '\s(\d+)\s+\S+\s+\d+\s+[\d:]+\s+(\S+\.apk)\s*$') { $sizes[$Matches[2]] = [long]$Matches[1] }
+                elseif ($l -match '\s\d+\s+\d+\s+(\d+)\s+\d+%') { $free = [math]::Floor([long]$Matches[1] / 1024) }
+            }
+            $google = @($google | Where-Object { $sizes[$_.Name] -ne $_.Length })
+            $size = [math]::Ceiling(($google | Measure-Object -Property Length -Sum).Sum / 1MB)
+            # (Android's files, unpacked at the first start, and what is compiled want a gigabyte more.)
+            if ($google.Count -gt 0 -and $free -gt 0 -and $free -lt $size + 1000) {
+                Say (T "Google Play is left out: it wants $($size + 1000) MB of free space, and the phone has $free. Make room and run 2-install.cmd again, or go on without it." `
+                       "Google Play пропущен: ему нужно $($size + 1000) МБ свободного места, а на телефоне $free. Освободите место и запустите 2-install.cmd ещё раз или обойдитесь без него.")
+                $google = @()
+                $asks = $false
+            }
+            foreach ($a in $google) {
+                Say "  $($names[$a.Name]) ($([math]::Ceiling($a.Length / 1MB)) MB)..."
+                ToPhone $a.FullName "$M/bundled/$($a.Name).new"
+            }
+            if ($google.Count -gt 0) {
+                OnPhone 'for f in $M/bundled/*.new; do [ -f "$f" ] && chmod 664 "$f" && mv -f "$f" "${f%.new}"; done; chgrp 1000_shared $M/bundled/* 2>/dev/null' -Quiet | Out-Null
+            }
+        }
         Say ''
-        Say (T 'Done. Open Megler on the phone: it unpacks Android''s files at its first start (some minutes), then installs what is in its inbox.' `
-               'Готово. Откройте Megler на телефоне: при первом запуске он несколько минут распаковывает файлы Android, затем ставит приложения из входящих.')
+        Say (T 'Done. Open Megler on the phone: it unpacks Android''s files at its first start (some minutes), then takes in what is in its inbox.' `
+               'Готово. Откройте Megler на телефоне: при первом запуске он несколько минут распаковывает файлы Android, затем берёт приложения из входящих.')
+        if ($asks) { Say (T 'It asks once whether you want Google Play.' 'Один раз он спросит, нужен ли Google Play.') }
     }
     'logs' {
         $dir = Join-Path $env:TEMP ('megler-bb10-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        $info = OnPhone ($common + $whatPhone + 'ls -la $M $M/logs 2>/dev/null') -Quiet
+        $info = OnPhone ($common + $whatPhone + 'ls -la $M $M/logs $M/bundled $M/services $M/apks 2>/dev/null') -Quiet
         [IO.File]::WriteAllLines((Join-Path $dir 'phone.txt'), [string[]]$info, $utf8)
         & $scp @legacyScp @opts -q "root@${phone}:$M/logs/*" $dir 2>&1 | ForEach-Object { Say "  scp: $_" }
         foreach ($f in Get-ChildItem $dir -File) {
