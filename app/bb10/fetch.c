@@ -4,7 +4,7 @@
  * 1.0.1i, which offers TLS 1.0 alone (GitHub: "tlsv1 alert protocol version", seen 2026-12-19): BearSSL does it where the player is built
  * with it (MG_HAVE_BEARSSL), TLS 1.2 with the server's name (SNI); the OpenSSL way stays for a build without it. Certificates are checked
  * against the Android root's authorities (Mozilla's, laid out as Android has them: etc/security/cacerts, every file read, not looked up by
- * hash). HTTP/1.0, so no chunks; redirects followed.
+ * hash). HTTP/1.1, so that the end of an answer is known where its length is not (pieces); redirects followed.
  *
  * Megler's BAR is 190 MB: a connection that ends before all of it has come -- the phone's Wi-Fi sleeps, or nothing came for three quarters
  * of a minute -- is made again and goes on from where it was, for as long as something comes. And a slow one is left for another: of
@@ -279,6 +279,7 @@ static int tls_write(tls_conn *c, const void *p, size_t n)
 }
 static int tls_read(tls_conn *c, void *p, size_t n) { return br_sslio_read(&c->io, p, n); }
 static int tls_error(tls_conn *c) { return br_ssl_engine_last_error(&c->sc.eng); }
+static bool tls_ended(tls_conn *c) { return br_ssl_engine_current_state(&c->sc.eng) == BR_SSL_CLOSED && tls_error(c) == BR_ERR_OK; }
 static void tls_close(tls_conn *c)
 {
     if (!c) return;
@@ -352,6 +353,7 @@ static tls_conn *tls_open(const char *host, int fd)
 }
 static int tls_write(tls_conn *c, const void *p, size_t n) { return c->up && SSL_write(c->ssl, p, (int)n) == (int)n ? (int)n : -1; }
 static int tls_read(tls_conn *c, void *p, size_t n) { return SSL_read(c->ssl, p, (int)n); }
+static bool tls_ended(tls_conn *c) { return (SSL_get_shutdown(c->ssl) & SSL_RECEIVED_SHUTDOWN) != 0; }
 static void tls_why(tls_conn *c, char *out, size_t cap)
 {
     char e[160];
@@ -432,6 +434,52 @@ static bool target_anew(target *t)
 }
 
 /*
+ * An answer in pieces (HTTP/1.1's chunked coding): each behind a line with its length in hexadecimal, and one of length 0 at the end.
+ * GitHub's API answers so where it has not got the answer ready. Asked in HTTP/1.0, which knows no pieces, it gave no length either and closed
+ * the connection before the end one time in three (8927 bytes of 39118, 2026-12-28), as politely as after all of it: the library read half a
+ * list of releases, and said that GitHub has no Megler.
+ */
+typedef struct pieces {
+    enum { PIECE_LENGTH, PIECE_LINE, PIECE_BODY, PIECE_BEHIND } at;
+    int digits;
+    long long left;
+    bool done, bad;
+} pieces;
+
+static void pieces_add(pieces *k, target *t, const char *p, size_t n)
+{
+    while (n && !k->done && !k->bad) {
+        int c;
+        if (k->at == PIECE_BODY) {
+            const size_t some = (long long)n < k->left ? n : (size_t)k->left;
+            target_add(t, p, some);
+            p += some;
+            n -= some;
+            if (!(k->left -= (long long)some)) k->at = PIECE_BEHIND;
+            continue;
+        }
+        c = (unsigned char)*p++;
+        n--;
+        if (k->at == PIECE_BEHIND) {
+            if (c == '\n') {
+                k->at = PIECE_LENGTH;
+                k->digits = 0;
+            } else if (c != '\r') k->bad = true;
+        } else if (c == '\n') {
+            if (!k->digits) k->bad = true;
+            else if (!k->left) k->done = true;
+            else k->at = PIECE_BODY;
+        } else if (k->at == PIECE_LENGTH && isxdigit(c)) {
+            k->left = k->left * 16 + (c <= '9' ? c - '0' : (c | 32) - 'a' + 10);
+            if (++k->digits > 12) k->bad = true;
+        } else if (k->at == PIECE_LENGTH) {      /* the line's end, or an extension's words, which say nothing to us */
+            if (c == '\r' || c == ';' || c == ' ' || c == '\t') k->at = PIECE_LINE;
+            else k->bad = true;
+        }
+    }
+}
+
+/*
  * One connection's worth: 0 all of it is there, 1 it will not come (said in `why`), 2 it was cut short or did not come about, 3 another
  * address is to be asked (left in `url`), 4 it was slow, and another may not be.
  */
@@ -441,8 +489,9 @@ static int fetch_once(char *url, size_t url_cap, target *t, char *why, size_t wh
     const char *p = url, *slash;
     char *body, *colon;
     long long whole = -1, had, began;
-    bool looked;
+    bool looked, in_pieces;
     int fd, status = 0, n, got = 0;
+    pieces k;
     tls_conn *c;
     if (strncmp(p, "https://", 8)) {
         snprintf(why, why_cap, "not https: %.200s", url);
@@ -466,7 +515,7 @@ static int fetch_once(char *url, size_t url_cap, target *t, char *why, size_t wh
         snprintf(why, why_cap, "no memory");
         return 1;
     }
-    n = snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Megler-BB10\r\nAccept: */*\r\n", path, name);
+    n = snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Megler-BB10\r\nAccept: */*\r\n", path, name);
     if (t->has > 0) n += snprintf(req + n, sizeof(req) - (size_t)n, "Range: bytes=%lld-\r\n", t->has);
     snprintf(req + n, sizeof(req) - (size_t)n, "Connection: close\r\n\r\n");
     if (tls_write(c, req, strlen(req)) < 0) {
@@ -508,17 +557,22 @@ static int fetch_once(char *url, size_t url_cap, target *t, char *why, size_t wh
         if (status == 206 && head_value(head, "content-range", v, sizeof(v))) sscanf(v, "bytes %lld-", &from);
         if (from != t->has && !target_anew(t)) t->full = true;
     }
-    if (head_value(head, "content-length", v, sizeof(v)) && isdigit((unsigned char)v[0])) whole = t->has + strtoll(v, NULL, 10);
+    memset(&k, 0, sizeof(k));
+    in_pieces = head_value(head, "transfer-encoding", v, sizeof(v)) && !strcasecmp(v, "chunked");
+    if (!in_pieces && head_value(head, "content-length", v, sizeof(v)) && isdigit((unsigned char)v[0])) whole = t->has + strtoll(v, NULL, 10);
     /* (Left only where the server goes on from any place, as it says.) */
     looked = t->slow >= FETCH_LOOKS || whole < 0 || !(status == 206 || (head_value(head, "accept-ranges", v, sizeof(v)) && !strcasecmp(v, "bytes")));
     had = t->has;
     began = now_ms();
-    target_add(t, body, (size_t)(head + got - body));
-    while (!t->full && (whole < 0 || t->has < whole)) {
+    n = (int)(head + got - body);
+    if (in_pieces) pieces_add(&k, t, body, (size_t)n);
+    else target_add(t, body, (size_t)n);
+    while (!t->full && (in_pieces ? !k.done && !k.bad : whole < 0 || t->has < whole)) {
         char buf[32768];
         n = tls_read(c, buf, sizeof(buf));
         if (n <= 0) break;
-        target_add(t, buf, (size_t)n);
+        if (in_pieces) pieces_add(&k, t, buf, (size_t)n);
+        else target_add(t, buf, (size_t)n);
         if (!looked && now_ms() - began >= FETCH_LOOK_MS) {
             const long long rate = (t->has - had) * 1000 / (now_ms() - began);
             looked = true;
@@ -530,10 +584,20 @@ static int fetch_once(char *url, size_t url_cap, target *t, char *why, size_t wh
             }
         }
     }
+    /* (No length and no pieces: all of it is there if the server said that it was the end, not where the connection just broke off.) */
+    in_pieces = in_pieces ? !k.done : whole < 0 && !tls_ended(c);
     tls_close(c);
     if (t->full) {
         snprintf(why, why_cap, "the phone has no room for it (%lld MB came)", t->has >> 20);
         return 1;
+    }
+    if (k.bad) {
+        snprintf(why, why_cap, "%.200s answered in no known way", host);
+        return 1;
+    }
+    if (in_pieces) {
+        snprintf(why, why_cap, "%lld bytes came, and not the end of it", t->has);
+        return 2;
     }
     if (whole >= 0 && t->has < whole) {
         snprintf(why, why_cap, "%lld of %lld bytes came, and no more", t->has, whole);

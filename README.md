@@ -9,8 +9,9 @@ runtime (4.3) is not used.
 BlackBerry Leap with 10.3.3, with the versions up to 0.1.0.50: Google Play with an account signed in, TikTok Lite at 25 to 30
 frames a second, Reddit, AIDA64, Google's Calculator, Android's Settings, a WebView of Chromium's, sound behind other apps,
 notifications in the Hub, BlackBerry's keyboard, its file picker and camera. On a BlackBerry Classic, by
-[vietsman](https://github.com/vietsman): Open Camera, FX File Explorer, Spotify, TextNow, its keys, Back and trackpad. The Z10,
-Z30, Q5, Q10 and Passport have not been tried. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
+[vietsman](https://github.com/vietsman): Open Camera, FX File Explorer, Spotify, TextNow, its keys, Back and trackpad. On a
+BlackBerry Passport 0.1.0.51 installs, and Google Play Store starts and draws; what ended it at the sign-in page there is in
+0.1.0.52 no more. The Z10, Z30, Q5 and Q10 have not been tried. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
 
 **It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
 root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
@@ -45,7 +46,8 @@ Megler is made by Computershik: [Telegram channel @cmplog](https://t.me/cmplog),
 ## Thanks
 
 - **[vietsman](https://github.com/vietsman)** (Alex Nguyen): Megler on a BlackBerry Classic -- its trackpad, its keys and Back as they are,
-  the torch, pages of a WebView on the graphics processor, an app's private files from a ZIP
+  the torch, pages of a WebView on the graphics processor, an app's private files from a ZIP, a key in a WebView that ended the app
+- **[mishoang](https://github.com/mishoang)**: what a BlackBerry Passport does, with films of it
 
 ## Licence
 
