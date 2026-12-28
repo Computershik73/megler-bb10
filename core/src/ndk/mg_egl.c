@@ -6911,13 +6911,6 @@ static void *texture_image_complete(EGLDisplay d, EGLContext ctx, void *buffer, 
     param_i(TEXTURE_2D, TEXTURE_MIN_FILTER, filter);
     bind(TEXTURE_2D, (u32)was);
     return image;
-=======
-    kept = mg_egl_sources_count(&later);
-    mg_warn("egl: an EGL image of texture %u level %d was refused (EGL error 0x%x), %d times now: the textures %s, the name %s, the level %s"
-            "; %d images of textures live, %d deleted textures waiting for theirs to go",
-            (unsigned)texture, (int)level, (unsigned)e, (int)n, here, known < 0 ? "not asked" : known ? "a texture" : "NOT a texture", detail,
-            kept, later);
->>>>>>> upstream/main
 }
 
 static void *g_eglCreateImageKHR(EGLDisplay d, EGLContext ctx, EGLenum target, void *buffer, const EGLint *attribs)
