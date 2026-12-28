@@ -171,7 +171,7 @@ void player_permissions_host(megler_system_host *h);
 void player_permissions_apply(void);
 bool player_permissions_event(bps_event_t *ev);
 bool player_permitted(const char *group);           /* as the app opens the "camera" or the "microphone" (never on the main loop: it may ask the user) */
-/* cards.c: the phone's file picker and camera cards (pick), its Share (share_text), the library's uninstall. */
+/* cards.c: the phone's file picker and camera cards (pick, open_saved), its Share (share_text, share), the library's uninstall. */
 void player_cards_host(megler_system_host *h, const char *package);
 void player_cards_apply(void);
 bool player_cards_event(bps_event_t *ev);
@@ -186,6 +186,8 @@ megler_codec_host player_codec_host(void);
 megler_media_host player_media_host(void);
 /* folders.c: the phone's shared folders (Download, Pictures, ...) in the app's /sdcard, as Megler's settings say. */
 megler_storage_host player_storage_host(const char *package);
+/* A file on the phone by its place in the app's /sdcard ("Documents/list.txt"); false where the app has no such folder. */
+bool player_storage_name(const char *path, char *name, size_t cap);
 /* settings.c: Google Play services for the app (Google's own from the library, or microG's) and the services framework. */
 void player_services(const char *package, const char **gms, const char **gms_splits, const char **gsf);
 
@@ -193,6 +195,13 @@ void player_services(const char *package, const char **gms, const char **gms_spl
 megler_keyboard_host player_keyboard_host(void);
 megler_system_host player_system_host(void);
 void player_keyboard_apply(void);
+/* The app ends: an APK that it handed over last is waited for until Megler's library is asked to install it. Not for the main loop's thread. */
+void player_installs_settle(void);
+/* The app of this name, which is ending, is to be opened again: Megler's library is asked to, by the main loop, and this returns once it was (keyboard.c). */
+void player_start_again(const char *package);
+/* A string of Megler's by its key, in its language (permissions.c). */
+void player_text(const char *key, const char *fallback, char *out, size_t cap);
+pthread_t player_main_loop(void);
 bool player_keyboard_event(bps_event_t *ev);
 bool player_keyboard_back(void);
 void player_keyboard_screen(screen_event_t sev);

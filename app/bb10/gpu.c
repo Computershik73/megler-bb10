@@ -882,13 +882,15 @@ static bool window_make(int w, int h)
          * render thread's context is made later, it is made with this one as its share_context (gl_share_context below).
          */
         void *share = mg_java_webview_context();
+        bool shares = true;
         g_ctx = p_eglCreateContext(g_dpy, g_config, share ? share : EGL_NO_CONTEXT, context_attribs);
         if (g_ctx == EGL_NO_CONTEXT && share) {
             player_log("gpu: the window's context does not share with the WebView's (EGL error 0x%x): its pages are drawn in software", p_eglGetError());
             g_ctx = p_eglCreateContext(g_dpy, g_config, EGL_NO_CONTEXT, context_attribs);
+            shares = false;
         }
         if (g_ctx == EGL_NO_CONTEXT) return false;
-        g_shared = true;
+        g_shared = shares;                   /* (Not of one group: a name of the render thread's is nothing here, or another picture.) */
     }
     snprintf(group, sizeof(group), "megler-%d", (int)getpid());
     /* (The app's window group is made with its window: player.c.) */
@@ -4156,6 +4158,19 @@ static void *MEGLER_CB w_gl_share_context(void *user)
     return g_ctx != EGL_NO_CONTEXT ? (void *)g_ctx : NULL;
 }
 
+/*
+ * Whether a WebView's pages are drawn on the GPU here (Chromium is given the platform's draw functor: megler_gfx_host.gl_share_context). On the phones of OpenGL ES 2, as vietsman's
+ * Classic has them; a Passport's graphics processor is another, of OpenGL ES 3, whose driver ended every app at a page once already (egl.c, glGetInternalformativ), and Google Play signs
+ * in on one: there with the flag webview-gpu in Megler's shared folder (flags/), until somebody has tried it. The flag no-webview-gpu there leaves it out anywhere.
+ */
+static bool pages_on_gpu(void)
+{
+    struct stat st;
+    const bool passport = g_player.screen_w >= 1440 && g_player.screen_h >= 1440;
+    if (stat("/accounts/1000/shared/misc/megler/flags/no-webview-gpu", &st) == 0) return false;
+    return !passport || stat("/accounts/1000/shared/misc/megler/flags/webview-gpu", &st) == 0;
+}
+
 /* Whether the window's pictures are the GPU's now. */
 bool player_gpu_shows(void) { return g_window != NULL; }
 
@@ -4186,7 +4201,7 @@ megler_gfx_host player_gpu_host(megler_gfx_host base)
     h.present = w_present;
     h.texture_frame = w_texture_frame;
     h.draw_texture = w_draw_texture;
-    h.gl_share_context = w_gl_share_context;
+    h.gl_share_context = !soft_wanted() && pages_on_gpu() ? w_gl_share_context : NULL;
     h.draw_canvas = w_draw_canvas;
     /* (The GPU's picture is never read back by it, and base's canvases draw into the memory.) */
     h.canvas_discard = w_canvas_free;
