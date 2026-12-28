@@ -605,9 +605,10 @@ static int tool_root_check(void)
 }
 
 /*
- * The Application Installer's job, as root: the BAR copied where the installer may read it, the job written, its result. An app's 9 MB take
- * it 2 to 15 s, Megler's own 195 MB a minute and a half, and a phone that computes much longer: a minute was the limit, and one that went on
- * after it was said to have failed, without a word why.
+ * The Application Installer's job, as root: the BAR where the installer may read it (a second name of the same file, as both are of one file
+ * system; a copy where that is refused: Megler's own is 190 MB of flash), the job written, its result. An app's 9 MB take it 2 to 15 s, Megler's
+ * own a minute and a half, and a phone that computes much longer: a minute was the limit, and one that went on after it was said to have
+ * failed, without a word why.
  */
 static int tool_install(const char *bar)
 {
@@ -615,12 +616,12 @@ static int tool_install(const char *bar)
     const char *base = strrchr(bar, '/') ? strrchr(bar, '/') + 1 : bar;
     snprintf(name, sizeof(name), "%s", base);
     snprintf(script, sizeof(script),
-             "[ '%s' -ef '/var/rootdata/%s' ] || cp '%s' '/var/rootdata/%s' || exit 1\n"
+             "[ '%s' -ef '/var/rootdata/%s' ] || { rm -f '/var/rootdata/%s'; ln '%s' '/var/rootdata/%s' 2>/dev/null; } || cp '%s' '/var/rootdata/%s' || exit 1\n"
              "JF=/pps/system/installer/upd/current/job.%s\n"
              "echo 'action::install' > $JF; echo 'package_location::/var/rootdata/%s' >> $JF; echo 'extras::' >> $JF; chmod 666 $JF\n"
              "i=0; while [ $i -lt 300 ]; do sleep 1; i=$((i+1)); grep -q 'result::' $JF && break; done\n"
              "grep -E 'result|error' $JF || echo \"error: the phone's installer has not answered for five minutes\"; rm -f '/var/rootdata/%s'\n",
-             bar, name, bar, name, name, name, name);
+             bar, name, name, bar, name, bar, name, name, name, name);
     return tool_root(script);
 }
 
@@ -1311,6 +1312,7 @@ int player_tool(int argc, char **argv)
     if ((!strcmp(t, "mouse") || !strcmp(t, "pad") || !strcmp(t, "key")) && argc >= 3) return tool_input(argc, argv);
     if (!strcmp(t, "type") && argc >= 3) return tool_type(argv[2]);
     if (!strcmp(t, "media") && argc >= 3) return tool_media(argv[2]);
+    if (!strcmp(t, "encode") && argc >= 6) return player_omxenc_try(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), argv[5]);
     if (!strcmp(t, "drawbench")) return player_drawbench();
     if (!strcmp(t, "swipe") && argc >= 7) return tool_swipe(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), atoi(argv[6]));
     fprintf(stderr, "megler-player --tool: report|icon|describe|apps|unpack|bar|root|root-check|install|player-put|uninstall|launch|clear-data|clear-cache|shot|tap|swipe|type|mouse|pad|key|media\n");

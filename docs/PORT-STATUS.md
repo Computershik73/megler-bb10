@@ -945,6 +945,41 @@ its first step, on a Q10. They go to the phone's shell as input now, as the libr
 refused it copies. Who has both of Google's in the library already is not asked; Settings' Google Services installs them for who had answered microG. The kit's steps and the library's were run on a PC against a stand-in of a
 phone whose root runs no file of ours, and test apps under qemu with microG's services and Google's on the root of 0.1.0.50. **Not yet on a phone**: this whole first start, and an app with microG's services.
 
+## 0.1.0.51: 2026-12-28
+
+On W10M's core of next-1228 whole, brought up to 0.1.0.1029 and after in the morning (058d0a1ae), framework and ART images made with it. Never on the phone yet, but for what is said to be. On the PC: megler-w10m's
+two suites pass, and of the Java test apps on ART (qemu) hello, natives, gc, demos, nfc, screen, scroll, procs, isoproc, phoenix, crash, and the data app's 657 steps.
+
+- **Smooth edges.** What the processor drew for a canvas in memory, and what the GPU drew by the stencil (paths, round clips), had stepped edges: icons, rings, avatars. In memory a path is FreeType's
+  coverage now (`raster.c`, `smooth.c`), and the core's stand-in keeps what is under a clip's edge. On the GPU a path is a mask in the glyphs' atlas, made once and kept (`gpu.c`, path_mask); a ring is a program;
+  and a clip with round corners is part of every program, not a stencil. The flags gfx-gpu-stencil-paths and gfx-gpu-stencil-rounds bring the old ways back, to compare the speed with.
+- **`tools/test-gpu.py`** builds gpu.c whole for a PC's Mesa and draws random scenes by it and in memory: 2480, none different. `tools/test-raster.py` and `tools/test-smooth.py` compare with Cairo.
+- **Blurred layers** (RenderEffect.createBlurEffect, a frosted panel) are blurred on the GPU: made small, two passes, made large (`gpu.c`, layer_blurred); within 5 of 255 of the exact Gaussian for 199 pixels of 200,
+  radius 1 to 150 (`tools/test-gpu.py`). They were drawn sharp. And a layer's box is the one asked for, where it was two pixels larger each way. It reaches three standard deviations past the clip, as megler.h asks
+  since W10M's next version: a part of the screen drawn again differs from the whole's by 1 of 255 at most.
+- **A rectangle by a blend mode** (a list's edge that fades, a hole) is the GPU's own (`gpu.c`, rect_blended). The processor drew it over pixels read back first: 150 in ten seconds of Reddit's feed, 178 ms and as many waits for the GPU.
+- **MediaCodec's input buffers** are empty as an app is given them, as Android's are; **speech** tells of every language eSpeak NG has: French, Slovenian, Tamil and Chinese were missing.
+- **The phone's video encoder** (`omxenc.c`, Android's MediaCodec as an encoder and MediaRecorder's pictures). Tried on the Leap with `megler-player --tool encode <w> <h> <pictures> <file>`: it takes NV12 by a
+  number of Qualcomm's own (7f000003), rows and lines a multiple of 16, the colours on a 2 KB boundary; nine sizes up to 1920 x 1080 come out right, 40 dB and more. Its answer to a whole set of H.264 settings is
+  an error where one of them is not Baseline's (the Hadamard transform). No app has recorded with it.
+- **Vibration** by BPS (`keyboard.c`, s_vibrate). To be felt.
+- **Short of memory.** An app is told (onTrimMemory) as the phone's own memory runs short, and how much of it is free; the home screen ends an app at 150 MB. The GPU's pictures nobody drew lately go.
+- **The data app on the phone** (`tools/bb10-install-apk.sh build/guest/java/data.apk`): 655 steps, which were only run on a PC before. What it found: a dash of less than a 64th of a pixel ended the app (the phone's
+  FreeType writes before its memory; `probe/strokes.c`); a film's frame on an app's own OpenGL texture was said to have failed; no name servers, and the Wi-Fi's interface without a kind; the input buffers and the
+  voices above. 63 steps fail there and were gone through one by one: the others go by the tests' stand-in shell (its pictures with numbers in them, its fonts and density, its location, its other app). **It is not
+  to be run on a phone in use**: a step of it signed the owner out of Google.
+- **Other phones** than the Leap, none of which was at hand: the density goes by the screen (480 on a Passport, 240 on a Z3), a bundle's parts are chosen by it too, and a finger on the Passport's keyboard is no touch
+  of the app. A Classic's Back key is Android's (NAVIGATOR_SYSKEY_PRESS), its trackpad the arrow keys and its press the middle one (`input.c`, track_event): that Screen tells of it by SCREEN_EVENT_JOG, and how far a
+  step is, are guesses, and the log has the first dozen events.
+- **The memory card** is a folder of the apps' storage, SD Card (`folders.c`).
+- **Default sounds.** Android's ringtone, notification and alarm, which Megler had none of, are made by their notes (`megler/Sounds.java`): RingtoneManager.getRingtone gives one that plays, where it gave null and ended
+  apps that did not look, and an alarm clock's default alarm is heard.
+- The library's process ends when it is asked to even with a step of its own under way; W10M's changes since 1027.
+
+**To be done on the phone:** starts and scrolling with the smooth edges against the two flags; what a blurred layer costs; recording, and how soon the microphone hears (`probe/michears.c`); vibration; the clipboard;
+the account chooser; the voices; the default sounds; a memory card; an app with microG's services; an app's own brightness of the screen (`/pps/services/backlight`, megler_display_host.brightness: not there yet); ART's own start, 0.38 s of an app's, 0.19 of it unexplained (the flag
+cpu-profile).
+
 ## On the Classic (Q20), 2026-12-27 night: camera preview, the keys and the Back key (player after 0.1.0.49)
 
 Tried on the Classic (SQC100-4, 10.3.3.3216, 720x720) with the library and player built from this branch: Open Camera, the Q20 Hardware Test app

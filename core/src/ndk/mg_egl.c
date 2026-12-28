@@ -713,6 +713,7 @@ typedef unsigned EGLBoolean, EGLenum;
 #define EGL_NONE 0x3038
 #define EGL_PBUFFER_BIT 1
 #define EGL_WINDOW_BIT 4
+#define EGL_DONT_CARE (-1)
 #define EGL_HEIGHT 0x3056
 #define EGL_WIDTH 0x3057
 #define EGL_VENDOR 0x3053
@@ -885,7 +886,7 @@ static void features_off_text(char *out, size_t n)
     while (k_app_features_off[count]) count++;
     out[0] = 0;
     for (i = 0; i < count && at < n; i++)
-        at += (size_t)snprintf(out + at, n - at, "%s%s", i == 0 ? "" : i + 1 == count ? " and " : ", ", k_app_features_off[i]);
+        at += mg_put(out + at, n - at, "%s%s", i == 0 ? "" : i + 1 == count ? " and " : ", ", k_app_features_off[i]);
 }
 
 /*
@@ -1635,6 +1636,13 @@ static surface *window_surface(EGLSurface h)
     return s->native && s->handle == h ? s : NULL;
 }
 
+void mg_egl_presentation_time(void *handle, i64 ns)
+{
+    surface *s = window_surface((EGLSurface)handle);
+    /* (NATIVE_WINDOW_TIMESTAMP_AUTO, INT64_MIN: the time it is swapped at, as with none given.) */
+    if (s && s->window) s->window->time_ns = ns, s->window->timed = ns != (-9223372036854775807ll - 1);
+}
+
 /* The surface of EGL's that a window's own stands for now, and its size. */
 static EGLSurface window_real(surface *s, int *width, int *height)
 {
@@ -1661,10 +1669,10 @@ static void state_text(char *text, size_t size)
     if (gone) at = (size_t)snprintf(text, size, "the Direct3D device has been removed (0x%x)", (unsigned)gone);
     else at = (size_t)snprintf(text, size, "the Direct3D device %s", g_d3d_device ? "is there" : "is not known");
     if (at < size)
-        at += (size_t)snprintf(text + at, size - at, "; memory: %u MB in use of %u", (unsigned)(mg_mem_usage() >> 20), (unsigned)(mg_mem_limit() >> 20));
+        at += mg_put(text + at, size - at, "; memory: %u MB in use of %u", (unsigned)(mg_mem_usage() >> 20), (unsigned)(mg_mem_limit() >> 20));
     if (mg_host_address_space(&free_mb, &largest, &reserved, &committed) && at < size)
-        at += (size_t)snprintf(text + at, size - at, ", addresses %u MB free (the largest stretch %u), %u committed", (unsigned)free_mb, (unsigned)largest,
-                               (unsigned)committed);
+        at += mg_put(text + at, size - at, ", addresses %u MB free (the largest stretch %u), %u committed", (unsigned)free_mb, (unsigned)largest,
+                     (unsigned)committed);
     if (mg_egl_gpu_memory(&used, &budget) && at < size) snprintf(text + at, size - at, ", graphics memory %u of %u MB", (unsigned)used, (unsigned)budget);
 }
 
@@ -2064,7 +2072,7 @@ static void context_asked(const EGLint *attribs, int *major, int *minor, char *r
         case EGL_CONTEXT_PRIORITY_LEVEL_IMG: snprintf(one, sizeof(one), ", priority 0x%x", (unsigned)v); break;
         default: snprintf(one, sizeof(one), ", 0x%x = 0x%x", (unsigned)k, (unsigned)v); break;
         }
-        if (one[0] && at < n) at += (size_t)snprintf(rest + at, n - at, "%s", one);
+        if (one[0] && at < n) at += mg_put(rest + at, n - at, "%s", one);
     }
     if (at >= n && n) rest[n - 1] = 0;
 }
@@ -2189,13 +2197,16 @@ static EGLBoolean g_eglChooseConfig(EGLDisplay d, const EGLint *attribs, EGLConf
     /*
      * A window surface is a pbuffer here, so that is what the configuration has to support. And every one can be recorded
      * and shown, as an Android phone's can: ANGLE on Direct3D names EGL_ANDROID_recordable among its extensions and has no
-     * configuration that says so, and WebRTC's renderers, which ask for one, had none (issue #151).
+     * configuration that says so, and WebRTC's renderers, which ask for one, had none (issue #151). (EGL_DONT_CARE, -1, has
+     * every bit and is no mask: made one, 0xfffffffb, no configuration had it -- Chromium's WebView asks so, and on the iPad 2
+     * found none and ended its GPU thread.)
      */
     for (; attribs && attribs[0] != EGL_NONE && n < 92; attribs += 2) {
         if (attribs[0] == EGL_RECORDABLE_ANDROID || attribs[0] == EGL_FRAMEBUFFER_TARGET_ANDROID) continue;
         copy[n] = attribs[0];
         copy[n + 1] = attribs[1];
-        if (copy[n] == EGL_SURFACE_TYPE && (copy[n + 1] & EGL_WINDOW_BIT)) copy[n + 1] = (copy[n + 1] & ~EGL_WINDOW_BIT) | EGL_PBUFFER_BIT;
+        if (copy[n] == EGL_SURFACE_TYPE && copy[n + 1] != EGL_DONT_CARE && (copy[n + 1] & EGL_WINDOW_BIT))
+            copy[n + 1] = (copy[n + 1] & ~EGL_WINDOW_BIT) | EGL_PBUFFER_BIT;
         n += 2;
     }
     copy[n] = EGL_NONE;
@@ -3973,8 +3984,8 @@ static void census_frame(void)
             if (!said[i] && g_census_calls[i] && (b < 0 || g_census_calls[i] > g_census_calls[b])) b = (int)i;
         if (b < 0 || (double)g_census_calls[b] / f < 0.5) break;
         said[b] = true;
-        at += (size_t)snprintf(line + at, sizeof(line) - at, "%s %s%s %.1f", k ? "," : "", g_census_name[b] ? g_census_name[b] : "?",
-                               b >= TURN_GUEST ? " (the layer's)" : "", (double)g_census_calls[b] / f);
+        at += mg_put(line + at, sizeof(line) - at, "%s %s%s %.1f", k ? "," : "", g_census_name[b] ? g_census_name[b] : "?",
+                     b >= TURN_GUEST ? " (the layer's)" : "", (double)g_census_calls[b] / f);
     }
     mg_info("%s", line);
     mg_info("gl census: a frame's draws: %.1f of elements (%.1f of 16-bit indices, %.1f of bytes, %.1f of 32-bit; %.1f with the indices in the app's "
@@ -3994,13 +4005,13 @@ static void census_frame(void)
         if (b < 0) break;
         {
             const u32 key = CN.formats[b].key, kind = (key >> 10) & 3;
-            at += (size_t)snprintf(line + at, sizeof(line) - at, "%s %s x%u%s s%u o%u%s %.1f", k ? "," : "", census_type(key >> 16), (key >> 12) & 7,
-                                   kind == 1 ? " normalized" : kind == 2 ? " integer" : "", (key >> 8) & 3, (key >> 6) & 3, (key & 32) ? " app's memory" : "",
-                                   (double)CN.formats[b].n / f);
+            at += mg_put(line + at, sizeof(line) - at, "%s %s x%u%s s%u o%u%s %.1f", k ? "," : "", census_type(key >> 16), (key >> 12) & 7,
+                         kind == 1 ? " normalized" : kind == 2 ? " integer" : "", (key >> 8) & 3, (key >> 6) & 3, (key & 32) ? " app's memory" : "",
+                         (double)CN.formats[b].n / f);
         }
         CN.formats[b].n = 0;
     }
-    if (CN.formats_other) at += (size_t)snprintf(line + at, sizeof(line) - at, ", others %.1f", (double)CN.formats_other / f);
+    if (CN.formats_other) at += mg_put(line + at, sizeof(line) - at, ", others %.1f", (double)CN.formats_other / f);
     mg_info("%s", line);
     memset(g_census_calls, 0, sizeof(g_census_calls));
     memset(&CN, 0, sizeof(CN));
@@ -4679,7 +4690,7 @@ static void swaps_count(const surface *w)
         for (i = 0; i < 6; i++) {
             if (!g_swaps[i].window) continue;
             if (g_swaps[i].n && k < sizeof(line) - 60)
-                k += (size_t)snprintf(line + k, sizeof(line) - k, "%s%dx%d %.1f a second", k ? ", " : "", g_swaps[i].w, g_swaps[i].h, g_swaps[i].n / secs);
+                k += mg_put(line + k, sizeof(line) - k, "%s%dx%d %.1f a second", k ? ", " : "", g_swaps[i].w, g_swaps[i].h, g_swaps[i].n / secs);
             if (!g_swaps[i].n) g_swaps[i].window = NULL;
             g_swaps[i].n = 0;
         }
@@ -5422,8 +5433,9 @@ typedef struct buffers {
     EGLSurface surface;                /* what ctx is current on between jobs: nothing, or a pbuffer of 1x1 */
     EGLConfig config;                  /* the configuration ctx was made with; NULL for none (EGL_KHR_no_config_context) */
     u32 program;                       /* surface control's layers drawn with it (mg_egl_ahb_compose); 0 before, ~0 when it failed */
+    i32 at_how, at_colour;             /* its uniforms: how much of the picture shows, and what colour is added */
 } buffers;
-static buffers g_buffers[2] = { { &G_BUFFERS, NULL, 0, NULL, NULL, 0 }, { &G_BUFFERS_WEBVIEW, NULL, 0, NULL, NULL, 0 } };
+static buffers g_buffers[2] = { { &G_BUFFERS, NULL, 0, NULL, NULL, 0, -1, -1 }, { &G_BUFFERS_WEBVIEW, NULL, 0, NULL, NULL, 0, -1, -1 } };
 
 /* Whether an extension is named in a list of them. */
 static bool has_ext(const char *list, const char *name)
@@ -5808,7 +5820,8 @@ static bool buffer_texture(mg_ahb *b)
 
 static void shared_gone(mg_ahb *b)
 {
-    if (b->shared_held) mg_host_keyed_mutex(b->shared_mutex, false, 0);
+    /* (Held by ANGLE's device to its end: a texture of the app's that is an image of it -- a SurfaceTexture's, released with its last
+       picture on the screen -- goes on showing it, as on Android. No one else writes into it any more.) */
     if (b->shared) mg_host_d3d11_texture_free(b->shared, b->shared_mutex);
     b->shared = b->shared_handle = b->shared_mutex = NULL;
     b->shared_held = b->shared_newest = false;
@@ -5998,10 +6011,11 @@ int mg_egl_buffer_images(void) { return (int)g_nbuffer_images; }
  * hardware buffers' context on the app's display (above), which draws them here: into a pbuffer of the window's size, made
  * through eglCreatePbufferSurface as an app's is, so ANGLE's device holds its keyed mutex, and handed on from there as a
  * window surface's frame is (the caller's `hand`: drivers/mg_java_ndk.c gives it to the shell, mg_java_gl_share_frame, which
- * copies it on the graphics processor). Cleared to opaque black, each layer drawn opaque over what is under it, as the copy
- * through memory has them (a layer's alpha is not blended there either, and the window's frame is opaque). A buffer's rows are
- * top first (row 0 its top, as Chromium draws a buffer for SurfaceFlinger and as the read-back takes it), the pbuffer's bottom
- * first, as OpenGL's frames are: the place's top goes to the pbuffer's top. Nearest pixels where the copy scales, filtered here.
+ * copies it on the graphics processor). Cleared to opaque black, each layer laid over what is under it by its alpha, or as it
+ * is where the app says it is opaque (what covers the window mostly is, and costs no blending then), as the copy through
+ * memory has them; the window's frame is opaque. A buffer's rows are top first (row 0 its top, as Chromium draws a buffer for
+ * SurfaceFlinger and as the read-back takes it), the pbuffer's bottom first, as OpenGL's frames are: the place's top goes to
+ * the pbuffer's top. Nearest pixels where the copy scales, filtered here.
  *
  * The draw runs where the buffers' jobs run, in the display's turn; Chromium's drawing into the buffers, on its own threads in
  * contexts of its own, came before on the display's one Direct3D device, so what is drawn here is what Chromium drew, and what
@@ -6037,8 +6051,9 @@ static u32 compose_program(buffers *own)
     static const char *const vs = "attribute vec2 p;\nattribute vec2 t;\nvarying vec2 v;\n"
                                   "void main() {\n    v = t;\n    gl_Position = vec4(p, 0.0, 1.0);\n}\n";
     static const char *const fs = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
-                                  "uniform sampler2D s;\nvarying vec2 v;\n"
-                                  "void main() {\n    gl_FragColor = vec4(texture2D(s, v).rgb, 1.0);\n}\n";
+                                  "uniform sampler2D s;\nuniform vec2 how;\nuniform vec4 colour;\nvarying vec2 v;\n"
+                                  "void main() {\n    vec4 c = texture2D(s, v);\n"
+                                  "    gl_FragColor = vec4(c.rgb, max(c.a, how.x)) * how.y + colour;\n}\n";
     fn_create_shader create_shader = A(fn_create_shader, "glCreateShader");
     fn_source source = A(fn_source, "glShaderSource");
     fn_name compile = A(fn_name, "glCompileShader"), delete_shader = A(fn_name, "glDeleteShader"), link = A(fn_name, "glLinkProgram");
@@ -6084,14 +6099,19 @@ static u32 compose_program(buffers *own)
     }
     use(program);
     uniform1i(location(program, "s"), 0);
+    own->at_how = location(program, "how");
+    own->at_colour = location(program, "colour");
     own->program = program;
     return program;
 }
 
 static void compose_work(compose_job *j)
 {
-    enum { TEXTURE_2D = 0x0DE1, COLOR_BUFFER_BIT = 0x4000, FLOAT = 0x1406, TRIANGLE_STRIP = 5 };
+    enum { TEXTURE_2D = 0x0DE1, COLOR_BUFFER_BIT = 0x4000, FLOAT = 0x1406, TRIANGLE_STRIP = 5, BLEND = 0x0BE2, SCISSOR_TEST = 0x0C11, ONE = 1, ONE_MINUS_SRC_ALPHA = 0x0303 };
     typedef void (*fn_bind)(u32, u32);
+    typedef void (*fn_name)(u32);
+    typedef void (*fn_uniform2f)(i32, float, float);
+    typedef void (*fn_uniform4f)(i32, float, float, float, float);
     typedef void (*fn_viewport)(i32, i32, i32, i32);
     typedef void (*fn_clear_color)(float, float, float, float);
     typedef void (*fn_clear)(u32);
@@ -6108,7 +6128,11 @@ static void compose_work(compose_job *j)
     fn_destroy_surface destroy = A(fn_destroy_surface, "eglDestroySurface");
     fn_choose_config choose = A(fn_choose_config, "eglChooseConfig");
     fn_bind bind = A(fn_bind, "glBindTexture"), bind_buffer = A(fn_bind, "glBindBuffer");
-    fn_viewport viewport = A(fn_viewport, "glViewport");
+    fn_bind blend_func = A(fn_bind, "glBlendFunc");
+    fn_name enable = A(fn_name, "glEnable"), disable = A(fn_name, "glDisable");
+    fn_uniform2f uniform2f = A(fn_uniform2f, "glUniform2f");
+    fn_uniform4f uniform4f = A(fn_uniform4f, "glUniform4f");
+    fn_viewport viewport = A(fn_viewport, "glViewport"), scissor = A(fn_viewport, "glScissor");
     fn_clear_color clear_color = A(fn_clear_color, "glClearColor");
     fn_clear clear = A(fn_clear, "glClear");
     fn_enable_array enable_array = A(fn_enable_array, "glEnableVertexAttribArray");
@@ -6126,7 +6150,7 @@ static void compose_work(compose_job *j)
         return;
     }
     if (!d || !make || !destroy || !choose || !bind || !bind_buffer || !viewport || !clear_color || !clear || !enable_array || !attrib_pointer ||
-        !draw || !use || !buffer_context(0))
+        !draw || !use || !blend_func || !enable || !disable || !uniform2f || !uniform4f || !scissor || !buffer_context(0))
         return;
     /*
      * Every buffer's texture there, on the app's display, and as new as its pixels: else the frame is copied in memory. One
@@ -6135,6 +6159,7 @@ static void compose_work(compose_job *j)
      */
     for (i = 0; i < j->n; i++) {
         mg_ahb *b = mg_ahb_of(j->layers[i].buffer);
+        if (!j->layers[i].buffer) continue;     /* a colour */
         if (!b || ((b->texture || b->shared) && b->display != 0) || (!b->texture && !b->pixels && !b->shared_newest)) return;
         if (!b->texture && !b->shared) b->display = 0;
         if ((!b->texture || b->cpu_newer || b->shared_newest) && !buffer_texture(b)) return;
@@ -6173,20 +6198,46 @@ static void compose_work(compose_job *j)
         clear(COLOR_BUFFER_BIT);
         enable_array(0);
         enable_array(1);
+        blend_func(ONE, ONE_MINUS_SRC_ALPHA);
         for (i = 0; i < j->n; i++) {
             const mg_nwindow_layer *l = &j->layers[i];
-            const mg_ahb *b = mg_ahb_of(l->buffer);
-            const float bw = (float)b->width, bh = (float)b->height;
+            const mg_ahb *b = l->buffer ? mg_ahb_of(l->buffer) : NULL;
+            const bool blended = !l->opaque || l->alpha < 1.0f;
+            const bool cut = l->cut[2] > l->cut[0] && l->cut[3] > l->cut[1] &&
+                             (l->dst[0] < l->cut[0] || l->dst[1] < l->cut[1] || l->dst[2] > l->cut[2] || l->dst[3] > l->cut[3]);
             /* Clip space's y is up: the place's top row at 1 - 2 top / h. The texture's t is down its rows, row 0 the buffer's top. */
             const float x0 = 2.0f * (float)l->dst[0] / w - 1.0f, x1 = 2.0f * (float)l->dst[2] / w - 1.0f;
             const float y0 = 1.0f - 2.0f * (float)l->dst[1] / h, y1 = 1.0f - 2.0f * (float)l->dst[3] / h;
-            const float u0 = (float)l->src[0] / bw, u1 = (float)l->src[2] / bw, v0 = (float)l->src[1] / bh, v1 = (float)l->src[3] / bh;
-            const float quad[16] = { x0, y1, u0, v1, x1, y1, u1, v1, x0, y0, u0, v0, x1, y0, u1, v0 };
-            bind(TEXTURE_2D, b->texture);
+            float quad[16] = { x0, y1, 0.0f, 1.0f, x1, y1, 1.0f, 1.0f, x0, y0, 0.0f, 0.0f, x1, y0, 1.0f, 0.0f };
+            int k;
+            if (b) {
+                const float bw = (float)b->width, bh = (float)b->height;
+                for (k = 2; k < 16; k += 4) {
+                    mg_nwindow_layer_from(l->transform, &quad[k], &quad[k + 1]);
+                    quad[k] = ((float)l->src[0] + quad[k] * (float)(l->src[2] - l->src[0])) / bw;
+                    quad[k + 1] = ((float)l->src[1] + quad[k + 1] * (float)(l->src[3] - l->src[1])) / bh;
+                }
+                uniform2f(own->at_how, l->opaque ? 1.0f : 0.0f, l->alpha);
+                uniform4f(own->at_colour, 0.0f, 0.0f, 0.0f, 0.0f);
+            } else {
+                uniform2f(own->at_how, 0.0f, 0.0f);
+                uniform4f(own->at_colour, l->colour[0] * l->alpha, l->colour[1] * l->alpha, l->colour[2] * l->alpha, l->alpha);
+            }
+            if (blended) enable(BLEND);
+            else disable(BLEND);
+            if (cut) {
+                enable(SCISSOR_TEST);
+                scissor(l->cut[0], j->height - l->cut[3], l->cut[2] - l->cut[0], l->cut[3] - l->cut[1]);
+            } else {
+                disable(SCISSOR_TEST);
+            }
+            bind(TEXTURE_2D, b ? b->texture : 0);
             attrib_pointer(0, 2, FLOAT, 0, 16, quad);
             attrib_pointer(1, 2, FLOAT, 0, 16, quad + 2);
             draw(TRIANGLE_STRIP, 0, 4);
         }
+        disable(BLEND);
+        disable(SCISSOR_TEST);
         bind(TEXTURE_2D, 0);
         j->ok = j->hand ? j->hand(d, t->pbuffer, fresh, j->user) : true;
     }
@@ -6782,16 +6833,9 @@ static EGLBoolean g_eglDestroyImageKHR(EGLDisplay d, void *image)
 static volatile i32 g_texture_images_refused;
 static void texture_image_refused(EGLContext ctx, u32 texture, const EGLint *attribs)
 {
-    enum { TEXTURE_2D = 0x0DE1, TEXTURE_BINDING_2D = 0x8069, TEXTURE_WIDTH = 0x1000, TEXTURE_HEIGHT = 0x1001, TEXTURE_INTERNAL_FORMAT = 0x1003,
-           TEXTURE_MIN_FILTER = 0x2801, TEXTURE_MAG_FILTER = 0x2800, TEXTURE_WRAP_S = 0x2802, TEXTURE_WRAP_T = 0x2803, TEXTURE_MAX_LEVEL = 0x813D,
-           TEXTURE_BASE_LEVEL = 0x813C,
-           QCOM_WIDTH = 0x8BD2, QCOM_HEIGHT = 0x8BD3, QCOM_FORMAT = 0x8BD5, QCOM_TYPE = 0x8BD6, QCOM_IMAGE_VALID = 0x8BD8, QCOM_NUM_LEVELS = 0x8BD9,
-           QCOM_TARGET = 0x8BDA, QCOM_OBJECT_VALID = 0x8BDB };
+    enum { TEXTURE_2D = 0x0DE1, TEXTURE_BINDING_2D = 0x8069, TEXTURE_WIDTH = 0x1000, TEXTURE_HEIGHT = 0x1001, TEXTURE_INTERNAL_FORMAT = 0x1003 };
     typedef void (*fn_bind)(u32, u32);
     typedef void (*fn_level_param)(u32, i32, u32, i32 *);
-    typedef void (*fn_ext_level)(u32, u32, i32, u32, i32 *);
-    typedef void (*fn_tex_param)(u32, u32, i32 *);
-    typedef void *(*fn_proc_address)(const char *);
     typedef u8 (*fn_is_texture)(u32);
     typedef EGLint (*fn_error)(void);
     fn_error err = A(fn_error, "eglGetError");
@@ -6799,14 +6843,13 @@ static void texture_image_refused(EGLContext ctx, u32 texture, const EGLint *att
     fn_gl_get_integerv get = A(fn_gl_get_integerv, "glGetIntegerv");
     fn_bind bind = A(fn_bind, "glBindTexture");
     fn_level_param level_param = A(fn_level_param, "glGetTexLevelParameterivANGLE");
-    fn_tex_param tex_param = A(fn_tex_param, "glGetTexParameteriv");
     fn_is_texture is_texture = A(fn_is_texture, "glIsTexture");
     const EGLint e = err ? err() : 0;
     const i32 n = mg_atomic_add(&g_texture_images_refused, 1) + 1;
     EGLint level = 0;
     int was = 0, width = -1, height = -1, format = -1, known = -1, later = 0;
-    int valid = -1, defined = -1, levels = -1, qwidth = -1, qheight = -1, qformat = -1, qtype = -1, qtarget = -1;
-    int min_filter = -1, mag_filter = -1, wrap_s = -1, wrap_t = -1, max_level = -1, base_level = -1;
+    char detail[96] = "not queried";
+    int kept;
     const char *here = "not current here";
     /* (Read from ANGLE, where reading clears it: the app's to read again.) */
     if (e && e != EGL_SUCCESS) g_error = e;
@@ -6815,62 +6858,27 @@ static void texture_image_refused(EGLContext ctx, u32 texture, const EGLint *att
         if (attribs[0] == EGL_GL_TEXTURE_LEVEL_KHR) level = attribs[1];
     if (ctx && live_textures(ctx) && live_textures(ctx) == live_textures(t_turn.ctx)) {
         const char *ext = get_string ? (const char *)get_string(GL_EXTENSIONS) : NULL;
-        fn_proc_address proc = A(fn_proc_address, "eglGetProcAddress");
-        fn_ext_level ext_level = proc ? (fn_ext_level)proc("glExtGetTexLevelParameterivQCOM") : NULL;
         here = "current here";
         if (is_texture) known = is_texture(texture) ? 1 : 0;
         /* (Bound for a moment only where it is a texture already: binding a name that is none would make it one.) */
-        if (known == 1 && get && bind) {
+        if (known == 1 && get && bind && level_param && has_ext(ext, "GL_ANGLE_get_tex_level_parameter")) {
             get(TEXTURE_BINDING_2D, &was);
             bind(TEXTURE_2D, texture);
-            if (level_param && has_ext(ext, "GL_ANGLE_get_tex_level_parameter")) {
-                level_param(TEXTURE_2D, level, TEXTURE_WIDTH, &width);
-                level_param(TEXTURE_2D, level, TEXTURE_HEIGHT, &height);
-                level_param(TEXTURE_2D, level, TEXTURE_INTERNAL_FORMAT, &format);
-            }
-            /* (The driver's own view of the texture: the Adreno 225's eglCreateImageKHR of a texture refuses one it holds
-               incomplete (bit 2 of its flags, GL_TEXTURE_OBJECT_VALID_QCOM), one whose level is not defined, or one whose
-               hardware image it cannot make room for.) */
-            if (ext_level) {
-                ext_level(texture, 0, level, QCOM_OBJECT_VALID, &valid);
-                ext_level(texture, 0, level, QCOM_IMAGE_VALID, &defined);
-                if (defined) {
-                    ext_level(texture, 0, level, QCOM_WIDTH, &qwidth);
-                    ext_level(texture, 0, level, QCOM_HEIGHT, &qheight);
-                    ext_level(texture, 0, level, QCOM_FORMAT, &qformat);
-                    ext_level(texture, 0, level, QCOM_TYPE, &qtype);
-                }
-                ext_level(texture, 0, level, QCOM_NUM_LEVELS, &levels);
-                ext_level(texture, 0, level, QCOM_TARGET, &qtarget);
-            }
-            if (tex_param) {
-                tex_param(TEXTURE_2D, TEXTURE_MIN_FILTER, &min_filter);
-                tex_param(TEXTURE_2D, TEXTURE_MAG_FILTER, &mag_filter);
-                tex_param(TEXTURE_2D, TEXTURE_WRAP_S, &wrap_s);
-                tex_param(TEXTURE_2D, TEXTURE_WRAP_T, &wrap_t);
-                tex_param(TEXTURE_2D, TEXTURE_MAX_LEVEL, &max_level);
-                tex_param(TEXTURE_2D, TEXTURE_BASE_LEVEL, &base_level);
-            }
+            level_param(TEXTURE_2D, level, TEXTURE_WIDTH, &width);
+            level_param(TEXTURE_2D, level, TEXTURE_HEIGHT, &height);
+            level_param(TEXTURE_2D, level, TEXTURE_INTERNAL_FORMAT, &format);
             bind(TEXTURE_2D, (u32)was);
+            if (width >= 0 && height >= 0 && format != -1)
+                snprintf(detail, sizeof(detail), "%dx%d of format 0x%x", width, height, (unsigned)format);
         }
     }
-    mg_warn("egl: an EGL image of texture %u level %d was refused (EGL error 0x%x), %d times now: the textures %s, the name %s, the level %dx%d of "
-            "format 0x%x; the driver's: valid %d, level defined %d, %dx%d of format 0x%x type 0x%x, %d levels, target 0x%x; filters min 0x%x mag 0x%x, "
-            "wrap 0x%x 0x%x, levels %d..%d; %d images of textures live, %d deleted textures waiting for theirs to go",
-            (unsigned)texture, (int)level, (unsigned)e, (int)n, here, known < 0 ? "not asked" : known ? "a texture" : "NOT a texture", width, height,
-            (unsigned)format, valid, defined, qwidth, qheight, (unsigned)qformat, (unsigned)qtype, levels, (unsigned)qtarget, (unsigned)min_filter,
-            (unsigned)mag_filter, (unsigned)wrap_s, (unsigned)wrap_t, base_level, max_level, (int)mg_egl_sources_count(&later), later);
+    kept = mg_egl_sources_count(&later);
+    mg_warn("egl: an EGL image of texture %u level %d was refused (EGL error 0x%x), %d times now: the textures %s, the name %s, the level %s"
+            "; %d images of textures live, %d deleted textures waiting for theirs to go",
+            (unsigned)texture, (int)level, (unsigned)e, (int)n, here, known < 0 ? "not asked" : known ? "a texture" : "NOT a texture", detail,
+            kept, later);
 }
 
-/*
- * The Adreno 225's driver makes an image of a texture only where the texture is complete: one with only level 0 and the
- * default mipmap min filter (GL_NEAREST_MIPMAP_LINEAR) is not, and the driver then returns no image and no error at all
- * (BLAC-4's probe on the Classic: default filter, no mipmaps -> NULL; GL_LINEAR -> an image; default filter with
- * glGenerateMipmap -> an image). Chromium's WebView makes its shared images so, ANGLE's textures level 0 only with the
- * filter left at the default, and every one of them was refused. So a texture that is not complete is made complete for
- * the call (GL_LINEAR, no mipmaps) and its filter put back after: the image keeps the texture's hardware image, and the
- * app's own sampling state is as it was.
- */
 static void *texture_image_complete(EGLDisplay d, EGLContext ctx, void *buffer, const EGLint *attribs)
 {
     enum { TEXTURE_2D = 0x0DE1, TEXTURE_BINDING_2D = 0x8069, TEXTURE_MIN_FILTER = 0x2801, LINEAR = 0x2601 };
@@ -6903,6 +6911,13 @@ static void *texture_image_complete(EGLDisplay d, EGLContext ctx, void *buffer, 
     param_i(TEXTURE_2D, TEXTURE_MIN_FILTER, filter);
     bind(TEXTURE_2D, (u32)was);
     return image;
+=======
+    kept = mg_egl_sources_count(&later);
+    mg_warn("egl: an EGL image of texture %u level %d was refused (EGL error 0x%x), %d times now: the textures %s, the name %s, the level %s"
+            "; %d images of textures live, %d deleted textures waiting for theirs to go",
+            (unsigned)texture, (int)level, (unsigned)e, (int)n, here, known < 0 ? "not asked" : known ? "a texture" : "NOT a texture", detail,
+            kept, later);
+>>>>>>> upstream/main
 }
 
 static void *g_eglCreateImageKHR(EGLDisplay d, EGLContext ctx, EGLenum target, void *buffer, const EGLint *attribs)
@@ -6923,6 +6938,8 @@ static void *g_eglCreateImageKHR(EGLDisplay d, EGLContext ctx, EGLenum target, v
         if (!image) g_error = EGL_BAD_ALLOC;
         return image;
     }
+    if (real && target == EGL_GL_TEXTURE_2D_KHR && ctx && t_turn.ctx && d && d == t_turn.dpy)
+        mg_gltex_prepare_image(live_textures(ctx), (u32)(mg_addr)buffer);
     image = real ? real(d, ctx, target, buffer, attribs) : NULL;
     if (!image && target == EGL_GL_TEXTURE_2D_KHR) image = texture_image_complete(d, ctx, buffer, attribs);
     if (!image && target == EGL_GL_TEXTURE_2D_KHR) {
@@ -7744,19 +7761,19 @@ static void td_program(u32 program, const char *call, int nth)
                 if (td_say()) mg_info("%s ...", line);
                 used = (size_t)snprintf(line, sizeof(line), "gl: draw: program %u %s (%s), on:", (unsigned)program, name, tname);
             }
-            used += (size_t)snprintf(line + used, sizeof(line) - used, " (");
+            used += mg_put(line + used, sizeof(line) - used, " (");
             if (ints) {
                 i32 v[16];
                 memset(v, 0, sizeof(v));
                 uniform_iv(program, loc, v);
-                for (k = 0; k < numbers && used + 16 < sizeof(line); k++) used += (size_t)snprintf(line + used, sizeof(line) - used, "%s%d", k ? " " : "", (int)v[k]);
+                for (k = 0; k < numbers && used + 16 < sizeof(line); k++) used += mg_put(line + used, sizeof(line) - used, "%s%d", k ? " " : "", (int)v[k]);
             } else {
                 float v[16];
                 memset(v, 0, sizeof(v));
                 uniform_fv(program, loc, v);
-                for (k = 0; k < numbers && used + 16 < sizeof(line); k++) used += (size_t)snprintf(line + used, sizeof(line) - used, "%s%g", k ? " " : "", (double)v[k]);
+                for (k = 0; k < numbers && used + 16 < sizeof(line); k++) used += mg_put(line + used, sizeof(line) - used, "%s%g", k ? " " : "", (double)v[k]);
             }
-            used += (size_t)snprintf(line + used, sizeof(line) - used, ")");
+            used += mg_put(line + used, sizeof(line) - used, ")");
         }
         if (!target && td_say()) mg_info("%s", line);
     }
@@ -7859,13 +7876,13 @@ static void td_state(u32 program, const td_call *c)
             if (!type) continue;
             fb_param(0x8CA9, k_at[k].at, 0x8CD1, &obj);
             if (type == 0x1702) fb_param(0x8CA9, k_at[k].at, 0x8CD2, &level);
-            used += (size_t)snprintf(line + used, sizeof(line) - used, "; %s: %s #%d%s", k_at[k].name, type == 0x1702 ? "texture" : type == 0x8D41 ? "renderbuffer" : "?",
-                                     (int)obj, type == 0x1702 ? (level ? " (not level 0)" : "") : "");
+            used += mg_put(line + used, sizeof(line) - used, "; %s: %s #%d%s", k_at[k].name, type == 0x1702 ? "texture" : type == 0x8D41 ? "renderbuffer" : "?",
+                           (int)obj, type == 0x1702 ? (level ? " (not level 0)" : "") : "");
         }
         {
             i32 db = 0;
             get(0x8825, &db);
-            used += (size_t)snprintf(line + used, sizeof(line) - used, "; draw buffer 0: 0x%x", (unsigned)db);
+            used += mg_put(line + used, sizeof(line) - used, "; draw buffer 0: 0x%x", (unsigned)db);
         }
     }
     {
@@ -7879,7 +7896,7 @@ static void td_state(u32 program, const td_call *c)
         fb_param(0x8CA9, sat, 0x8CD0, &dtype);
         if (dtype) fb_param(0x8CA9, sat, 0x2217, &sbits);
         get_floatv(0x0B73, &clear);
-        used += (size_t)snprintf(line + used, sizeof(line) - used, "; %d bits of depth, %d of stencil, depth cleared to %g", (int)dbits, (int)sbits, (double)clear);
+        used += mg_put(line + used, sizeof(line) - used, "; %d bits of depth, %d of stencil, depth cleared to %g", (int)dbits, (int)sbits, (double)clear);
     }
     get(0x0BA2, vp);
     get(0x0C10, sc);
@@ -8383,8 +8400,8 @@ static bool binary_key(u8 key[16])
             return false;
         }
         at = strlen(text);
-        for (i = 0; on && on[i] && at < sizeof(text); i++) at += (size_t)snprintf(text + at, sizeof(text) - at, " +%s", on[i]);
-        for (i = 0; k_app_features_off[i] && at < sizeof(text); i++) at += (size_t)snprintf(text + at, sizeof(text) - at, " -%s", k_app_features_off[i]);
+        for (i = 0; on && on[i] && at < sizeof(text); i++) at += mg_put(text + at, sizeof(text) - at, " +%s", on[i]);
+        for (i = 0; k_app_features_off[i] && at < sizeof(text); i++) at += mg_put(text + at, sizeof(text) - at, " -%s", k_app_features_off[i]);
         if (at > sizeof(text) - 1) at = sizeof(text) - 1;
         for (round = 0; round < 4; round++) {
             u32 hash = 2166136261u ^ (0x9E3779B9u * (u32)(round + 1));
@@ -8672,8 +8689,14 @@ static void gl_called(u32 id, const u32 *saved)
     case 12:        /* glFramebufferTextureLayer(target, attachment, texture, level, layer) */
         mg_trace("gl %s 0x%x attachment 0x%x texture %u level %u layer %u", name, saved[0], saved[1], saved[2], saved[3], saved[6]);
         break;
-    case 13:        /* glBindRenderbuffer(target, renderbuffer); glReadBuffer(src) */
+    case 13:        /* glBindRenderbuffer(target, renderbuffer); glReadBuffer(src); glBindBuffer, glBindTexture(target, name) */
         mg_trace("gl %s 0x%x %u", name, saved[0], saved[1]);
+        break;
+    case 14:        /* glBindVertexArray(OES)(array) */
+        mg_trace("gl %s %u", name, saved[0]);
+        break;
+    case 15:        /* glDrawElements(mode, count, type, indices): an offset into the element buffer bound, else a pointer */
+        mg_trace("gl %s mode %u count %u type 0x%x indices 0x%x", name, saved[0], saved[1], saved[2], saved[3]);
         break;
     default:
         mg_trace("gl %s", name);
@@ -8697,7 +8720,10 @@ static u8 gl_kind(const char *name)
         return 10;
     if (!strcmp(name, "glInvalidateFramebuffer") || !strcmp(name, "glDiscardFramebufferEXT")) return 11;
     if (!strcmp(name, "glFramebufferTextureLayer")) return 12;
-    if (!strcmp(name, "glBindRenderbuffer") || !strcmp(name, "glReadBuffer")) return 13;
+    if (!strcmp(name, "glBindRenderbuffer") || !strcmp(name, "glReadBuffer") || !strcmp(name, "glBindBuffer") || !strcmp(name, "glBindTexture"))
+        return 13;
+    if (!strcmp(name, "glBindVertexArray") || !strcmp(name, "glBindVertexArrayOES")) return 14;
+    if (!strcmp(name, "glDrawElements")) return 15;
     return 0;
 }
 
@@ -8848,6 +8874,49 @@ static int unpack_kinds(void)
     return has_ext(string(0x1F03), "GL_EXT_unpack_subimage") ? 1 : 0;     /* GL_EXTENSIONS */
 }
 
+/*
+ * The errors the app's own calls left to be asked for go before a picture is put on its texture, as Android's GLConsumer has it (bindTextureImageLocked): they are not the
+ * picture's. An app that makes one with each picture it draws, and asks for none, saw no film at all (the data app's codec-gl on an HP Elite x3: the first picture alone).
+ */
+static void errors_gone(void)
+{
+    typedef u32 (*fn_error)(void);
+    fn_error error = A(fn_error, "glGetError");
+    u32 e;
+    int n;
+    for (n = 0; n < 16 && error && (e = error()) != 0; n++)
+        if (!n) mg_note_once("egl: OpenGL error 0x%x was left by the app's own calls as a picture for its texture came: let go of, as on Android", (unsigned)e);
+}
+
+/*
+ * A picture with a side under 32 for a driver that loses it: a BlackBerry's (Adreno 225) keeps so small a texture where it keeps the small levels of others, and an EGL image of it reads
+ * nothing, or what lies there of another (probe/extimage.c of megler-bb10: 8x8, 16x16, 33x5 empty, 32x32 right). Each of its pixels is there so many times over, then, that no side is
+ * under 32: whoever draws the texture, by coordinates from 0 to 1, sees the same. NULL where the picture is right as it is; *w and *h the size of what is answered.
+ */
+static u8 *external_widened(const u8 *rgba, int *w, int *h)
+{
+    typedef const char *(*fn_get_string)(u32);
+    fn_get_string string = A(fn_get_string, "glGetString");
+    const char *renderer;
+    const int kx = *w < 32 ? (31 + *w) / *w : 1, ky = *h < 32 ? (31 + *h) / *h : 1, wide = *w * kx;
+    u8 *big, *row;
+    int x, y;
+    if (kx == 1 && ky == 1) return NULL;
+    renderer = string ? string(0x1F01) : NULL;                            /* GL_RENDERER */
+    if (!renderer || strncmp(renderer, "Adreno (TM) 2", 13)) return NULL;
+    big = (u8 *)malloc((size_t)wide * (size_t)(*h * ky) * 4);
+    if (!big) return NULL;
+    for (y = 0, row = big; y < *h * ky; y++, row += wide * 4) {
+        const u8 *from = rgba + (size_t)(y / ky) * (size_t)*w * 4;
+        if (y % ky) memcpy(row, row - wide * 4, (size_t)wide * 4);
+        else
+            for (x = 0; x < wide; x++) memcpy(row + x * 4, from + (x / kx) * 4, 4);
+    }
+    *w = wide;
+    *h *= ky;
+    return big;
+}
+
 static bool external_upload(u32 external, u32 *helper, void **image, int *helper_w, int *helper_h, const u8 *rgba, int w, int h)
 {
     enum {
@@ -8886,9 +8955,10 @@ static bool external_upload(u32 external, u32 *helper, void **image, int *helper
     i32 was_2d = 0, was_external = 0, was_buffer = 0, was_row = 0, was_skip_rows = 0, was_skip_pixels = 0, was_alignment = 4;
     bool ok = true;
     int kinds;
+    u8 *big;
     if (!get || !gen || !bind || !param || !storei || !tex_image || !sub_image || !create_image || !target || !current || !rgba || w <= 0 || h <= 0) return false;
-    /* (What the app's own calls left to be asked for goes first, as Android's GLConsumer has it: it is not this frame's.) */
-    if (error) for (kinds = 0; kinds < 16 && error(); kinds++) { }
+    if ((big = external_widened(rgba, &w, &h)) != NULL) rgba = big;
+    errors_gone();
     kinds = unpack_kinds();
     get(BINDING_2D, &was_2d);
     if (kinds > 1) get(UNPACK_BUFFER_BINDING, &was_buffer);
@@ -8950,6 +9020,7 @@ static bool external_upload(u32 external, u32 *helper, void **image, int *helper
     }
     storei(UNPACK_ALIGNMENT, was_alignment);
     if (was_buffer && bind_buffer) bind_buffer(UNPACK_BUFFER, (u32)was_buffer);
+    free(big);
     return ok;
 }
 
@@ -8972,6 +9043,53 @@ bool mg_egl_external_upload_flushed(u32 external, u32 *helper, void **image, int
     if (flush) flush();
     turn_end();
     return ok;
+}
+
+int mg_egl_current_which(void)
+{
+    typedef EGLDisplay (*fn_current_display)(void);
+    fn_current_display current_display = A(fn_current_display, "eglGetCurrentDisplay");
+    return which_display(current_display ? current_display() : NULL);
+}
+
+bool mg_egl_pictures_shared(void) { return !g_no_shared_pictures && !g_provider && !mg_egl_is_mesa(); }
+
+bool mg_egl_external_picture(u32 external, mg_ahb *b)
+{
+    enum { TEXTURE_EXTERNAL = 0x8D65, BINDING_EXTERNAL = 0x8D67 };
+    typedef void (*fn_get_integerv)(u32, i32 *);
+    typedef void (*fn_bind)(u32, u32);
+    typedef void (*fn_target)(u32, void *);
+    typedef EGLDisplay (*fn_current_display)(void);
+    typedef u32 (*fn_error)(void);
+    fn_current_display current_display = A(fn_current_display, "eglGetCurrentDisplay");
+    fn_get_integerv get = A(fn_get_integerv, "glGetIntegerv");
+    fn_bind bind = A(fn_bind, "glBindTexture");
+    fn_target target = A(fn_target, "glEGLImageTargetTexture2DOES");
+    fn_error error = A(fn_error, "glGetError");
+    fn_gl_void flush = A(fn_gl_void, "glFlush");
+    EGLDisplay d;
+    void *image;
+    i32 was = 0;
+    u32 e = 0;
+    if (!external || !b || !get || !bind || !target) return false;
+    turn_begin();
+    d = current_display && current_display() ? current_display() : g_display;
+    image = mg_egl_ahb_image(b, d);
+    if (image) {
+        errors_gone();
+        get(BINDING_EXTERNAL, &was);
+        bind(TEXTURE_EXTERNAL, external);
+        target(TEXTURE_EXTERNAL, image);
+        e = error ? error() : 0;
+        bind(TEXTURE_EXTERNAL, (u32)was);
+        /* (The texture has what the image is of, and holds it: the image itself has been of use.) */
+        g_eglDestroyImageKHR(d, image);
+        if (flush) flush();
+        if (e) mg_note_once("egl: putting a picture's buffer on an external texture gave OpenGL error 0x%x", (unsigned)e);
+    }
+    turn_end();
+    return image && !e;
 }
 
 void mg_egl_external_forget(u32 *helper, void **image)
@@ -9955,7 +10073,7 @@ static int vtf_attr_checks(const dc_gl *g, void (*say)(void *user, const char *l
                 int c;
                 for (c = 0; c < 3; c++)
                     if (px[l * 4 + c] + 2 < want[c] || px[l * 4 + c] > want[c] + 2) bad = true;
-                used += (size_t)snprintf(text + used, sizeof(text) - used, " %02x%02x%02x%02x", px[l * 4], px[l * 4 + 1], px[l * 4 + 2], px[l * 4 + 3]);
+                used += mg_put(text + used, sizeof(text) - used, " %02x%02x%02x%02x", px[l * 4], px[l * 4 + 1], px[l * 4 + 2], px[l * 4 + 3]);
             }
             if (e) bad = true;
             if (bad) wrong++;
@@ -10041,7 +10159,7 @@ static int vtf_lod_check(const dc_gl *g, void (*say)(void *user, const char *lin
             for (c = 0; c < 3; c++)
                 if (px4[c] + 2 < want[c] || px4[c] > want[c] + 2) bad = true;
         }
-        used += (size_t)snprintf(text + used, sizeof(text) - used, " %02x%02x%02x%02x", px4[0], px4[1], px4[2], px4[3]);
+        used += mg_put(text + used, sizeof(text) - used, " %02x%02x%02x%02x", px4[0], px4[1], px4[2], px4[3]);
     }
     {
         char line[700];
@@ -10347,9 +10465,9 @@ static int land_state(const dc_gl *g, void (*say)(void *user, const char *line),
         }
         used = (size_t)snprintf(line, sizeof(line), "gles-landscape-state-depth-%s: no depth test, the depth by LOD:", way ? "frag" : "vs");
         for (lod = 0; lod < 4; lod++)
-            used += (size_t)snprintf(line + used, sizeof(line) - used, " LOD %d %.1f%% of the picture, depth %.5f to %.5f (mean %.5f), at 0 %.0f;", lod,
-                                     count[lod] * 100.0 / ((double)W * H), count[lod] ? lo[lod] : 0.0, count[lod] ? hi[lod] : 0.0,
-                                     count[lod] ? sum[lod] / count[lod] : 0.0, zero[lod]);
+            used += mg_put(line + used, sizeof(line) - used, " LOD %d %.1f%% of the picture, depth %.5f to %.5f (mean %.5f), at 0 %.0f;", lod,
+                           count[lod] * 100.0 / ((double)W * H), count[lod] ? lo[lod] : 0.0, count[lod] ? hi[lod] : 0.0,
+                           count[lod] ? sum[lod] / count[lod] : 0.0, zero[lod]);
         snprintf(line + used, sizeof(line) - used, " glGetError 0x%x", (unsigned)g->GetError());
         say(user, line);
     }

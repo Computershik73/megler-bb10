@@ -128,6 +128,7 @@ static const char *const k_folders[][2] = {
     { "Music", "/accounts/1000/shared/music" },        { "Pictures", "/accounts/1000/shared/photos" },
     { "Movies", "/accounts/1000/shared/videos" },      { "DCIM", "/accounts/1000/shared/camera" },
     { "Books", "/accounts/1000/shared/books" },        { "Podcasts", "/accounts/1000/shared/voice" },
+    { "SD Card", "/accounts/1000/removable/sdcard" },
 };
 
 QVariantList Library::folders(const QString &package) const

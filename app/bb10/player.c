@@ -513,77 +513,16 @@ static void heap_said(void)
     at = now;
 }
 
-/* An ASCII character as Android's key code and meta state (KeyEvent.META_SHIFT_ON), for "type" lines of the tap flag. */
-static int type_key(char c, int *meta)
-{
-    *meta = 0;
-    if (c >= 'a' && c <= 'z') return 29 + (c - 'a');
-    if (c >= 'A' && c <= 'Z') { *meta = 1; return 29 + (c - 'A'); }
-    if (c >= '0' && c <= '9') return 7 + (c - '0');
-    switch (c) {
-    case ' ': return 62;
-    case '\n': return 66;
-    case '.': return 56;
-    case ',': return 55;
-    case '-': return 69;
-    case '_': *meta = 1; return 69;
-    case '/': return 76;
-    case ':': *meta = 1; return 74;
-    case ';': return 74;
-    case '?': *meta = 1; return 76;
-    case '!': *meta = 1; return 18;
-    case '@': *meta = 1; return 77;
-    case '#': *meta = 1; return 18;
-    case '\'': return 75;
-    case '"': *meta = 1; return 75;
-    case '+': return 81;
-    case '=': return 70;
-    case '(': *meta = 1; return 16;
-    case ')': *meta = 1; return 7;
-    case '&': *meta = 1; return 14;
-    case '%': *meta = 1; return 12;
-    case '$': *meta = 1; return 11;
-    case '*': *meta = 1; return 17;
-    default: return 0;
-    }
-}
-
-/* Taps asked for in <data>/flags/tap ("x y" a line, in the surface's pixels), each down and up 80 ms apart; "type <text>"
-   types ASCII through Android's key codes, "key <code>" presses one key. */
+/* Taps asked for in <data>/flags/tap ("x y" a line, in the surface's pixels), each down and up 80 ms apart. */
 static void flag_taps(void)
 {
-    char path[1100], line[256];
+    char path[1100], line[128];
     FILE *f;
     snprintf(path, sizeof(path), "%s/flags/tap", g_player.data_dir);
     f = fopen(path, "r");
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
         float x, y;
-        if (!strncmp(line, "type ", 5)) {
-            const char *p = line + 5;
-            size_t n = strlen(p);
-            while (n && (p[n - 1] == '\n' || p[n - 1] == '\r')) n--;
-            player_log("flag: type %.*s", (int)n, p);
-            for (; n; p++, n--) {
-                int meta = 0, code = type_key(*p, &meta);
-                if (!code) continue;
-                megler_key_meta(code, true, meta);
-                usleep(30000);
-                megler_key_meta(code, false, meta);
-                usleep(30000);
-            }
-            usleep(200000);
-            continue;
-        }
-        if (!strncmp(line, "key ", 4)) {
-            int code = atoi(line + 4);
-            player_log("flag: key %d", code);
-            megler_key(code, true);
-            usleep(60000);
-            megler_key(code, false);
-            usleep(200000);
-            continue;
-        }
         if (sscanf(line, "%f %f", &x, &y) != 2) {
             float x1, y1, x2, y2;
             int ms, steps, k;
@@ -1020,6 +959,21 @@ static int compile_main(megler_run_config *run, const char *package, const char 
     return g_compile_result == MEGLER_COMPILED || g_compile_result == MEGLER_COMPILED_ALREADY ? 0 : g_compile_result == MEGLER_COMPILE_NONE ? 4 : 1;
 }
 
+/*
+ * The keys of a Classic's belt, which BlackBerry 10.3.1 brought: Back is Android's, Send and End stay the phone's. It waits for the answer. The calls are asked for by name, for an older
+ * system has none, and the player is to start there too.
+ */
+static bool belt_back(bps_event_t *ev)
+{
+    int (*key_of)(bps_event_t *) = (int (*)(bps_event_t *))dlsym(RTLD_DEFAULT, "navigator_event_get_syskey_key");
+    const char *(*id_of)(bps_event_t *) = (const char *(*)(bps_event_t *))dlsym(RTLD_DEFAULT, "navigator_event_get_syskey_id");
+    int (*answer)(const char *, bool) = (int (*)(const char *, bool))dlsym(RTLD_DEFAULT, "navigator_syskey_press_response");
+    const char *id = id_of ? id_of(ev) : NULL;
+    const bool back = key_of && key_of(ev) == NAVIGATOR_SYSKEY_BACK;
+    if (id && answer) answer(id, back);
+    return back;
+}
+
 int main(int argc, char **argv)
 {
     static megler_config cfg;
@@ -1275,14 +1229,14 @@ int main(int argc, char **argv)
             quit = 1;
             continue;
         }
-        /* (Asked every turn, not only when no event comes: an app that reads the sensors has an event every few tens of
-           milliseconds and the wait for one never times out.) */
-        flag_taps();
-        player_turn_flag();
-        heap_said();
-        player_window_flags();
         if (bps_get_event(&ev, 200) != BPS_SUCCESS) continue;
-        if (!ev) continue;
+        if (!ev) {
+            flag_taps();
+            player_turn_flag();
+            heap_said();
+            player_window_flags();
+            continue;
+        }
         if (g_wake_domain > 0 && bps_event_get_domain(ev) == g_wake_domain) {
             __sync_lock_release(&g_waking);          /* (before the loop's turn takes what was asked: what comes after wakes it again) */
             continue;
@@ -1324,31 +1278,8 @@ int main(int argc, char **argv)
                 player_log_flush();                     /* (the navigator waits a moment, and no longer) */
                 megler_stop();
                 quit = 1;
-            } else if (code == NAVIGATOR_SYSKEY_PRESS) {
-                /* The Classic's Back belt key (10.3.1): a system key, not a keysym (the End key is one too, and the
-                   navigator goes home for it). The navigator waits a moment for the app's answer and then goes home by
-                   itself, so the answer is given at once (the app will handle it); the app's Back is asked after, and
-                   if the app goes to the back the navigator is told again. */
-                int key = navigator_event_get_syskey_key(ev);
-                const char *id = navigator_event_get_syskey_id(ev);
-                char idcopy[64];
-                idcopy[0] = 0;
-                if (id) { strncpy(idcopy, id, sizeof(idcopy) - 1); idcopy[sizeof(idcopy) - 1] = 0; }
-                player_log("navigator: syskey %d (id %s)", key, id ? id : "?");
-                if (key == NAVIGATOR_SYSKEY_BACK) {
-                    if (id) navigator_syskey_press_response(id, true);
-                    if (player_keyboard_back()) {
-                        player_log("navigator: back key closed the keyboard");
-                    } else {
-                        int r = megler_back(500, 3000);
-                        player_log("navigator: back key (%d)", r);
-                        if (r == MEGLER_BACK_LEAVE && idcopy[0]) navigator_syskey_press_response(idcopy, false);
-                    }
-                } else if (id) {
-                    navigator_syskey_press_response(id, false);
-                }
-            } else if (code == NAVIGATOR_SWIPE_DOWN || code == NAVIGATOR_BACK) {
-                /* BB10 has no Back key: the swipe down from the top edge is it here (the keyboard's while it is up). */
+            } else if (code == NAVIGATOR_SWIPE_DOWN || code == NAVIGATOR_BACK || (code == NAVIGATOR_SYSKEY_PRESS && belt_back(ev))) {
+                /* BB10 has no Back key, but for a Classic's: the swipe down from the top edge is it here (the keyboard's while it is up). */
                 if (!player_keyboard_back()) {
                     int r = megler_back(500, 3000);
                     player_log("navigator: back (%d)", r);
@@ -1359,6 +1290,10 @@ int main(int argc, char **argv)
             } else if (code == NAVIGATOR_DEVICE_LOCK_STATE) {
                 g_locked = navigator_event_get_device_lock_state(ev) != NAVIGATOR_DEVICE_LOCK_STATE_UNLOCKED;
                 win_shown();
+            } else if (code == NAVIGATOR_LOW_MEMORY) {
+                /* (The app itself is told by the core, which looks at the same twice a second: mg_mem_room.) */
+                player_log("navigator: the phone is short of memory (%d)", navigator_event_get_severity(ev));
+                player_gpu_trim();
             } else if (code == NAVIGATOR_APP_STATE) {
                 /* The scheduler's partitions: an app without run_when_backgrounded is stopped behind others (a frozen
                  * process, as Windows' suspended app): what it holds is let go first, and taken back as it runs again. */
@@ -1372,8 +1307,6 @@ int main(int argc, char **argv)
                     megler_resume_databases();
                     g_settled = 0;
                 }
-            } else {
-                player_log("navigator: event %d", code);
             }
         }
     }
