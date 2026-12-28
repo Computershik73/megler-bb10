@@ -1326,23 +1326,27 @@ int main(int argc, char **argv)
                 quit = 1;
             } else if (code == NAVIGATOR_SYSKEY_PRESS) {
                 /* The Classic's Back belt key (10.3.1): a system key, not a keysym (the End key is one too, and the
-                   navigator goes home for it). The app says whether it took it; one that went to the back leaves the key
-                   to the navigator, which goes home. */
+                   navigator goes home for it). The navigator waits a moment for the app's answer and then goes home by
+                   itself, so the answer is given at once (the app will handle it); the app's Back is asked after, and
+                   if the app goes to the back the navigator is told again. */
                 int key = navigator_event_get_syskey_key(ev);
                 const char *id = navigator_event_get_syskey_id(ev);
-                int taken = 0;
+                char idcopy[64];
+                idcopy[0] = 0;
+                if (id) { strncpy(idcopy, id, sizeof(idcopy) - 1); idcopy[sizeof(idcopy) - 1] = 0; }
                 player_log("navigator: syskey %d (id %s)", key, id ? id : "?");
                 if (key == NAVIGATOR_SYSKEY_BACK) {
+                    if (id) navigator_syskey_press_response(id, true);
                     if (player_keyboard_back()) {
-                        taken = 1;
                         player_log("navigator: back key closed the keyboard");
                     } else {
                         int r = megler_back(500, 3000);
                         player_log("navigator: back key (%d)", r);
-                        taken = r != MEGLER_BACK_LEAVE;
+                        if (r == MEGLER_BACK_LEAVE && idcopy[0]) navigator_syskey_press_response(idcopy, false);
                     }
+                } else if (id) {
+                    navigator_syskey_press_response(id, false);
                 }
-                if (id) navigator_syskey_press_response(id, taken != 0);
             } else if (code == NAVIGATOR_SWIPE_DOWN || code == NAVIGATOR_BACK) {
                 /* BB10 has no Back key: the swipe down from the top edge is it here (the keyboard's while it is up). */
                 if (!player_keyboard_back()) {
