@@ -1021,3 +1021,16 @@ What the fork found and 0.1.0.50 and 51 had mended in other ways: a camera's pre
 (the sound's own thread, `audio.c`). Each app's BAR has a player of its own: one built anew reaches an app only as its BAR is made again, which the library does after an update of itself.
 
 **Open there:** the trackpad's steps in a list and in a text; the torch and Spotify with this player; TextNow's calls, whose network said it had no name server.
+
+## On the BlackBerry Classic (Q20), 2026-12-28: a key in a WebView, and the keyboard after 0.1.0.52
+
+The merge of 0.1.0.51 (upstream's b9a9222ae, 0.1.0.52) brought the BlackBerry Classic's keys, trackpad and Back key back, refined: `player_key_norm` only on phones with keys of their own (`deviceinfo`), the trackpad told apart from a gamepad by its nameless joystick device, the media keys left to BB10's own player where it plays, the Back belt key closing the keyboard first.
+
+What was still missing on the BlackBerry Classic (SQC100-4, 10.3.3.3216):
+
+- **A key in a WebView ended the app.** Brochure's log at its first Back key: `WebView.dispatchKeyEvent` -> `ContentUiEventHandler.dispatchKeyEvent` -> `GamepadList` -> `GamepadDevice.<init>` -> `InputDevice.getVibratorManager().getVibratorIds()` -> `NullPointerException` in native code -> `FATAL: Uncaught Java exception in native code` (libwebviewchromium.so). The framework's `android.view.InputDevice.getVibratorManager()` returned null; it now returns a `VibratorManager` (`core/framework/src/android/view/InputDevice.java`), as Android's does. Any key typed into a WebView would have done it, not only Back.
+- **The WebView's V8 flags** can be tried without a build: `<data>/flags/webview-js-flags` (one line) is appended to Chromium's `js-flags` (`core/framework-overlay/megler/WebViewFlags.java`).
+- **The Q20 Hardware Test app** (`org.bb2droid.hwtest`) installed on the BlackBerry Classic from the library's inbox and home flags; its Keyboard screen draws the BlackBerry Classic's keys and lights each one it sees.
+
+**To be tried on the BlackBerry Classic:** the new framework and player (built and deployed to the phone, not yet run on it: the phone was stuck at the boot logo): the Hardware Test app's Keyboard screen with every key, the trackpad and its press, the Back key in Brochure (a page with history goes back; the first page goes home) and in the Hardware Test app (Back twice leaves), and the volume, mute and power keys.
+
