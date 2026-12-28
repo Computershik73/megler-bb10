@@ -39,6 +39,7 @@ void player_once(player_once_t *o, void (*fn)(void));
 
 /* The main loop woken from any thread: what was just asked of it (the player_*_apply) is done now, not with its next turn. */
 void player_wake(void);
+void player_put_away(void);                  /* the app's window behind the others, as the phone's own apps put away theirs; any thread */
 
 /* egl.c: the core's EGL and OpenGL ES, BB10's own but for the ANGLE calls it makes of a shell (mg_egl_set_provider). */
 void *player_egl_resolve(const char *name);
