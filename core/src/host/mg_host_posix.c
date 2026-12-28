@@ -8013,7 +8013,7 @@ static int prefix_of(const struct sockaddr *mask, int family)
 
 #if defined(__QNXNTO__)
 /*
- * BlackBerry 10 has no /etc/resolv.conf: its networking service keeps each interface's name servers in a PPS object,
+ * BlackBerry 10's networking service keeps each interface's name servers in a PPS object besides,
  * /pps/services/networking/interfaces/<interface> ("connected:b:true", "nameservers:json:[\"192.168.0.254\"]"). The
  * connected interfaces' first, then any other's that has name servers; each address once.
  */
@@ -8101,7 +8101,8 @@ int mg_net_dns_servers(char (*out)[48], int max)
         }
         named = false;
     }
-    return n;
+    /* (None there: the networking service's word of them, interface by interface.) */
+    return n ? n : qnx_dns_servers(out, max);
 }
 #else
 int mg_net_dns_servers(char (*out)[48], int max)
@@ -8112,10 +8113,6 @@ int mg_net_dns_servers(char (*out)[48], int max)
 #if defined(MG_HOST_ANDROID)
     /* (A phone has none: its properties name them.) */
     if (!f) return mg_android_dns_servers(out, max);
-#endif
-#if defined(__QNXNTO__)
-    /* (BlackBerry 10 has none either: its networking PPS names them.) */
-    if (!f) return qnx_dns_servers(out, max);
 #endif
     if (!f) return 0;
     while (n < max && fgets(line, sizeof(line), f)) {

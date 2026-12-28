@@ -8,7 +8,7 @@
  */
 #include "player.h"
 
-#include <math.h>
+#include <bps/deviceinfo.h>
 #include <screen/screen.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,19 +23,31 @@ static int meta_of(int mods)
            (mods & KEYMOD_NUM_LOCK ? 0x200000 : 0);
 }
 
+/* Whether the phone has keys of its own: a Q10, a Q5, a Passport, a Classic. */
+static bool phone_has_keys(void)
+{
+    static int has = -1;
+    if (has < 0) {
+        deviceinfo_details_t *d = NULL;
+        has = 0;
+        if (deviceinfo_get_details(&d) == BPS_SUCCESS) {
+            has = deviceinfo_details_get_keyboard(d) == DEVICEINFO_KEYBOARD_PRESENT;
+            deviceinfo_free_details(&d);
+        }
+    }
+    return has > 0;
+}
+
 /*
- * A key's symbol as the phone sends it: on the Q10 some special keys arrive cut to their low byte (Shift 0xF0E1 -> 0xE1,
- * Alt 0xF0E9 -> 0xE9, Sym 0xF0D3 -> 0xD3, Delete 0xF0FF -> 0xFF). A real character from the symbol layer has its own cap;
- * a special key's cap is 0 or the same byte (bb10-pitfalls).
+ * A key's symbol, whole: a Q10 tells of some keys that are no text by their low byte alone (Shift 0xE1 for 0xF0E1, Alt 0xE9, Sym 0xD3, Delete 0xFF), with the same on the cap, or
+ * nothing. A letter of that number (0xE9) has a cap of its own there; on a phone without keys, whose keyboards are the one on the screen and a Bluetooth one, it is always a letter.
  */
 int player_key_norm(int sym, int cap)
 {
-    if (sym >= 0x80 && sym < 0x100 && (cap == 0 || cap == sym)) {
+    if (sym >= 0x80 && sym < 0x100 && (cap == 0 || cap == sym) && phone_has_keys())
         switch (sym) {
-        case 0xE1: case 0xE2: case 0xE3: case 0xE4: case 0xE9: case 0xEA: case 0xD3: case 0xFF:
-            return 0xF000 + sym;
+        case 0xE1: case 0xE2: case 0xE3: case 0xE4: case 0xE9: case 0xEA: case 0xD3: case 0xFF: return 0xF000 + sym;
         }
-    }
     return sym;
 }
 
@@ -50,16 +62,15 @@ static int android_key(int cap)
         { KEYCODE_LEFT_SHIFT, 59 }, { KEYCODE_RIGHT_SHIFT, 60 }, { KEYCODE_LEFT_ALT, 57 }, { KEYCODE_RIGHT_ALT, 58 }, { KEYCODE_LEFT_CTRL, 113 }, { KEYCODE_RIGHT_CTRL, 114 },
         { KEYCODE_CAPS_LOCK, 115 }, { KEYCODE_F1, 131 }, { KEYCODE_F2, 132 }, { KEYCODE_F3, 133 }, { KEYCODE_F4, 134 }, { KEYCODE_F5, 135 }, { KEYCODE_F6, 136 }, { KEYCODE_F7, 137 },
         { KEYCODE_F8, 138 }, { KEYCODE_F9, 139 }, { KEYCODE_F10, 140 }, { KEYCODE_F11, 141 }, { KEYCODE_F12, 142 },
-        /* The Classic's BlackBerry-logo (Menu) belt key and the SYM key (0xF0D3, which BB10's keycodes.h has no name for):
-           Screen keyboard events, not navigator syskeys. */
+        /* A Classic's BlackBerry key, which is the menu's, and Sym (0xF0D3: BB10 has no name for it). */
         { KEYCODE_MENU, 82 }, { 0xF0D3, 63 },
-        /* BlackBerry's action keys (the stock browser's AC_* codes): back, forward, refresh, find, bookmarks. */
-        { 0xF232, 4 }, { 0xF233, 125 }, { 0xF235, 285 }, { 0xF22E, 84 }, { 0xF238, 174 },
-        /* BlackBerry's consumer keys (sys/keycodes.h KEYCODE_CONSUMER_KEYS = 0xF200): the Classic's volume and mute keys,
-           the power key, and the media keys a headset or a keyboard sends. */
-        { KEYCODE_VOLUME_UP, 24 }, { KEYCODE_VOLUME_DOWN, 25 }, { KEYCODE_MUTE, 164 }, { KEYCODE_POWER, 26 }, { KEYCODE_SLEEP, 223 },
-        { KEYCODE_PLAY, 126 }, { KEYCODE_PLAY_PAUSE, 85 }, { KEYCODE_STOP, 86 }, { KEYCODE_SCAN_NEXT, 87 }, { KEYCODE_SCAN_PREVIOUS, 88 },
-        { KEYCODE_RECORD, 130 }, { KEYCODE_MENU_VALUE_INCREASE, 24 }, { KEYCODE_MENU_VALUE_DECREASE, 25 },
+        /* A browser's: back, forward, load again, find, bookmarks. */
+        { KEYCODE_AC_BACK, 4 }, { KEYCODE_AC_FORWARD, 125 }, { KEYCODE_AC_REFRESH, 285 }, { KEYCODE_AC_FIND, 84 }, { KEYCODE_AC_BOOKMARKS, 174 },
+        /* The phone's own at its side, which BB10 goes by itself too. (Its power key no app of Android's is ever told of.) */
+        { KEYCODE_VOLUME_UP, 24 }, { KEYCODE_VOLUME_DOWN, 25 }, { KEYCODE_MENU_VALUE_INCREASE, 24 }, { KEYCODE_MENU_VALUE_DECREASE, 25 }, { KEYCODE_MUTE, 164 },
+        /* A keyboard's for what plays (media_key). */
+        { KEYCODE_PLAY, 126 }, { KEYCODE_PLAY_PAUSE, 85 }, { KEYCODE_STOP, 86 }, { KEYCODE_SCAN_NEXT, 87 }, { KEYCODE_SCAN_PREVIOUS, 88 }, { KEYCODE_REWIND, 89 },
+        { KEYCODE_FAST_FORWARD, 90 }, { KEYCODE_RECORD, 130 }, { KEYCODE_CONSUMER_KEYS + 0x11, 127 },
     };
     size_t i;
     if (cap >= 'a' && cap <= 'z') return 29 + cap - 'a';
@@ -69,10 +80,14 @@ static int android_key(int cap)
     return 0;
 }
 
+/* Android's keys for what plays: play, pause, stop, next, previous, back and on, record. */
+static bool media_key(int key) { return key == 126 || key == 127 || (key >= 85 && key <= 90) || key == 130; }
+
 /* A key as a key, not text: false when Android has none for it. */
 bool player_input_key(screen_event_t sev)
 {
     static bool said;
+    static int told;
     int flags = 0, cap = 0, sym = 0, mods = 0, key;
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_FLAGS, &flags);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_CAP, &cap);
@@ -82,8 +97,14 @@ bool player_input_key(screen_event_t sev)
     cap = player_key_norm(cap, sym);
     key = android_key(flags & KEY_CAP_VALID ? cap : sym);
     if (!key && (flags & KEY_SYM_VALID)) key = android_key(sym);
-    player_log("key: android %d from sym 0x%x cap 0x%x flags 0x%x mods 0x%x", key, sym, cap, flags, mods);
+    /* (Of the keys that are no text, for phones nobody here has. A letter's is never in the log: it may be of a password.) */
+    if (sym >= 0xF000 && sym < 0xF900 && told < 40) {
+        told++;
+        player_log("input: the key 0x%x (cap 0x%x, flags 0x%x, with 0x%x): Android's %d", (unsigned)sym, (unsigned)cap, (unsigned)flags, (unsigned)mods, key);
+    }
     if (!key) return false;
+    /* (While the app is the phone's player BB10 brings it these by itself, nowplaying.c, whoever's they are: twice, and it plays on.) */
+    if (media_key(key) && player_nowplaying_has()) return true;
     if (!said) {
         said = true;
         megler_input_device(MEGLER_DEVICE_ID_KEYBOARD, MEGLER_DEVICE_KEYBOARD, true, "Keyboard", 0, 0);
@@ -147,6 +168,34 @@ static int pad_of(screen_device_t device)
     return slot;
 }
 
+/*
+ * A Classic's trackpad is a joystick to Screen, one without a name (below), which a controller has. Asked of each device once in a row: it has 130 events a second. Its maker and its product
+ * are said in the log alone: that the one seen had none is by a question for a number, and Screen has them as texts.
+ */
+static bool is_trackpad(screen_device_t device)
+{
+    static screen_device_t last;
+    static bool is;
+    char name[128] = "", vendor[64] = "", product[64] = "";
+    int kind = 0;
+    if (device == last) return is;
+    last = device;
+    is = false;
+    if (screen_get_device_property_iv(device, SCREEN_PROPERTY_TYPE, &kind) != 0 || kind != SCREEN_EVENT_JOYSTICK) return false;
+    screen_get_device_property_cv(device, SCREEN_PROPERTY_ID_STRING, (int)sizeof(name) - 1, name);
+    if (name[0]) return false;
+    screen_get_device_property_cv(device, SCREEN_PROPERTY_VENDOR, (int)sizeof(vendor) - 1, vendor);
+    screen_get_device_property_cv(device, SCREEN_PROPERTY_PRODUCT, (int)sizeof(product) - 1, product);
+    player_log("input: a joystick without a name, the phone's trackpad (its maker \"%s\", its product \"%s\")", vendor, product);
+    return is = true;
+}
+
+static bool is_pad(screen_device_t device)
+{
+    int kind = 0;
+    return screen_get_device_property_iv(device, SCREEN_PROPERTY_TYPE, &kind) == 0 && (kind == SCREEN_EVENT_GAMEPAD || kind == SCREEN_EVENT_JOYSTICK) && !is_trackpad(device);
+}
+
 static float stick(int v) { return v <= -127 ? -1.0f : v >= 127 ? 1.0f : v > -8 && v < 8 ? 0.0f : (float)v / 127.0f; }
 
 static void pad_event(screen_event_t sev, int type)
@@ -166,7 +215,6 @@ static void pad_event(screen_event_t sev, int type)
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG0, left);
     if (type == SCREEN_EVENT_GAMEPAD) screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG1, right);
     changed = buttons ^ g_pads[slot].buttons;
-    if (changed) player_log("input: gamepad %d buttons 0x%x -> 0x%x", slot + 1, g_pads[slot].buttons, buttons);
     g_pads[slot].buttons = buttons;
     for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (changed & keys[i].button) megler_device_key(MEGLER_DEVICE_ID_GAMEPADS + slot, keys[i].key, (buttons & keys[i].button) != 0, 0);
@@ -179,9 +227,6 @@ static void pad_event(screen_event_t sev, int type)
     axes[MEGLER_AXIS_HAT_X] = (float)(!!(buttons & SCREEN_DPAD_RIGHT_GAME_BUTTON) - !!(buttons & SCREEN_DPAD_LEFT_GAME_BUTTON));
     axes[MEGLER_AXIS_HAT_Y] = (float)(!!(buttons & SCREEN_DPAD_DOWN_GAME_BUTTON) - !!(buttons & SCREEN_DPAD_UP_GAME_BUTTON));
     if (memcmp(axes, g_pads[slot].axes, sizeof(axes)) != 0) {
-        static int said;
-        if (said < 20 || said % 100 == 0) player_log("input: gamepad %d axes %d %d %d %d (type %d)", slot + 1, left[0], left[1], right[0], right[1], type);
-        said++;
         memcpy(g_pads[slot].axes, axes, sizeof(axes));
         megler_gamepad_axes(MEGLER_DEVICE_ID_GAMEPADS + slot, axes);
     }
@@ -190,11 +235,11 @@ static void pad_event(screen_event_t sev, int type)
 static void device_event(screen_event_t sev)
 {
     screen_device_t device = NULL;
-    int there = 1, kind = 0, i;
+    int there = 1, i;
     if (screen_get_event_property_pv(sev, SCREEN_PROPERTY_DEVICE, (void **)&device) != 0 || !device) return;
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_ATTACHED, &there);
     if (there) {
-        if (screen_get_device_property_iv(device, SCREEN_PROPERTY_TYPE, &kind) == 0 && kind == SCREEN_EVENT_GAMEPAD) pad_of(device);
+        if (is_pad(device)) pad_of(device);
         return;
     }
     for (i = 0; i < PADS; i++)
@@ -208,103 +253,23 @@ static void device_event(screen_event_t sev)
 /* An app lists the controllers as it starts: those there are, before their first event. */
 void player_input_begin(void)
 {
-    int n = 0, i, kind;
+    int n = 0, i;
     screen_device_t devices[32];
     if (screen_get_context_property_iv(g_player.ctx, SCREEN_PROPERTY_DEVICE_COUNT, &n) != 0 || n <= 0 || n > 32) return;
     if (screen_get_context_property_pv(g_player.ctx, SCREEN_PROPERTY_DEVICES, (void **)devices) != 0) return;
     for (i = 0; i < n; i++)
-        if (screen_get_device_property_iv(devices[i], SCREEN_PROPERTY_TYPE, &kind) == 0 && kind == SCREEN_EVENT_GAMEPAD) pad_of(devices[i]);
+        if (is_pad(devices[i])) pad_of(devices[i]);
 }
 
 /* ------------------------------------------------------------------------------------------------------- a trackpad */
 
 /*
- * The Classic's optical trackpad is a joystick device to Screen (type 15, no name): its movement is the event's relative
- * displacement (SCREEN_PROPERTY_DISPLACEMENT, a pair of ints) and its press is SCREEN_A_GAME_BUTTON. To an Android app it is
- * the D-pad: the movement goes through BlackBerry 10's own trackpad-to-pointer conversion (libtrackpad_converter.so.1,
- * TrackpadAlgoChange, its default filter mask 1 and sensitivity 70) and every pixel it moves the pointer is a DPAD_* key;
- * the press is DPAD_CENTER.
+ * A Classic's, by Alex Nguyen's measuring on one: a joystick of no name whose events say how far a finger went over it since the last one (SCREEN_PROPERTY_DISPLACEMENT; its sticks stay at
+ * nothing), 2 to 7 counts each and 130 a second as a finger walks, and whether it is pressed (the button A). To Android it is a phone's own arrow keys (KEYCODE_DPAD_*), one for each 60
+ * counts, some ten a second, or for 30 where the finger goes fast; its press is the middle one's (KEYCODE_DPAD_CENTER), and in a text field the arrows are the cursor's.
  */
-#define TRACK_SENS 70
-static const int g_track_div[11] = { 6644, 6040, 5436, 4832, 4228, 3624, 3020, 2416, 1812, 1208, 604 };
-static int g_track_acc[2], g_track_filt[2], g_track_buttons, g_track_speed = 32768;
-static long long g_track_last;
-
-static int track_abs(int v) { return v < 0 ? -v : v; }
-
-static void trackpad_event(screen_event_t sev)
-{
-    static bool said;
-    int disp[2] = { 0, 0 }, buttons = 0, changed, i, dt, s17, scaled[2], out[2] = { 0, 0 }, first;
-    long long ts = 0;
-    float alpha, v;
-    screen_get_event_property_iv(sev, SCREEN_PROPERTY_DISPLACEMENT, disp);
-    screen_get_event_property_iv(sev, SCREEN_PROPERTY_BUTTONS, &buttons);
-    screen_get_event_property_llv(sev, SCREEN_PROPERTY_TIMESTAMP, &ts);
-    if (!said) {
-        said = true;
-        megler_input_device(MEGLER_DEVICE_ID_KEYBOARD, MEGLER_DEVICE_KEYBOARD, true, "Trackpad", 0, 0);
-        player_log("input: the trackpad (a joystick device)");
-    }
-    dt = g_track_last ? (int)((ts - g_track_last) / 1000000) : 0;
-    first = g_track_last == 0;
-    g_track_last = ts;
-    if (dt < 4) dt = 4;
-    if (first || dt > ((g_track_speed * 1000 - 1000) >> 15)) {
-        g_track_acc[0] = g_track_acc[1] = g_track_filt[0] = g_track_filt[1] = 0;
-        g_track_speed = 32768;
-        alpha = 0.0f;
-    } else {
-        alpha = expf(-0.6931f * (float)((dt << 15) / 1000 + 1) / 655.0f);
-    }
-    s17 = (dt << 15) / 1000 + 1;
-    for (i = 0; i < 2; i++) {
-        scaled[i] = (int)((float)disp[i] * 25400.0f / 420.0f);
-        v = (float)scaled[i] * 256.0f / (float)s17;
-        g_track_filt[i] = (int)((float)g_track_filt[i] * alpha + v * (1.0f - alpha));
-    }
-    if (track_abs(g_track_filt[0]) + track_abs(g_track_filt[1]) >= 201) g_track_speed = 5120;
-    for (i = 0; i < 2; i++) {
-        int accel, sl, div = g_track_div[TRACK_SENS / 10];
-        if (scaled[i] * g_track_acc[i] < 0) g_track_acc[i] = 0;
-        if (track_abs(g_track_filt[i]) >= 750) {
-            double x = (double)(float)track_abs(scaled[i]);
-            double a = x * 5e-6 * x * x + x * -0.0061455 * x * x + x * 5.33811 - 1051.0;
-            if (a < 0.0) a = 0.0;
-            accel = (int)a;
-            if (scaled[i] < 0) accel = -accel;
-        } else {
-            accel = (int)(0.9 * (double)(float)scaled[i]);
-        }
-        sl = accel + g_track_acc[i];
-        g_track_acc[i] = sl;
-        out[i] = sl / div;
-        if (out[i] > 35) out[i] = 35;
-        else if (out[i] < -35) out[i] = -35;
-        g_track_acc[i] = sl - out[i] * div;
-    }
-    for (i = 0; i < track_abs(out[0]); i++) {
-        int key = out[0] > 0 ? 22 : 21;
-        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, key, true, 0);
-        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, key, false, 0);
-    }
-    for (i = 0; i < track_abs(out[1]); i++) {
-        int key = out[1] > 0 ? 20 : 19;
-        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, key, true, 0);
-        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, key, false, 0);
-    }
-    changed = buttons ^ g_track_buttons;
-    if (changed) {
-        g_track_buttons = buttons;
-        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 23, (buttons & SCREEN_A_GAME_BUTTON) != 0, 0);
-    }
-}
-
-/*
- * A trackpad of another phone's, which Screen tells of by SCREEN_EVENT_JOG: how far a finger went over it since the last event, and whether it is pressed. An arrow key for each step, as
- * Android has a phone's own (KEYCODE_DPAD_*), its press the middle one's (KEYCODE_DPAD_CENTER); in a text field the arrows are the cursor's.
- */
-#define TRACK_STEP 50
+#define TRACK_STEP 60
+#define TRACK_FAST 12                            /* counts of one event */
 
 static void track_arrows(int key, int n)
 {
@@ -320,22 +285,22 @@ static void track_event(screen_event_t sev)
 {
     static int x, y, told;
     static bool pressed;
-    int went[2] = { 0, 0 }, buttons = 0, count = 0, n;
+    int went[2] = { 0, 0 }, buttons = 0, step, n;
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_DISPLACEMENT, went);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_BUTTONS, &buttons);
     if (!told) megler_input_device(MEGLER_DEVICE_ID_KEYBOARD, MEGLER_DEVICE_KEYBOARD, true, "Keyboard", 0, 0);
-    if (told < 12) {
+    if (told < 4) {
         told++;
-        screen_get_event_property_iv(sev, SCREEN_PROPERTY_JOG_COUNT, &count);
-        player_log("input: a trackpad: went %d,%d, count %d, buttons %#x", went[0], went[1], count, (unsigned)buttons);
+        player_log("input: a trackpad: went %d,%d, buttons %#x", went[0], went[1], (unsigned)buttons);
     }
+    step = abs(went[0]) + abs(went[1]) >= TRACK_FAST ? TRACK_STEP / 2 : TRACK_STEP;
     x += went[0];
     y += went[1];
     /* (One way at a time, the one it went further.) */
     if (abs(x) >= abs(y)) {
-        if ((n = x / TRACK_STEP)) track_arrows(n > 0 ? 22 : 21, abs(n)), x -= n * TRACK_STEP, y = 0;
-    } else if ((n = y / TRACK_STEP)) {
-        track_arrows(n > 0 ? 20 : 19, abs(n)), y -= n * TRACK_STEP, x = 0;
+        if ((n = x / step)) track_arrows(n > 0 ? 22 : 21, abs(n)), x -= n * step, y = 0;
+    } else if ((n = y / step)) {
+        track_arrows(n > 0 ? 20 : 19, abs(n)), y -= n * step, x = 0;
     }
     if ((buttons != 0) != pressed) {
         pressed = !pressed;
@@ -347,17 +312,22 @@ static void track_event(screen_event_t sev)
 bool player_input_screen(screen_event_t sev, int type)
 {
     static unsigned known;
+    screen_device_t device = NULL;
     switch (type) {
     case SCREEN_EVENT_POINTER: mouse_event(sev); return true;
+    case SCREEN_EVENT_JOYSTICK:
+        if (screen_get_event_property_pv(sev, SCREEN_PROPERTY_DEVICE, (void **)&device) == 0 && device && is_trackpad(device)) {
+            track_event(sev);
+            return true;
+        }
+        /* fall through */
     case SCREEN_EVENT_GAMEPAD: pad_event(sev, type); return true;
-    case SCREEN_EVENT_JOYSTICK: trackpad_event(sev); return true;
     case SCREEN_EVENT_DEVICE: device_event(sev); return true;
-    case SCREEN_EVENT_JOG: track_event(sev); return true;
     default:
         /* (Of other phones than the one this was made on: what they send that nobody here takes is said once.) */
         if (type >= SCREEN_EVENT_JOG && type < 32 && !(known & (1u << type))) {
             known |= 1u << type;
-            if (type == SCREEN_EVENT_GESTURE || type == SCREEN_EVENT_INPUT_CONTROL) player_log("input: an event of the kind %d, which nothing is made of", type);
+            if (type == SCREEN_EVENT_JOG || type == SCREEN_EVENT_GESTURE || type == SCREEN_EVENT_INPUT_CONTROL) player_log("input: an event of the kind %d, which nothing is made of", type);
         }
         return false;
     }

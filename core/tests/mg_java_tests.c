@@ -1976,11 +1976,12 @@ static MEGLER_CB int system_permission(void *user, const char *group, bool ask)
     return state;
 }
 
-/* The phone's vibration (megler_system_host.vibrate), a line for each time it is asked (the data app's step "vibration"). */
-static MEGLER_CB int system_vibrate(void *user, int ms)
+/* The phone's vibration (megler_system_host.vibrate_at), a line for each time it is asked (the data app's step "vibration"). */
+static MEGLER_CB int system_vibrate_at(void *user, int ms, int strength)
 {
     (void)user;
-    if (ms >= 0) mg_info("shell: vibrate %d", ms);
+    if (ms >= 0 && strength > 0) mg_info("shell: vibrate %d at %d", ms, strength);
+    else if (ms >= 0) mg_info("shell: vibrate %d", ms);
     return 1;
 }
 
@@ -2496,7 +2497,7 @@ static bool start(const char *apk, const char *android_root)
     cfg.system.permission = system_permission;
     cfg.system.adb_key = system_adb_key;
     cfg.system.background_app = system_background;
-    cfg.system.vibrate = system_vibrate;
+    cfg.system.vibrate_at = system_vibrate_at;
     cfg.system.pointer = system_pointer;
     /* The phone's picker and camera, answered by the test for the pickers app and the WebView's file input (system_pick); any
        other app has none here. */
@@ -6693,7 +6694,7 @@ static int run_data(void)
                                             Network & internet). */
                                          "wifi-network-sticky",
                                          /* And a sound's title, "None" and "Default (None)" (Settings' Sound). */
-                                         "ringtone-title",
+                                         "ringtone-title", "default-sounds",
                                          /* And the permission controller's screens opening nothing instead of throwing (Settings'
                                             "App permissions"). */
                                          "permission-screens",
@@ -6876,9 +6877,9 @@ static int run_data(void)
         expect_line(text, &at, 60);
     }
     /* What the step "vibration" had the phone's motor do, in order: a buzz; a pattern's two; a call's again and again, and off; one called off by another that
-       begins with a pause; a long press. */
+       begins with a pause; a long press; and as strongly as asked, a pattern's two and half a click. */
     {
-        static const char *const buzzes[] = { "50", "61", "82", "33", "33", "33", "0", "4000", "0", "71", "30" };
+        static const char *const buzzes[] = { "50", "61", "82", "33", "33", "33", "0", "4000", "0", "71", "30", "41 at 100", "43 at 255", "20 at 128" };
         int at = -1, k;
         for (k = 0; k < (int)MG_COUNT(buzzes); k++) {
             snprintf(text, sizeof(text), "shell: vibrate %s", buzzes[k]);
@@ -8322,7 +8323,7 @@ static bool camera_shown(const int r[4], const int want[4], int seconds)
  * known colours, numbered. The app checks what it is given -- the information, the parameters as Android keeps them, the
  * buffers in their order (a too-small one taken off and the frame given as null, as Android's JNI does), each frame's every
  * byte, the threads the callbacks come on (the opener's looper; the main one for an opener without), a slow preview callback
- * missing frames rather than queueing them, autofocus and its cancelling, the torch, stop and release -- and says how each
+ * missing frames rather than queueing them, autofocus and its cancelling, the torch, stop and release, Camera2's torch -- and says how each
  * step went. The test looks at the window while each preview runs: the back camera's picture in the SurfaceView turned 90
  * degrees (its orientation, as the app set the display's), the front camera's in the TextureView mirrored and then turned,
  * as Android shows a front camera; then it taps, and the app goes on. The TextureView is framed as VK mp3 mod frames its QR
@@ -8333,7 +8334,7 @@ static bool camera_shown(const int r[4], const int want[4], int seconds)
 static int run_camera(void)
 {
     static const char *const steps[] = { "permission", "features", "info", "open", "busy", "parameters", "orientation", "buffers" };
-    static const char *const after[] = { "preview", "autofocus", "torch", "callback", "one-shot", "stop", "release", "camera2" };
+    static const char *const after[] = { "preview", "autofocus", "torch", "callback", "one-shot", "stop", "release", "camera2", "flashlight" };
     /* Top left, top right, bottom left, bottom right: the back camera's quarters turned 90 degrees; the front's mirrored, then turned 90. */
     static const int back[4] = { CQ_B, CQ_R, CQ_W, CQ_G }, front[4] = { CQ_W, CQ_G, CQ_B, CQ_R };
     mg_camera_standin_counts k;

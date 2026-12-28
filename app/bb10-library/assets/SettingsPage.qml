@@ -360,7 +360,8 @@ Page {
             Header { title: megler.t("settings.thanks") }
             Label {
                 multiline: true
-                text: "LV: " + megler.t("settings.thanks.lv") + "\n\n"
+                text: "vietsman (Alex Nguyen): " + megler.t("bb10.thanks.vietsman") + "\n\n"
+                    + "LV: " + megler.t("settings.thanks.lv") + "\n\n"
                     + "mayconus: " + megler.t("settings.thanks.mayconus") + "\n\n"
                     + "zemonkamin (WinArchive): " + megler.t("settings.thanks.zemonkamin") + "\n\n"
                     + "a7ex-turcan: " + megler.t("settings.thanks.a7ex") + "\n\n"

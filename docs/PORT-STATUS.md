@@ -940,9 +940,9 @@ does not look for: it offers nothing, and the way from it is the kit's.
 **A phone whose root may run no file but the system's own** (BlackBerry's PathTrust; AutoRoot's option `use.berrycore`, which the test Leap has, takes it away): the kit ran its commands as a file and was refused at
 its first step, on a Q10. They go to the phone's shell as input now, as the library's own always did (`tool.c`, root_run).
 
-**Google Play comes with the kit**, as in the W10M packages (the owner's word, 2026-12-28): the kit's folder `google` has Google Play services, Play Store, the Google Services Framework and microG, and
-`2-install.cmd` puts them into Megler's `bundled/`, for the question of the first start that was there before them. The library takes them in under a second name (`ln`), without a copy of 370 MB; where that is
-refused it copies. Who has both of Google's in the library already is not asked; Settings' Google Services installs them for who had answered microG. The kit's steps and the library's were run on a PC against a stand-in of a
+**Google Play comes with Megler**, as in the W10M packages (the owner's word, 2026-12-28): Google Play services, Play Store, the Google Services Framework and microG are in the library's BAR (`google/`,
+`tools/build-library-qnx.sh`), for the question of the first start that was there before them; with 0.1.0.50 they were in the kit beside it, whose `2-install.cmd` put them into Megler's `bundled/`. The library
+takes them in under a second name (`ln`), without a copy of 370 MB; where that is refused, or others may not read the package's file, it copies. The BAR is 485 MB for it, 200 before, and 920 on the phone. Who has both of Google's in the library already is not asked; Settings' Google Services installs them for who had answered microG. The kit's steps and the library's were run on a PC against a stand-in of a
 phone whose root runs no file of ours, and test apps under qemu with microG's services and Google's on the root of 0.1.0.50. **Not yet on a phone**: this whole first start, and an app with microG's services.
 
 ## 0.1.0.51: 2026-12-28
@@ -969,8 +969,7 @@ two suites pass, and of the Java test apps on ART (qemu) hello, natives, gc, dem
   voices above. 63 steps fail there and were gone through one by one: the others go by the tests' stand-in shell (its pictures with numbers in them, its fonts and density, its location, its other app). **It is not
   to be run on a phone in use**: a step of it signed the owner out of Google.
 - **Other phones** than the Leap, none of which was at hand: the density goes by the screen (480 on a Passport, 240 on a Z3), a bundle's parts are chosen by it too, and a finger on the Passport's keyboard is no touch
-  of the app. A Classic's Back key is Android's (NAVIGATOR_SYSKEY_PRESS), its trackpad the arrow keys and its press the middle one (`input.c`, track_event): that Screen tells of it by SCREEN_EVENT_JOG, and how far a
-  step is, are guesses, and the log has the first dozen events.
+  of the app. A Classic's Back key is Android's and its trackpad the arrow keys: how it tells of them is in the section below, by one who has it.
 - **The memory card** is a folder of the apps' storage, SD Card (`folders.c`).
 - **Default sounds.** Android's ringtone, notification and alarm, which Megler had none of, are made by their notes (`megler/Sounds.java`): RingtoneManager.getRingtone gives one that plays, where it gave null and ended
   apps that did not look, and an alarm clock's default alarm is heard.
@@ -980,146 +979,58 @@ two suites pass, and of the Java test apps on ART (qemu) hello, natives, gc, dem
 the account chooser; the voices; the default sounds; a memory card; an app with microG's services; an app's own brightness of the screen (`/pps/services/backlight`, megler_display_host.brightness: not there yet); ART's own start, 0.38 s of an app's, 0.19 of it unexplained (the flag
 cpu-profile).
 
-## On the Classic (Q20), 2026-12-27 night: camera preview, the keys and the Back key (player after 0.1.0.49)
+## On a BlackBerry Classic, by Alex Nguyen (vietsman), 2026-12-27 and 28 (from 0.1.0.49 on, merged after 0.1.0.51)
 
-Tried on the Classic (SQC100-4, 10.3.3.3216, 720x720) with the library and player built from this branch: Open Camera, the Q20 Hardware Test app
-(`org.bb2droid.hwtest`, its Keyboard screen draws the Classic's keys and lights each one it sees), FX File Explorer, Fossify Clock, Notes and
-Spotify. The player here has the optional libraries built for QNX (SQLite 3.54.0, WebP 1.6.0, BearSSL 0.6, eSpeak NG 1.52.0, FFmpeg) and the
-framework is compiled ahead of time on the phone (`mg_tests --dex2oat`, ART kept).
+Made and tried on a Classic (Q20, SQC100-4, 10.3.3.3216, 720x720, Adreno 225 as the Leap's), a fork whose seventeen commits are in this repository's history: Open Camera, the Q20 Hardware Test app
+(`org.bb2droid.hwtest`: its Keyboard screen lights each key it hears of), FX File Explorer, Fossify Clock, Notes, Spotify and TextNow 26.49.0, the framework compiled ahead of time on the phone.
 
-**TextNow 26.49.0** (`com.enflick.android.TextNow`, 100.5 MB APK trimmed to 90.2 MB: the loyalty/onboarding videos and the two TensorFlow Lite
-models taken out; it is armeabi-v7a only, 8 DEX files, 61 MB of code). Installed from the library's inbox and home flags; the library compiled
-it ahead of time (done in 20:20). It starts, draws its Jetpack Compose sign-in screen ("Your free phone number is waiting." with Continue with
-Google / Facebook / Apple / Email) and its log shows the network, SQLite, WebView and Firebase setup; the app then finished its SignInActivity
-and the navigator exited it. It needs an account to go further, so only the start was seen.
-
-**A camera preview that stayed black.** Open Camera's preview view (`MySurfaceView`) overrides `onDraw` and does not call up. The framework's
-`SurfaceView` drew the camera's frame in `onDraw`, so the frame was never drawn and never counted as drawn (`meglerFrameDrawn`): the camera
-showed one picture in 846. `View.draw` now calls a protected `meglerDrawUnder(Canvas)` after `drawBackground` and before `onDraw`, and
-`SurfaceView` draws its frame there; a subclass's `onDraw` is drawn over it. Seen on the Classic: the front camera's preview is live (the
-rear lens lay on the desk: its frames are black, and `camtest` measured rear luma 1 against front 138 to 139).
-
-**The Classic's keys.** They arrive as Screen keyboard events, not as navigator syskeys (except Back, below). Seen on the Hardware Test app's
-Keyboard screen with physical presses: all 26 letters, Shift, Alt, Sym, Enter, Del, Space, `$`, `0` and the two volume keys (34 of its 39
-keys lit). Added in `app/bb10/input.c` and `keyboard.c`:
-
-- A key's symbol cut to its low byte on the Q10 (Shift 0xF0E1 -> 0xE1, Alt 0xF0E9 -> 0xE9, Sym 0xF0D3 -> 0xD3, Delete 0xF0FF -> 0xFF) is put
-  back to 0xF0xx (`player_key_norm`), and a key that is not text (0xF000 to 0xF8FF: the Menu belt key, Escape, Tab, the function keys) goes
-  to the app as a key even while a text field has the focus.
-- The BlackBerry-logo (Menu) belt key, 0xF067, is `KEYCODE_MENU` (82); SYM (0xF0D3) is `KEYCODE_SYM` (63); the stock browser's action codes
-  0xF232, 0xF233, 0xF235, 0xF22E and 0xF238 are Back (4), Forward (125), Refresh (285), Search (84) and Bookmark (174).
-
-**The Back belt key.** It is a navigator syskey: `NAVIGATOR_SYSKEY_PRESS` with `navigator_event_get_syskey_key(ev) == NAVIGATOR_SYSKEY_BACK`
-(2), not a Screen keyboard event (the same as the browser's native chrome found). The player answers it: the soft keyboard's Back closes the
-keyboard, else `megler_back(500, 3000)` sends `KEYCODE_BACK` to the app, and `navigator_syskey_press_response(id, taken)` says whether the
-app took it (one that went to the back leaves the key to the navigator, which goes home). Other syskeys are declined. Seen on the Classic
-with the Hardware Test app (its log, `navigator: syskey 2 (id 41)` then `navigator: back key (0)`): the first two Back presses were taken by
-the app (`MEGLER_BACK_TAKEN`), the third ended it (`MEGLER_BACK_ENDED`, 2), and the app was not minimised. The injection tools (`bb10-key`,
-`bb10-keypad-inject`) bypass the navigator's syskey path: `bb10-keypad-inject 0xf232` only makes the navigator minimise the app, so the Back
-key can be tried by a physical press alone.
-
-**Each app's bar carries its own copy of the player.** The library's `home` step builds every app's bar with the player it has at that time
-(`--tool bar ... $P`), and the navigator runs that copy from the app's own appdata folder. A player rebuilt in the library's `app/native`
-does not reach an app already installed: its bar's `megler-player` has to be replaced too (or the bar made again). The first Classic test of
-the Back key ran the old copy and saw nothing; after the eight bars' copies were replaced, the same press worked.
-
-**The belt keys, seen on the Classic.**
+**The keys.** All of a Classic's are Screen's keyboard events, but for three of the belt's, which are the navigator's (NAVIGATOR_SYSKEY_PRESS, 10.3.1 and later):
 
 | key | what the phone sends | what the app gets |
 |---|---|---|
-| Back | navigator syskey 2 (`NAVIGATOR_SYSKEY_BACK`) | `KEYCODE_BACK` (4) through `megler_back` |
-| BlackBerry logo (Menu) | Screen keyboard 0xF067 (flags 0xC1 down, 0xC0 up) | `KEYCODE_MENU` (82) |
-| Sym | Screen keyboard 0xF0D3 | `KEYCODE_SYM` (63) |
-| Call (Send) | navigator syskey 0 (`NAVIGATOR_SYSKEY_SEND`) | declined: the navigator opens the phone app |
-| End | navigator syskey 1 (`NAVIGATOR_SYSKEY_END`) | declined: the navigator goes home |
+| the letters, Enter, Del, Space, Shift, Alt | Screen, their symbols (0xF0xx where they are no text) | text in a field, else the key |
+| Sym | Screen, 0xF0D3 | KEYCODE_SYM (63) |
+| BlackBerry logo | Screen, 0xF067 (flags 0xC1 pressed, 0xC0 let go) | KEYCODE_MENU (82) |
+| volume, mute | Screen, 0xF21D, 0xF21E, 0xF21C; the phone goes by them too | KEYCODE_VOLUME_UP, _DOWN, _MUTE |
+| Back | navigator, 2 | KEYCODE_BACK by `megler_back` |
+| Send, End | navigator, 0 and 1 | nothing: declined, and the phone app opens, or the home screen |
 
-**Vibration.** The framework's `android.os.Vibrator` called `megler.Native.vibrate`, which was a no-op, and `VibrationEffect` kept only the
-duration (`hasAmplitudeControl()` false: 25, 50, 75 and 100 % all played at one strength). Now `megler_system_host.vibrate(user, ms,
-amplitude)` carries both, `megler.Native.vibrate(ms, amplitude)` calls it, and the BB10 player calls `vibration_request(intensity,
-duration)` (bps/vibration.h): Android's amplitude 1 to 255 as BB10's intensity 1 to 100, -1 as `VIBRATION_INTENSITY_MEDIUM`, 0 ms stops it
-(`Vibrator.cancel()` and `VibratorManager.cancel()` call it). Seen on the Classic: the Hardware Test app's Vibration screen shows "vibrator
-yes", and its log says `java: the app vibrates for 40 ms at -1` then `player: vibrate: 40 ms at 10 (asked)`.
+A key that is no text goes to the app with a text field in focus too, pressed and let go, but for Shift, Alt and Sym. A Q10 is said to give some of them by their low byte alone (0xE1 for Shift): made whole on phones with
+keys of their own (`player_key_norm`). Of the letters nothing is in the log. The navigator goes home by itself when Back is not answered in half a second: it is told at once that the key is taken (`belt_back`), and told
+otherwise if the app went to the back with it. The phone's tools that press keys go round the navigator, so Back is tried by a finger alone.
 
-**The trackpad.** The phone exposes the Classic's optical trackpad as a joystick device (type 15, no name, no vendor or product). Its press
-arrives as `SCREEN_A_GAME_BUTTON` (bit 0x1), and moving it sends `SCREEN_EVENT_JOYSTICK` events at about 100 a second whose
-`SCREEN_PROPERTY_ANALOG0` is 0, 0, 0 (the read succeeds; `ANALOG1`, `POSITION`, `SOURCE_POSITION`, `MOUSE_WHEEL` are not properties of the
-event, and no `SCREEN_EVENT_POINTER` event comes). The movement is the event's relative displacement: `SCREEN_PROPERTY_DISPLACEMENT` (141),
-a pair of ints (a dump of every property of the event showed `141 = -7 -12`), with `SCREEN_FLAG_DISPLACEMENT_VALID` (1<<12) in the event's
-flags (the stock browser's native code checks that flag and reads 141 the same way). Measured on the Classic: 2 to 7 counts an event, about
-130 events a second (some 300 to 800 counts a second at a walking pace).
+**The trackpad** is a joystick to Screen (type 15) without a name. Its press is the button A; how far a finger went is each event's SCREEN_PROPERTY_DISPLACEMENT (141, with SCREEN_FLAG_DISPLACEMENT_VALID),
+its sticks stay at 0: 2 to 7 counts an event, some 130 events a second, 300 to 800 counts a second as a finger walks. An arrow key for each 60 counts, or 30 where one event has 12 and more, moved the focus from tile to
+tile in the Hardware Test app, its press is KEYCODE_DPAD_CENTER (`input.c`, track_event). BB10's browser makes a pointer's way of the same counts by `libtrackpad_converter.so.1` (a pixel for 44 counts, more and more as it goes
+faster, 35 at the most for one event): right for a pointer, and too many arrows. Screen's own acceleration is for pointers (type 6), not for this.
 
-The numbers are BlackBerry 10's own, not chosen: the stock browser turns the trackpad's displacement into pointer movement with
-`/base/usr/lib/libtrackpad_converter.so.1` (`TrackpadAlgoChange`, default filter mask 1, sensitivity 70), and the player runs that same
-algorithm on the event's displacement and timestamp (`app/bb10/input.c`): scaled = displacement * 25400 / 420; a 20 ms low-pass on the
-velocity (alpha = exp(-0.6931 * s17 / 655), s17 = dt * 32.768 + 1); below |velocity| 750 the step is 0.9 * scaled, above it the cubic
-5e-6 v^3 - 0.0061455 v^2 + 5.33811 v - 1051; the accumulator is divided by the sensitivity's divisor (2416 at 70), clamped to 35 px an
-event, the remainder kept. That is one pixel of pointer movement per 44.4 counts (the acceleration starts at 12.4 counts an event), and
-every pixel is one `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT` or `DPAD_RIGHT` key; the press is `DPAD_CENTER` (23) rather than `BUTTON_A` (96).
-The trackpad is no longer listed as a game controller to the app. Seen on the Hardware Test app: moving the trackpad moved the focus from
-tile to tile on its home screen (with the earlier 60/30-count step; the converter's step is in the bars now, to be tried on the screen).
+**Pages in a WebView** stayed white where a page asks for WebGL (TextNow's check for robots): the ANGLE in Chromium has a context current with no surface, which BB10's EGL refuses (EGL_BAD_MATCH; it names no
+EGL_KHR_surfaceless_context), and makes EGL images of textures with one level and OpenGL's first filter, of which the Adreno 225's driver makes none, with no error. Both are there now (`mg_egl.c`, stand_in_for_none,
+texture_image_complete; the tests' stand-in has a BlackBerry's ways, test_blackberry).
 
-The screen service's own joystick device carries `SCREEN_PROPERTY_SPEED` 35350 (0x8A16) and `SCREEN_PROPERTY_ACCELERATION` (six ints; the
-read crashes a tool process), but the acceleration code in `/base/sbin/screen` applies only to pointer devices (type 6), not the joystick
-(type 15): the joystick's displacement reaches the app raw. 35350 as Q16.16 is 0.539398193359375, the X constant in the converter's table
-(Y 0.5286102294921875 = 34643/65536).
+**The torch** (Camera2's setTorchMode, its callbacks) is the camera's video light, which is on only while its viewfinder runs: the camera is started at its smallest size for it, on a thread of its own, about a second. It goes out where
+the app opens a camera.
 
-**Spotify's crackle.** The QSA stream's fragment is 3764 bytes (941 frames, 21 ms) on the Classic's 44.1 kHz output, while the core's mixer writes 10 ms chunks (441 frames): a write of less than a fragment blocks until a whole fragment is free, so the mixer ran at the fragment's pace -- about 25000 frames a second, the device dry between writes (the log said 5.7 s of sound written in 10 s, the writes waited 10.8 s). `app/bb10/audio.c` now keeps the mixer's frames until a full fragment is there and writes it in one call.
+**An app's private files from a ZIP.** Install Data from ZIP takes `data/data/<package>/...` too, and shared_prefs, databases, app_webview and the like under the app's folder: TextNow was signed in so, by its files of another phone.
+They wait in the shared storage (`storage/put-data/<package>`) and the app puts them in their place as it next starts, as only it may write there; the journals of a database they take the place of go.
 
-**The splash picture.** The player's starting picture sampled the app's icon at the nearest pixel (a 192 px icon drawn at 216 px, blocky); it is sampled bilinearly now.
+**Vibration** as strongly as an app asks (`megler_system_host.vibrate_at`, BB10's 1 to 100 for Android's 1 to 255). **The starting picture** is the icon sampled between its pixels, not at the nearest. **Name servers**: where QNX's own string
+of them is empty, `/pps/services/networking/interfaces/<interface>` has them (`nameservers:json:`). **A provider's authorities** may be a string of the app's resources.
 
-**Volume, mute, power and media keys.** The Classic's side keys and the power key arrive as Screen keyboard events with BlackBerry's consumer keycodes (`KEYCODE_CONSUMER_KEYS` = 0xF200: volume up 0xF21D, down 0xF21E, mute 0xF21C, power 0xF200, sleep 0xF202, play 0xF210, play/pause 0xF21A, stop 0xF217, next 0xF215, previous 0xF216). `android_key` in `app/bb10/input.c` maps them to Android's KEYCODE_VOLUME_UP (24), VOLUME_DOWN (25), VOLUME_MUTE (164), POWER (26), SLEEP (223), MEDIA_PLAY (126), MEDIA_PLAY_PAUSE (85), MEDIA_STOP (86), MEDIA_NEXT (87), MEDIA_PREVIOUS (88), MEDIA_RECORD (130).
+What the fork found and 0.1.0.50 and 51 had mended in other ways: a camera's preview behind a view whose onDraw does not call up (SurfaceView.draw); Spotify's crackle, the mixer's 10 ms against the sound card's fragment of 941 frames
+(the sound's own thread, `audio.c`). Each app's BAR has a player of its own: one built anew reaches an app only as its BAR is made again, which the library does after an update of itself.
 
-**Install Data from ZIP and the app's internal data.** The app page's Install Data from ZIP wrote only the app's part of the shared storage
-(`storage/apps/<package>/sdcard/Android/data/<package>/...`), where an app's internal files (`/data/data/<package>`: `shared_prefs`,
-`databases`, `app_webview`, `files`, ...) are not. `core/src/apk/mg_bundle.c` now routes them to the app's own data folder
-(`<data_dir>/apps/<package>/data`, `mg_run_internal_dir`): a ZIP path `data/data/<package>/...` or `data/user/0/<package>/...` (any folder
-of it), and one under `Android/data/<package>/` (or `data/<package>/`, or `<package>/`) whose first folder is one only internal data has
-(`shared_prefs/`, `databases/`, `app_webview/`, `no_backup/`, `code_cache/`, `app_textures/`, `device_protected/`, `lib/`). `files/` and
-`cache/` under `Android/data/<package>/` stay the app's external ones (`getExternalFilesDir`, `getExternalCacheDir`). The player's
-`--tool data-zip` (`app/bb10/tool.c`) finds the app's sandbox by its bar's id (`/accounts/1000/appdata/megler.<package>[.testDev_...]/data/megler`)
-and starts the core with that as its data folder, so the internal files land where the app reads them; an app not on the home screen has no
-such folder yet and the tool says so. Seen on the Classic, run as devuser: a ZIP with `data/data/<package>/shared_prefs/...`,
-`databases/...`, `Android/data/<package>/app_webview/...` and `Android/data/<package>/files/...` put the first three into
-`/accounts/1000/appdata/megler.<package>.testDev_.../data/megler/apps/<package>/data/...` (owned devuser:devN) and the last into the app's
-sdcard storage. The TextNow session ZIP (`~/.capy/work/textnow-data/TextNow-data.zip`, 8.7 MB, 664 entries: `shared_prefs` 254, `databases`
-34, `files` 260, `app_webview` 115, from the Android phone's `/data/user/0/com.enflick.android.TextNow`) is laid out under
-`data/data/com.enflick.android.TextNow/` for that reason, and is on the Classic at `/accounts/1000/shared/downloads/TextNow-data.zip`.
+**Open there:** the trackpad's steps in a list and in a text; the torch and Spotify with this player; TextNow's calls, whose network said it had no name server.
 
-**TextNow logged in.** With its session data in its internal data folder, TextNow 26.49.0 on the Classic is past the sign-in screen and
-logged in. Two things then failed:
+## On the BlackBerry Classic (Q20), 2026-12-28: a key in a WebView, and the keyboard after 0.1.0.52
 
-- **Calls: "unable to connect to network".** liblinphone logs `[Android Platform Helper] No DNS server available!` before it makes its SIP
-  account: `megler.Native.dnsServers()` (`mg_net_dns_servers`, `core/src/host/mg_host_posix.c`) read `/etc/resolv.conf`, which BlackBerry 10
-  does not have. BlackBerry 10 keeps each interface's name servers in its networking PPS, `/pps/services/networking/interfaces/<interface>`
-  (`connected:b:true`, `nameservers:json:["192.168.0.254"]` on the Wi-Fi `bcm0`; the cellular `msm*` are empty when the radio is down).
-  `mg_net_dns_servers` now reads them on QNX (`qnx_dns_servers`): the connected interfaces' first, then any other's that has name servers,
-  each address once. Checked on the Classic as root and as devuser: one server, 192.168.0.254.
-- **A white screen after sending a message.** TextNow starts `com.humansecurity.mobile_sdk.block.HSBlockActivity`, a WebView page, and
-  Chromium logs `dns_config_service_android.cc(81) Failed to read DnsConfig` (the same empty `Native.dnsServers()`), then
-  `tile_manager.cc(984) tile memory limits exceeded, some content may not draw` (74 times) and EGL errors (`eglCreateContext was refused
-  (EGL error 0x3004)`, `eglMakeCurrent was refused (EGL error 0x3009)`): the WebView's GL context is not made on the Classic, so Chromium
-  draws in software, and with no DNS config its page cannot load. The DNS fix is in the player; the page is to be tried again after TextNow
-  is restarted with it. The WebView's 32-bit graphics memory caps (`--force-gpu-mem-available-mb=64`, `--force-gpu-mem-discardable-limit-mb=32`,
-  `core/framework-overlay/megler/WebViewFlags.java`) are still there; the flag `webview-gpu-full` leaves Chromium's own budgets.
+The merge of 0.1.0.51 (upstream's b9a9222ae, 0.1.0.52) brought the BlackBerry Classic's keys, trackpad and Back key back, refined: `player_key_norm` only on phones with keys of their own (`deviceinfo`), the trackpad told apart from a gamepad by its nameless joystick device, the media keys left to BB10's own player where it plays, the Back belt key closing the keyboard first.
 
-**Open on the Classic.**
-
-- The trackpad's D-pad mapping on the screen with BlackBerry 10's own converter numbers (the Hardware Test app's Trackpad screen and its
-  Keyboard screen's Press key); the player with it is in every bar.
-- The Flashlight app's torch (camera2 `setTorchMode` off the main thread, callbacks only for cameras with a torch) and Spotify after its
-  compile, both to be tried again on the screen with the new player in their bars.
-- The other lightweight apps of the seven (NoNonsense Notes, File Manager, Calculator, Notes, Flashlight, Open Camera, Clock) on this library.
-- TextNow with the new player: its calls (DNS from the networking PPS) and its WebView page (Chromium's DnsConfig), after a restart.
-- Install Data from ZIP from the library's app page for an app's internal data (the tool was run as devuser from a shell; the library's own
-  step is the same command).
-
-## On the BlackBerry Classic (Q20), 2026-12-28: the keyboard after 0.1.0.51 (player and framework after 0.1.0.51)
-
-The 0.1.0.51 merge took upstream's `app/bb10/input.c`, `keyboard.c` and `player.c` whole, and with them lost the BlackBerry Classic's work of 0.1.0.50: the keys, the trackpad and the Back key. Seen on the BlackBerry Classic (SQC100-4, 10.3.3.3216) with Brochure and TextNow:
+What was still missing on the BlackBerry Classic (SQC100-4, 10.3.3.3216):
 
 - **A key in a WebView ended the app.** Brochure's log at its first Back key: `WebView.dispatchKeyEvent` -> `ContentUiEventHandler.dispatchKeyEvent` -> `GamepadList` -> `GamepadDevice.<init>` -> `InputDevice.getVibratorManager().getVibratorIds()` -> `NullPointerException` in native code -> `FATAL: Uncaught Java exception in native code` (libwebviewchromium.so). The framework's `android.view.InputDevice.getVibratorManager()` returned null; it now returns a `VibratorManager` (`core/framework/src/android/view/InputDevice.java`), as Android's does. Any key typed into a WebView would have done it, not only Back.
-- **The BlackBerry Classic's keys, trackpad and Back key restored** (`app/bb10/input.c`, `keyboard.c`, `player.c`): `player_key_norm` (Q10 special keys cut to their low byte), the Menu belt key (0xF067) as `KEYCODE_MENU`, Sym (0xF0D3) as `KEYCODE_SYM`, the stock browser's action keys, the consumer keys (volume, mute, power, sleep, media), the trackpad as the joystick device (type 15) through BlackBerry 10's own converter (`libtrackpad_converter.so.1`) to D-pad keys with its press `DPAD_CENTER`, a key that is not text (0xF000-0xF8FF: Menu, Escape, Tab, function keys) going to the app as a key while a text field has the focus, and the Back belt key answered to the navigator at once (`will_handle=true`), the app's Back asked after, and the navigator told again (`will_handle=false`) when the app goes to the back so it goes home. Upstream's `SCREEN_EVENT_JOG` trackpad stays for other phones.
+- **The WebView's V8 flags** can be tried without a build: `<data>/flags/webview-js-flags` (one line) is appended to Chromium's `js-flags` (`core/framework-overlay/megler/WebViewFlags.java`).
 - **The Q20 Hardware Test app** (`org.bb2droid.hwtest`) installed on the BlackBerry Classic from the library's inbox and home flags; its Keyboard screen draws the BlackBerry Classic's keys and lights each one it sees.
 
-**To be tried on the BlackBerry Classic:** the new player and framework (built and deployed to the phone, not yet run on it: the phone was stuck at the boot logo): the Hardware Test app's Keyboard screen with every key, the trackpad and its press, the Back key in Brochure (a page with history goes back; the first page goes home) and in the Hardware Test app (Back twice leaves), and the volume, mute and power keys.
+**To be tried on the BlackBerry Classic:** the new framework and player (built and deployed to the phone, not yet run on it: the phone was stuck at the boot logo): the Hardware Test app's Keyboard screen with every key, the trackpad and its press, the Back key in Brochure (a page with history goes back; the first page goes home) and in the Hardware Test app (Back twice leaves), and the volume, mute and power keys.
 

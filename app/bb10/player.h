@@ -147,6 +147,7 @@ void player_phonewatch(const char *package, const char *report);
 megler_media_session_host player_nowplaying_host(const char *name);
 void player_nowplaying_apply(void);
 bool player_nowplaying_event(bps_event_t *ev);
+bool player_nowplaying_has(void);                /* the app is the phone's player: BB10's Now Playing tells of it */
 
 /* devices.c: a place set by hand in Megler's settings instead of the phone's location. */
 void player_location_place(double latitude, double longitude);

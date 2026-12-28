@@ -30,6 +30,7 @@
  "bb10.root.no": "У Megler здесь нет root: он не может ставить приложения на домашний экран.",
  "bb10.root.footer": "BlackBerry 10 устанавливает приложение, которое не подписала BlackBerry, только через свой установщик от root — на телефоне, получившем root через AutoRoot (с включённым режимом разработчика). Megler просит об этом собственный помощник root самой BB10 (__root); сами приложения работают без root.",
  "bb10.about.device": "BlackBerry 10, QNX 8, ARMv7",
+ "bb10.thanks.vietsman": "BlackBerry Classic: трекпад, клавиши и «Назад», фонарик и веб-страницы на графическом процессоре",
  "settings.language.system": "Как на телефоне",
  "settings.language.system.detail": "Язык телефона, если он есть в Megler, иначе английский",
  "settings.locale.phone.detail": "{locale}, как в параметрах телефона",
