@@ -257,7 +257,7 @@ static gcan *g_window;                       /* the canvas on the GPU */
 static bool g_shared;                        /* the window's context shares with the WebView's render thread's (textures by name) */
 
 /* Programs: a colour; a bitmap (the paint's alpha); a tinted bitmap; a glyph; a round shape; the window's present. */
-static GLuint g_prog_color, g_prog_tex, g_prog_tint, g_prog_mask, g_prog_round, g_prog_ring, g_prog_present, g_prog_radial, g_prog_matrix, g_prog_filter;
+static GLuint g_prog_color, g_prog_tex, g_prog_tex_bgra, g_prog_tint, g_prog_mask, g_prog_round, g_prog_ring, g_prog_present, g_prog_radial, g_prog_matrix, g_prog_filter;
 static GLuint g_prog_video, g_prog_present_holes;   /* 0: the driver has no such texture, and videos are bitmaps */
 #define PATCHES 16
 static GLuint g_patch[PATCHES];              /* what base drew, uploaded: a ring, each upload a new texture of its size */
@@ -509,7 +509,7 @@ static void st_stencil(int mode)
  */
 #define VF 14
 enum { A_POS, A_UV, A_COLOR, A_EXTRA, A_SCALE, A_KIND };
-enum { K_COLOR = 0, K_BITMAP = 1, K_TINTED = 2, K_GLYPH = 3, K_ROUND = 4, K_RADIAL = 5, K_VIDEO = 6, K_RING = 7 };
+enum { K_COLOR = 0, K_BITMAP = 1, K_TINTED = 2, K_GLYPH = 3, K_ROUND = 4, K_RADIAL = 5, K_VIDEO = 6, K_RING = 7, K_BITMAP_BGRA = 8 };
 
 static const char *k_vs =
     "attribute vec2 a_pos; attribute vec2 a_uv; attribute vec4 a_color; attribute vec4 a_extra; attribute float a_scale; attribute float a_kind;\n"
@@ -522,6 +522,11 @@ static const char *k_fs_color = "precision mediump float; varying vec4 v_color;\
 static const char *k_fs_tex =
     "precision mediump float; varying vec2 v_uv; varying vec4 v_color; uniform sampler2D u_tex;\n"
     "void main() { gl_FragColor = texture2D(u_tex, v_uv) * v_color.a; }\n";
+
+/* A texture of R, G, B, A (the WebView's, Chromium's) into the canvas's B, G, R, A. */
+static const char *k_fs_tex_bgra =
+    "precision mediump float; varying vec2 v_uv; varying vec4 v_color; uniform sampler2D u_tex;\n"
+    "void main() { gl_FragColor = texture2D(u_tex, v_uv).bgra * v_color.a; }\n";
 
 /* A tinted one: the colour by the texel's alpha (Android's SRC_IN colour filter). */
 static const char *k_fs_tint =
@@ -686,6 +691,7 @@ static bool programs_make(void)
     g_round_ok = stat("/accounts/1000/shared/misc/megler/flags/gfx-gpu-stencil-rounds", &st) != 0;
     g_prog_color = program(k_fs_color, true);
     g_prog_tex = program(k_fs_tex, true);
+    g_prog_tex_bgra = program(k_fs_tex_bgra, true);
     g_prog_tint = program(k_fs_tint, true);
     g_prog_mask = program(k_fs_mask, true);
     g_prog_round = program(k_fs_round, true);
@@ -696,7 +702,7 @@ static bool programs_make(void)
     g_prog_filter = program(k_fs_filter, true);
     p_glEGLImageTargetTexture2DOES = (void (*)(GLenum, GLeglImageOES))player_egl_resolve("glEGLImageTargetTexture2DOES");
     if (p_glEGLImageTargetTexture2DOES && (g_prog_present_holes = program(k_fs_present_holes, false))) g_prog_video = program(k_fs_video, true);
-    return g_prog_color && g_prog_tex && g_prog_tint && g_prog_mask && g_prog_round && g_prog_ring && g_prog_present && g_prog_radial && g_prog_matrix && g_prog_filter;
+    return g_prog_color && g_prog_tex && g_prog_tex_bgra && g_prog_tint && g_prog_mask && g_prog_round && g_prog_ring && g_prog_present && g_prog_radial && g_prog_matrix && g_prog_filter;
 }
 
 /* ------------------------------------------------------------------------------------------------------- batches */
@@ -2024,7 +2030,7 @@ static bool rect_cut(gcan *c, GLuint tex, float x0, float y0, float x1, float y1
     if (y0 < cy0) v0 += (v1 - v0) * (cy0 - y0) / (y1 - y0), y0 = cy0;
     if (y1 > cy1) v1 -= (v1 - v0) * (y1 - cy1) / (y1 - y0), y1 = cy1;
     {
-        GLuint prog = g_kind == K_BITMAP ? g_prog_tex : g_kind == K_TINTED ? g_prog_tint : g_kind == K_GLYPH ? g_prog_mask : g_kind == K_ROUND ? g_prog_round : g_kind == K_RING ? g_prog_ring : g_kind == K_RADIAL ? g_prog_radial : g_kind == K_VIDEO ? g_prog_video : g_prog_color;
+        GLuint prog = g_kind == K_BITMAP ? g_prog_tex : g_kind == K_BITMAP_BGRA ? g_prog_tex_bgra : g_kind == K_TINTED ? g_prog_tint : g_kind == K_GLYPH ? g_prog_mask : g_kind == K_ROUND ? g_prog_round : g_kind == K_RING ? g_prog_ring : g_kind == K_RADIAL ? g_prog_radial : g_kind == K_VIDEO ? g_prog_video : g_prog_color;
         if (!(v = room_box(c, prog, tex, 1, 6, false))) return false;
     }
     to_gl(c, x0, y0, pos);
@@ -3758,12 +3764,12 @@ static void webview_draw(gcan *c, const gwebview *wv, float l, float t, float r,
     const float *m = s->m, a = (float)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha) / 255.0f, col[4] = { a, a, a, a }, ex[4] = { 0, 0, 0, 0 };
     const bool upright = m[1] == 0 && m[3] == 0 && m[0] > 0 && m[4] > 0;
     const float x0 = m[0] * l + m[2], y0 = m[4] * t + m[5], x1 = m[0] * r + m[2], y1 = m[4] * b + m[5];
-    g_kind = K_BITMAP;
+    g_kind = K_BITMAP_BGRA;
     if (upright) {
         rect_cut(c, wv->tex, x0, y0, x1, y1, 0, 1, 1, 0, col, ex, 1);
     } else {
         static const float whole[8] = { 0, 1, 1, 1, 0, 0, 1, 0 };
-        float pos[8], *q = room(c, g_prog_tex, wv->tex, 1, 6);
+        float pos[8], *q = room(c, g_prog_tex_bgra, wv->tex, 1, 6);
         quad_mapped(c, m, l, t, r, b, pos);
         if (q) quad_vtx(q, pos, whole, col, ex, 1);
     }
