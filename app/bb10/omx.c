@@ -15,6 +15,7 @@
  * buffers freed, enabled with new ones), which must not be acted on inside the component's own callbacks.
  */
 #include "player.h"
+#include "omx.h"
 #include "video.h"
 
 #include <dlfcn.h>
@@ -25,11 +26,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
-
-#include "OMX_Core.h"
-#include "OMX_Component.h"
-#include "OMX_Video.h"
-#include "OMX_IVCommon.h"
 
 #if defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -72,14 +68,11 @@ bool player_omx_available(void)
     return g_core;
 }
 
-#define INIT(X)                                                                                                        \
-    do {                                                                                                               \
-        memset(&(X), 0, sizeof(X));                                                                                    \
-        (X).nSize = sizeof(X);                                                                                         \
-        (X).nVersion.s.nVersionMajor = 1;                                                                              \
-        (X).nVersion.s.nVersionMinor = 1;                                                                              \
-        (X).nVersion.s.nRevision = 2;                                                                                  \
-    } while (0)
+OMX_ERRORTYPE player_omx_component(OMX_HANDLETYPE *h, const char *name, void *app, OMX_CALLBACKTYPE *cb)
+{
+    return player_omx_available() ? p_get(h, (OMX_STRING)(uintptr_t)name, app, cb) : OMX_ErrorInsufficientResources;
+}
+void player_omx_component_free(OMX_HANDLETYPE h) { p_free(h); }
 
 /* ------------------------------------------------------------------------------------------------------- the pictures */
 
@@ -306,20 +299,6 @@ static OMX_ERRORTYPE on_fill(OMX_HANDLETYPE c, OMX_PTR app, OMX_BUFFERHEADERTYPE
     pthread_mutex_unlock(&d->lock);
     return OMX_ErrorNone;
 }
-
-/* Waits (the lock held) until `done` holds, or `ms` milliseconds; false on the time running out. */
-#define WAIT_FOR(d, done, ms)                                                                                          \
-    ({                                                                                                                 \
-        struct timespec t_;                                                                                            \
-        bool ok_ = true;                                                                                               \
-        clock_gettime(CLOCK_REALTIME, &t_);                                                                            \
-        t_.tv_sec += (ms) / 1000;                                                                                      \
-        t_.tv_nsec += ((ms) % 1000) * 1000000l;                                                                        \
-        if (t_.tv_nsec >= 1000000000l) { t_.tv_sec++; t_.tv_nsec -= 1000000000l; }                                     \
-        while (!(done))                                                                                                \
-            if (pthread_cond_timedwait(&(d)->cond, &(d)->lock, &t_)) { ok_ = (done); break; }                         \
-        ok_;                                                                                                           \
-    })
 
 static bool state_set(omx_decoder *d, OMX_STATETYPE s)
 {
@@ -779,6 +758,7 @@ static void *end_main(void *over)
     }
     g_all = NULL;
     pthread_mutex_unlock(&g_all_lock);
+    player_omxenc_give_back();
     sem_post((sem_t *)over);
     return NULL;
 }
@@ -788,7 +768,7 @@ void player_omx_end(void)
     static sem_t over;
     struct timespec t;
     pthread_t thread;
-    if (!g_all || __sync_lock_test_and_set(&g_ending, true)) return;
+    if ((!g_all && !player_omxenc_any()) || __sync_lock_test_and_set(&g_ending, true)) return;
     sem_init(&over, 0, 0);
     if (pthread_create(&thread, NULL, end_main, &over) != 0) return;
     clock_gettime(CLOCK_REALTIME, &t);

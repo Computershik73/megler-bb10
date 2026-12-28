@@ -106,6 +106,43 @@ static void of_texture(int w, int h, GLenum min, int order)
     free(px);
 }
 
+/* One external texture shown pictures of one size after another, as the core's external_upload has it: the texture and the image of the size before let go of first. */
+static void of_sizes(void)
+{
+    static const EGLint none[] = { EGL_NONE };
+    static const int sizes[][2] = { { 168, 94 }, { 8, 8 }, { 168, 94 }, { 16, 16 }, { 32, 32 }, { 33, 5 }, { 64, 64 }, { 4, 4 }, { 1, 1 }, { 640, 360 } };
+    unsigned char *px = malloc(640 * 360 * 4);
+    GLuint t = 0, ext;
+    EGLImageKHR im = EGL_NO_IMAGE_KHR;
+    unsigned k;
+    int i;
+    glGenTextures(1, &ext);
+    for (k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+        const int w = sizes[k][0], h = sizes[k][1];
+        for (i = 0; i < w * h; i++) px[i * 4] = (unsigned char)(10 + k), px[i * 4 + 1] = 200, px[i * 4 + 2] = 60, px[i * 4 + 3] = 255;
+        printf("one external texture, its picture %u of %dx%d\n", k, w, h);
+        if (im) destroy_image(dpy, im);
+        if (t) glDeleteTextures(1, &t);
+        glGenTextures(1, &t);
+        glBindTexture(GL_TEXTURE_2D, t);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        im = create_image(dpy, ctx, EGL_GL_TEXTURE_2D_KHR, (EGLClientBuffer)(size_t)t, none);
+        printf("  image %p\n", (void *)im);
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES, ext);
+        target_texture(GL_TEXTURE_EXTERNAL_OES, im);
+        said("glEGLImageTargetTexture2DOES");
+        drawn(ext);
+    }
+    if (im) destroy_image(dpy, im);
+    glDeleteTextures(1, &t);
+    glDeleteTextures(1, &ext);
+    free(px);
+}
+
 static void of_pixmap(screen_context_t sc, int w, int h, int format, const char *name, int usage)
 {
     screen_pixmap_t p = NULL;
@@ -190,6 +227,7 @@ int main(void)
     of_texture(168, 94, GL_NEAREST, 1);
     of_texture(168, 94, GL_LINEAR, 3);
     of_texture(256, 256, GL_LINEAR, 7);
+    of_sizes();
     screen_create_context(&sc, 0);
     of_pixmap(sc, 168, 94, SCREEN_FORMAT_RGBA8888, "RGBA8888", SCREEN_USAGE_OPENGL_ES2 | SCREEN_USAGE_NATIVE | SCREEN_USAGE_WRITE);
     of_pixmap(sc, 168, 94, SCREEN_FORMAT_RGBX8888, "RGBX8888", SCREEN_USAGE_OPENGL_ES2 | SCREEN_USAGE_NATIVE | SCREEN_USAGE_WRITE);

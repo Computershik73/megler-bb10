@@ -1,7 +1,7 @@
 /*
  * Megler on BlackBerry 10: the touch keyboard for a Java app's text fields and the phone's clipboard
  * (megler_keyboard_host), and what a Java app asks of the phone (megler_system_host): a link opened, another Megler app
- * started, an app installed.
+ * started, an app installed, the phone's vibration.
  *
  * BB10's virtual keyboard is BPS's: shown and hidden from the thread BPS was set up on, its layout and Enter key chosen
  * for the field, its height in a BPS event; the keys it types come to the window as Screen's keyboard events, a
@@ -12,6 +12,7 @@
 
 #include <bps/navigator.h>
 #include <bps/navigator_invoke.h>
+#include <bps/vibration.h>
 #include <bps/virtualkeyboard.h>
 #include <clipboard/clipboard.h>
 #include <errno.h>
@@ -382,6 +383,41 @@ static bool MEGLER_CB s_install_folder(void *user, const char *host_path, const 
     return true;
 }
 
+/*
+ * android.os.Vibrator (megler_system_host.vibrate): the phone's motor, for up to five seconds at a time, which is all BB10 takes too; an app's
+ * patterns are the core's (megler.Vibration). At its full strength, as Android's is where an app names none: a key's 20 ms are hardly felt
+ * with less. BPS is the main loop's, so it is asked there, a few milliseconds later.
+ */
+static int g_vibrate = -1;                /* milliseconds asked for and not yet begun, 0: to stop; -1: nothing. Under g_lock */
+static volatile int g_vibrates = 1;       /* whether the phone has a motor, once asked */
+
+static int MEGLER_CB s_vibrate(void *user, int ms)
+{
+    (void)user;
+    if (ms >= 0 && g_vibrates) {
+        pthread_mutex_lock(&g_lock);
+        g_vibrate = ms > 5000 ? 5000 : ms;
+        pthread_mutex_unlock(&g_lock);
+        player_wake();
+    }
+    return g_vibrates;
+}
+
+static void vibrate_apply(int ms)
+{
+    static bool asked, said;
+    if (!asked) {
+        asked = true;
+        g_vibrates = vibration_is_supported() ? 1 : 0;
+        if (!g_vibrates) player_log("vibration: this phone has none");
+    }
+    if (ms < 0 || !g_vibrates) return;
+    if (vibration_request(ms ? VIBRATION_INTENSITY_HIGH : 0, ms) != BPS_SUCCESS && !said) {
+        said = true;
+        player_log("vibration: refused (errno %d)", errno);
+    }
+}
+
 megler_system_host player_system_host(void)
 {
     megler_system_host h;
@@ -390,6 +426,7 @@ megler_system_host player_system_host(void)
     h.launch_app = s_launch;
     h.install_apk = s_install_apk;
     h.install_folder = s_install_folder;
+    h.vibrate = s_vibrate;
     return h;
 }
 
@@ -437,11 +474,13 @@ static void invoke_megler_app(const char *package)
 
 void player_keyboard_apply(void)
 {
-    int want;
+    int want, vibrate;
     char url[2048], launch[512], install[700];
     pthread_mutex_lock(&g_lock);
     want = g_want;
     g_want = 0;
+    vibrate = g_vibrate;
+    g_vibrate = -1;
     snprintf(url, sizeof(url), "%s", g_url);
     g_url[0] = 0;
     snprintf(launch, sizeof(launch), "%s", g_launch);
@@ -465,9 +504,10 @@ void player_keyboard_apply(void)
     }
     if (launch[0]) invoke_megler_app(launch);
     if (install[0]) invoke_library_install(install);
+    vibrate_apply(vibrate);
 }
 
-/* BB10 has no Back key: the swipe down is Back. While the keyboard is up it is the keyboard's (megler_keyboard_host). */
+/* BB10 has no Back key but a Classic's: the swipe down is Back. While the keyboard is up it is the keyboard's (megler_keyboard_host). */
 bool player_keyboard_back(void)
 {
     if (!g_up) return false;
@@ -539,6 +579,14 @@ void player_keyboard_screen(screen_event_t sev)
     default: break;
     }
     if (sym >= 0x20 && (sym < 0xD800 || (sym > 0xDFFF && sym < 0xF000) || (sym >= 0xF900 && sym < 0x110000))) commit_codepoint((unsigned)sym);
+}
+
+/* A trackpad's arrow (Android's KEYCODE_DPAD_*, input.c): in a text field its cursor's. False: there is none, and it is a key. */
+bool player_keyboard_arrow(int key)
+{
+    if (!g_field && !g_up) return false;
+    megler_text_key(key == 19 ? MEGLER_TEXT_UP : key == 20 ? MEGLER_TEXT_DOWN : key == 21 ? MEGLER_TEXT_LEFT : MEGLER_TEXT_RIGHT);
+    return true;
 }
 
 /* -------------------------------------------------------------------------------------------- the screen kept on */

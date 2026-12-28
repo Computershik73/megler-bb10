@@ -252,6 +252,21 @@ static void *live_env(void)
     return env;
 }
 
+/*
+ * Whether this thread is known to ART only because the layer called Java on it: native code's own call that is Java's here
+ * (AMediaCodec's, drivers/mg_java_nmedia.c), on a thread of the app's that never asked for a JNIEnv. ART ends the app for a
+ * thread that goes and has not been made unknown to it ("Native thread exited without calling DetachCurrentThread"), and
+ * that thread's code knows nothing of it: the layer does it (mg_artvm_thread_ends, as the thread's keys are let go of).
+ */
+static MG_THREAD_LOCAL bool t_lent;
+
+void mg_artvm_thread_ends(void)
+{
+    if (!t_lent) return;
+    t_lent = false;
+    mg_artvm_detach();
+}
+
 void *mg_artvm_env(void)
 {
     void *env = NULL;
@@ -263,6 +278,7 @@ void *mg_artvm_env(void)
     if (MG_GFN(f_w_vpw, VMFN(A.vm, V_GetEnv))(A.vm, &env, 0x00010006) != 0 || !env) {
         env = NULL;
         if (MG_GFN(f_w_vpp, VMFN(A.vm, V_AttachCurrentThread))(A.vm, &env, NULL) != 0) return NULL;
+        t_lent = true;
     }
     t_env = env;
     return env;
@@ -726,19 +742,21 @@ void mg_artvm_add_root(mg_jobj **slot)
 }
 
 /*
- * What a Java thread's stack gets beyond what it asks for: 768 KB, not ART's 1 MB (create_vm). The deepest of Facebook's,
- * TikTok Lite's and Spotify's Java threads went 100 KB on 0.1.0.939; the natives test's deep-callbacks -- native code and
+ * What a Java thread's stack gets beyond what it asks for: 512 KB, not ART's 1 MB (create_vm). The deepest of any app's Java
+ * threads went 120 KB in 311 censuses of fifteen apps on the HP Elite x3 (0.1.0.1013 to 1015), and 244 KB in 126 of the users'
+ * reports, an app's interpreter of WebAssembly, the next of them 156; the natives test's deep-callbacks -- native code and
  * Java calling each other 150 levels deep, as Meta's FlexLayout measures a layout -- takes 3008 bytes a level under ART
- * (ART's own frames: the interpreter's, JNI's), 451 KB, and ended in StackOverflowError at 384 KB ("stack size 412KB").
- * 768 KB is that and two thirds again. The flag art-stack-kb-<N> (64 to 1024), or art-stack-1m.
+ * (ART's own frames: the interpreter's, JNI's), 451 KB, and ended in StackOverflowError at 384 KB ("stack size 412KB"). It was
+ * 768 KB up to 0.1.0.1016: with some 150 Java threads at an app's start, 37 MB more of its 2 GB of addresses. The threads that
+ * run a game's own native main -- Unity's, SDL's -- have 1 MB more, as GL and render threads have (patch-art.py,
+ * stackextrakeep). The flag art-stack-kb-<N> (64 to 1024), or art-stack-1m.
  *
- * And 512 KB for those made while the addresses run short (under 384 MB of them free, until 512 are again: drivers/mg_java.c,
- * memory_look): still more than those 451, and 256 KB less of the addresses each. Arknights ended for want of them on the HP
- * Elite x3 with 141 such stacks, 115 MB, Subway Surfers with 338 threads and some 310 MB of stacks; in all the logs of that
- * evening, up to 200 threads an app, the deepest Java thread went 120 KB. Not where a flag chose the size.
+ * And 384 KB for those made while the addresses run short (under 384 MB of them free, until 512 are again: drivers/mg_java.c,
+ * memory_look): still more than any thread of an app's was seen to use. Subway Surfers ended for want of addresses on the HP
+ * Elite x3 with 281 Java threads, 194 MB of stacks. Not where a flag chose the size.
  */
-#define STACK_EXTRA_KB 768u
-#define STACK_EXTRA_SHORT_KB 512u
+#define STACK_EXTRA_KB 512u
+#define STACK_EXTRA_SHORT_KB 384u
 static mg_addr g_set_stack_extra;           /* ART's MeglerSetNativeStackExtra; 0: none, or a flag chose the size */
 static volatile i32 g_stacks_short;
 
@@ -1322,7 +1340,7 @@ void mg_artvm_stubs_say(void)
             on_line = 0;
         }
         if (!on_line) at = 0;
-        at += (size_t)snprintf(line + at, sizeof(line) - at, "%s%s", on_line ? "; " : "", p);
+        at += mg_put(line + at, sizeof(line) - at, "%s%s", on_line ? "; " : "", p);
         on_line++;
     }
     if (on_line) mg_info("api: stubs called: %s", line);
@@ -1686,6 +1704,11 @@ void mg_artvm_native_allocation(i64 bytes)
  * what it holds, 128 MB at the least (mg_artvm_heap_low, drivers/mg_java.c's memory_look). On 0.1.0.978 Arknights' heap gave
  * what it did without 8 s after the first mapping that found no room, and 6 s after the game had ended for it, though the
  * addresses had been said to run short 18 s before that mapping.
+ *
+ * And a last one, once an allocation finds no room with that done, or with a heap whose double leaves nothing to give, and no reserve of
+ * addresses is left either: the heap keeps room for 24 MB more than it holds, and the rest is the system's (heap_last). Subway Surfers
+ * ended as a picture of 3 MB found no room while 83 MB waited behind its heap's 66 (0.1.0.1015, HP Elite x3). And where the reserves that
+ * are left are smaller than what found no room.
  */
 #define HEAP_CAPACITY_MB 256u
 #define HEAP_LIMIT_MB 192u
@@ -1693,9 +1716,11 @@ void mg_artvm_native_allocation(i64 bytes)
 #define HEAP_LOWEST ((u64)96 << 20)            /* the lowered limit at the least, once an allocation found no room */
 #define HEAP_LOWEST_EARLY ((u64)128 << 20)     /* and while the addresses only run short */
 #define HEAP_LOWER_LEAST ((u64)16 << 20)       /* what it is to give at the least */
+#define HEAP_LAST_LEAST ((u64)64 << 20)        /* the last step: the limit at the least, */
+#define HEAP_LAST_MARGIN ((u64)24 << 20)       /* and what the heap may still grow by */
 
 enum { HEAP_OPEN, HEAP_CLEARED, HEAP_CLAMPED };
-enum { HEAP_AS_CLAMPED, HEAP_LOWER_EARLY, HEAP_LOWER_OUT };
+enum { HEAP_AS_CLAMPED, HEAP_LOWER_EARLY, HEAP_LOWER_OUT, HEAP_LOWER_LAST };
 
 static struct {
     u32 limit_mb;                  /* -XX:HeapGrowthLimit, below HEAP_CAPACITY_MB; 0: none */
@@ -1707,12 +1732,13 @@ static struct {
     jref m_total, m_clamp, m_clear;
     /* Once clamped: the limit lowered (heap_lower). */
     volatile u32 *set;             /* libart's MeglerHeapLimit; NULL in one without it */
-    volatile i32 lowered;          /* HEAP_AS_CLAMPED; HEAP_LOWER_EARLY as the addresses ran short; HEAP_LOWER_OUT: not again */
+    volatile i32 lowered;          /* HEAP_AS_CLAMPED; HEAP_LOWER_EARLY as the addresses ran short; HEAP_LOWER_OUT; HEAP_LOWER_LAST: not again */
     u32 now_mb;                    /* what it was lowered to */
     u32 given;                     /* mg_room_given as the heap was clamped, or lowered early */
     const char *volatile low_why;  /* the addresses said to be few (a literal), NULL while they were not */
-    const char *volatile out_why;  /* the allocation that found no room since (a literal), NULL while none did */
-    u64 again;                     /* a heap too big for it is looked at again then */
+    const char *volatile out_why;  /* the allocation that found no room since the last step (a literal), NULL while none did */
+    volatile bool out_big;         /* and it wanted more than any reserve of addresses holds */
+    u64 again, last_again;         /* a heap too big for it is looked at again then; the same for the last step */
     u32 main;                      /* the app's main thread, by number */
 } H;
 
@@ -1816,6 +1842,12 @@ static bool heap_decide(void *env, bool clamp, const char *why, u64 footprint)
     return true;
 }
 
+/* Whether the last of it may go: an allocation found no room since the last step, and there is no reserve of addresses to give, or none as big as it. */
+static bool heap_last(void)
+{
+    return H.out_why && H.lowered != HEAP_LOWER_LAST && (H.out_big || !mg_host_reserve_held(NULL)) && mg_time_monotonic_ns() >= H.last_again;
+}
+
 /*
  * Why the clamped heap's limit is to be lowered, and what it is to keep at the least: an allocation found no room since, or
  * found some only as a reserve was given for it; or the addresses are few, for the first step alone. NULL: it is not.
@@ -1824,7 +1856,10 @@ static const char *heap_out(u64 *least)
 {
     const char *why = H.out_why;
     *least = HEAP_LOWEST;
-    if (H.lowered == HEAP_LOWER_OUT) return NULL;
+    if (H.lowered >= HEAP_LOWER_OUT) {
+        *least = HEAP_LAST_LEAST;
+        return heap_last() ? why : NULL;
+    }
     if (!why && mg_room_given() != H.given) why = "room was made for an allocation that found none";
     if (!why && H.low_why && H.lowered == HEAP_AS_CLAMPED) {
         why = H.low_why;
@@ -1833,19 +1868,19 @@ static const char *heap_out(u64 *least)
     return why;
 }
 
-/* The clamped heap's limit lowered to twice its footprint, each step once for the run; false where that gives too little (looked at again in 5 s: a collection may have made the heap smaller). */
+/* The clamped heap's limit lowered to twice its footprint, or in the last step to little more than that, each step once for the run; false where that gives too little (looked at again in 5 s: a collection may have made the heap smaller). */
 static bool heap_lower_step(void *env, const char *why, u64 least, u64 footprint)
 {
     const u64 now = mg_time_monotonic_ns();
-    const i32 was = H.lowered, step = least < HEAP_LOWEST_EARLY ? HEAP_LOWER_OUT : HEAP_LOWER_EARLY;
+    const i32 was = H.lowered, step = least == HEAP_LAST_LEAST ? HEAP_LOWER_LAST : least < HEAP_LOWEST_EARLY ? HEAP_LOWER_OUT : HEAP_LOWER_EARLY;
     const u32 from = H.now_mb ? H.now_mb : H.limit_mb;
-    u64 limit = MG_ALIGN_UP(2 * footprint, (u64)1 << 20);
+    u64 limit = MG_ALIGN_UP(step == HEAP_LOWER_LAST ? footprint + HEAP_LAST_MARGIN : 2 * footprint, (u64)1 << 20), *const again = step == HEAP_LOWER_LAST ? &H.last_again : &H.again;
     u32 free0 = 0, largest0 = 0, free1 = 0, largest1 = 0, reserved = 0, committed = 0, got;
     char addresses[120];
     bool said;
-    if (!H.set || was >= step || now < H.again) return false;
+    if (!H.set || was >= step || now < *again) return false;
     if (limit < least) limit = least;
-    H.again = now + 5000000000ull;
+    *again = now + 5000000000ull;
     if (limit + HEAP_LOWER_LEAST > ((u64)from << 20) || mg_atomic_cas(&H.lowered, was, step) != was) return false;
     said = mg_host_address_space(&free0, &largest0, &reserved, &committed);
     *H.set = (u32)limit;
@@ -1860,7 +1895,12 @@ static bool heap_lower_step(void *env, const char *why, u64 least, u64 footprint
         return false;
     }
     H.now_mb = got >> 20;
-    H.again = 0;
+    *again = 0;
+    /* (Done for: the next that finds none asks for the last step.) */
+    if (step >= HEAP_LOWER_OUT) {
+        H.out_why = NULL;
+        H.out_big = false;
+    }
     mg_room_note();
     H.given = mg_room_given();
     addresses[0] = 0;
@@ -1878,6 +1918,8 @@ static bool heap_lower(void *env, const char *why, u64 least, u64 footprint)
     bool given;
     if (mg_atomic_cas(&busy, 0, 1) != 0) return false;
     given = heap_lower_step(env, why, least, footprint);
+    /* (Where its double leaves nothing to give: a heap of 100 MB.) */
+    if (!given && least != HEAP_LAST_LEAST && heap_last()) given = heap_lower_step(env, why, HEAP_LAST_LEAST, footprint);
     mg_atomic_xchg(&busy, 0);
     return given;
 }
@@ -1888,8 +1930,11 @@ void mg_artvm_heap_short(const char *why)
     mg_atomic_cas_ptr((void *volatile *)(void *)&H.short_why, NULL, (void *)why);
 }
 
-void mg_artvm_heap_out(const char *why)
+void mg_artvm_heap_out(const char *why, u64 bytes)
 {
+    u32 count = 0;
+    const u32 held = mg_host_reserve_held(&count);
+    if (count && bytes > ((u64)(held / count) << 20)) H.out_big = true;
     if (H.decided != HEAP_CLAMPED) mg_artvm_heap_short(why);
     else if (!H.out_why) mg_atomic_cas_ptr((void *volatile *)(void *)&H.out_why, NULL, (void *)why);
 }
@@ -1945,7 +1990,7 @@ bool mg_artvm_heap_wanted(void)
     u64 least;
     if (!H.limit_mb) return false;
     if (H.decided == HEAP_OPEN) return H.short_why || mg_room_given();
-    return H.decided == HEAP_CLAMPED && H.set && heap_out(&least) && mg_time_monotonic_ns() >= H.again;
+    return H.decided == HEAP_CLAMPED && H.set && ((heap_out(&least) && mg_time_monotonic_ns() >= (least == HEAP_LAST_LEAST ? H.last_again : H.again)) || heap_last());
 }
 
 void mg_artvm_heap_tick(void)
@@ -1971,7 +2016,7 @@ bool mg_artvm_heap_give(const char *why)
 {
     void *env;
     u64 footprint;
-    if (!H.limit_mb || H.decided == HEAP_CLEARED || H.lowered == HEAP_LOWER_OUT || !A.on || !(env = live_env()) || !heap_methods(env)) return false;
+    if (!H.limit_mb || H.decided == HEAP_CLEARED || H.lowered >= HEAP_LOWER_OUT || !A.on || !(env = live_env()) || !heap_methods(env)) return false;
     footprint = heap_footprint(env);
     if (H.decided == HEAP_CLAMPED) return footprint && heap_lower(env, why, HEAP_LOWEST, footprint);
     /* (A heap that needs its tail keeps it: cleared, the picture is left to the collection.) */
@@ -1980,6 +2025,16 @@ bool mg_artvm_heap_give(const char *why)
         return false;
     }
     return heap_decide(env, true, why, footprint);
+}
+
+bool mg_artvm_heap_give_last(const char *why)
+{
+    void *env;
+    u64 footprint;
+    if (!H.limit_mb || H.decided != HEAP_CLAMPED || !A.on || !(env = live_env()) || !heap_methods(env)) return false;
+    mg_artvm_heap_out(why, 0);
+    footprint = heap_footprint(env);
+    return footprint && heap_last() && heap_lower(env, why, HEAP_LAST_LEAST, footprint);
 }
 
 u32 mg_artvm_heap_limit_mb(void) { return A.on ? H.limit_mb : 0; }
@@ -2740,7 +2795,7 @@ static void stop_over(void)
     if (!g_stop.began || took < 120000000ull) return;
     line[0] = 0;
     for (i = 0; i < g_stop.n && i < (int)MG_COUNT(g_stop.of) && at < sizeof(line) - 200; i++)
-        at += (size_t)snprintf(line + at, sizeof(line) - at, "%s%d %s", i ? "; " : "", g_stop.of[i].tid, g_stop.of[i].doing);
+        at += mg_put(line + at, sizeof(line) - at, "%s%d %s", i ? "; " : "", g_stop.of[i].tid, g_stop.of[i].doing);
     mg_info("art: all threads were stopped for %u ms, %d of them ran as it began: %s", (unsigned)(took / 1000000u), g_stop.n, line);
 }
 static int monitor_waits(int tid, int what)
@@ -5394,6 +5449,11 @@ static void jnitrace_flag(const char *rest, void *user)
 }
 
 static void verbose_flag(const char *rest, void *user) { snprintf((char *)user, 40, "-verbose:%s", rest); }
+static void large_kb_flag(const char *rest, void *user)
+{
+    const int n = atoi(rest);
+    if (n >= 12 && n <= 4096) *(u32 *)user = (u32)n;
+}
 
 static void stacks_flag(const char *rest, void *user)
 {
@@ -5405,7 +5465,7 @@ static bool create_vm(void)
 {
     static const char *const boot[] = { "core-oj", "core-libart", "conscrypt", "okhttp", "bouncycastle", "apache-xml" };
     char *lib_dir, *path, *boot_path, *boot_locations, *class_path;
-    jvm_option options[48];
+    jvm_option options[64];
     jvm_init_args args;
     mg_lib *art;
     void *create, *vm = NULL, *env = NULL;
@@ -5564,11 +5624,13 @@ static bool create_vm(void)
         } else {
             /* ART's JIT (milestone 6): the app's methods that run often compiled as they run, by the compiler libdex2oat.so
                holds (patch-art.py, "jitlibrary"), with explicit null and stack checks ("jitexplicit"). Its code cache grows
-               to 32 MB at most, half ART's default: the whole range is reserved up front, and the 950's apps are short of
-               addresses before they are short of memory. On a weak phone (MG_AOT_WEAK_PHONE_MB or less, where Windows gives
-               each app a 390 MB commit limit and apps are compiled ahead of time), 8 MB saves 24 MB of committed memory. */
+               to 16 MB at most, a quarter of ART's default: the whole range is reserved up front, and committed, and an app
+               is short of addresses before it is short of memory. Spotify, compiled by its profile, had 1067 methods
+               compiled as they ran in its first 24 s, 2.2 MB of the cache; a cache that is full lets go of what does not
+               run. (32 MB up to 0.1.0.1016.) On a weak phone (MG_AOT_WEAK_PHONE_MB or less, where Windows gives each app a
+               390 MB commit limit) 8 MB. */
             options[n++].option = "-Xusejit:true";
-            options[n++].option = weak_phone ? "-Xjitmaxsize:8m" : "-Xjitmaxsize:32m";
+            options[n++].option = weak_phone ? "-Xjitmaxsize:8m" : "-Xjitmaxsize:16m";
             mg_info("art: the JIT on%s", weak_phone ? " (8 MB cache on a weak phone)" : "");
         }
     }
@@ -5586,6 +5648,18 @@ static bool create_vm(void)
         if (mb) mg_info("art: the heap starts with %u MB (the flag art-heap-start-<MB>)", (unsigned)mb);
     }
     options[n++].option = "-Xmx256m";
+    /*
+     * An array or a string of 64 KB or more has a mapping of its own, not one of 12 KB as ART has it: Windows hands out addresses
+     * by 64 KB, so that Subway Surfers' 767 such objects of 29 MB took 54 (0.1.0.1015), each a call to the system to make and one to
+     * let go, with its pages faulted in anew. The smaller ones are the main space's, in runs of pages it keeps. The flag art-large-kb-<N>.
+     */
+    {
+        static char large[40];
+        u32 kb = 64;
+        mg_flags_each("art-large-kb-", large_kb_flag, &kb);
+        snprintf(large, sizeof(large), "-XX:LargeObjectThreshold=%uk", (unsigned)kb);
+        options[n++].option = large;
+    }
     /* The heap's growth limit below its capacity, its main space in pieces (see "the heap's tail"). */
     {
         static char limit[40];
@@ -5746,6 +5820,9 @@ int mg_artvm_thread_state(const mg_gthread *t) { (void)t; return 0; }
 bool mg_artvm_is_code(mg_addr a) { (void)a; return false; }
 bool mg_artvm_monitor_exit(mg_jobj *o) { (void)o; return false; }
 bool mg_artvm_leave(const mg_gthread *t) { (void)t; return true; }
+void mg_artvm_thread_ends(void) {}
+void mg_artvm_call_begin(mg_artvm_call *c) { (void)c; }
+void mg_artvm_call_end(mg_artvm_call *c) { (void)c; }
 bool mg_artvm_presumed(void) { return false; }
 void mg_artvm_set_root(const char *root)
 {
@@ -5774,8 +5851,6 @@ int mg_artvm_bind(void) { return 0; }
 mg_jobj *mg_artvm_handle(void *ref) { (void)ref; return NULL; }
 void *mg_artvm_ref(const mg_jobj *o) { (void)o; return NULL; }
 void mg_artvm_flush(void) { }
-void mg_artvm_call_begin(mg_artvm_call *c) { (void)c; }
-void mg_artvm_call_end(mg_artvm_call *c) { (void)c; }
 bool mg_artvm_call_static(const char *cls, const char *name, const char *sig, const mg_jvalue *args, mg_jvalue *ret) { (void)cls; (void)name; (void)sig; (void)args; (void)ret; return false; }
 bool mg_artvm_call_virtual(mg_jobj *self, const char *name, const char *sig, const mg_jvalue *args, mg_jvalue *ret) { (void)self; (void)name; (void)sig; (void)args; (void)ret; return false; }
 mg_jobj *mg_artvm_new(const char *cls, const char *ctor_sig, const mg_jvalue *args) { (void)cls; (void)ctor_sig; (void)args; return NULL; }
@@ -5827,7 +5902,7 @@ void mg_artvm_run_finalization(void) { }
 void mg_artvm_native_allocation(i64 bytes) { (void)bytes; }
 void mg_artvm_heap_bound(bool large_heap) { (void)large_heap; }
 void mg_artvm_heap_short(const char *why) { (void)why; }
-void mg_artvm_heap_out(const char *why) { (void)why; }
+void mg_artvm_heap_out(const char *why, u64 bytes) { (void)why; (void)bytes; }
 void mg_artvm_heap_low(const char *why) { (void)why; }
 bool mg_artvm_heap_await(void) { return false; }
 void mg_artvm_heap_tick(void) { }
@@ -5835,6 +5910,7 @@ bool mg_artvm_heap_wanted(void) { return false; }
 void mg_artvm_stacks_short(bool is_short) { (void)is_short; }
 u32 mg_artvm_heap_limit_mb(void) { return 0; }
 bool mg_artvm_heap_give(const char *why) { (void)why; return false; }
+bool mg_artvm_heap_give_last(const char *why) { (void)why; return false; }
 void mg_artvm_heap_said(char *out, size_t cap)
 {
     if (cap) out[0] = 0;

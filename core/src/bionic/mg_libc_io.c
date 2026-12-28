@@ -294,7 +294,7 @@ int mg_fs_host_fonts(const char *guest_root, const char *list, const char *made,
     usable = (mg_fs_font *)mg_alloc((size_t)count * sizeof(*usable));
     memcpy(out, xml, head);
     n = head;
-    n += (size_t)snprintf(out + n, cap - n, "    <!-- The host's own fonts (megler_run_config.host_fonts). -->\n");
+    n += mg_put(out + n, cap - n, "    <!-- The host's own fonts (megler_run_config.host_fonts). -->\n");
     for (i = 0; i < count; i++) {
         const mg_fs_font *f = &fonts[i];
         const char *ext;
@@ -304,11 +304,11 @@ int mg_fs_host_fonts(const char *guest_root, const char *list, const char *made,
         guest = mg_sprintf("%s/fonts/host/%d%s", guest_root, used, ext);
         mount_put(guest, f->path, MOUNT_READ_ONLY | MOUNT_HOST_FILE);
         free(guest);
-        n += (size_t)snprintf(out + n, cap - n, "    <family lang=\"%s\">\n        <font weight=\"400\" style=\"normal\"", f->langs);
-        if (f->index) n += (size_t)snprintf(out + n, cap - n, " index=\"%d\"", f->index);
-        n += (size_t)snprintf(out + n, cap - n, ">host/%d%s</font>\n    </family>\n", used, ext);
+        n += mg_put(out + n, cap - n, "    <family lang=\"%s\">\n        <font weight=\"400\" style=\"normal\"", f->langs);
+        if (f->index) n += mg_put(out + n, cap - n, " index=\"%d\"", f->index);
+        n += mg_put(out + n, cap - n, ">host/%d%s</font>\n    </family>\n", used, ext);
         if (said && said_n + 2 < said_size)
-            said_n += (size_t)snprintf(said + said_n, said_size - said_n, "%s%s", used ? ", " : "", f->langs);
+            said_n += mg_put(said + said_n, said_size - said_n, "%s%s", used ? ", " : "", f->langs);
         if (said && said_n >= said_size) said_n = said_size - 1;
         usable[used++] = *f;
     }
@@ -1314,8 +1314,10 @@ static void map_files_list(void (*add)(const char *name, void *user), void *user
  * and one renderer process serves every tab: each copy of libchrome.so is 100 MB of the 2 GB of addresses a process has on
  * the phone, which have room for two beside the rest and hardly for a third.
  *
- * And no site of its own process: --disable-site-isolation-trials, the partial site isolation Android's Chrome leaves out
- * on a phone under 1900 MB. On the HP Elite x3 (3.2 GB) Chrome locked its renderer to a site that sent
+ * And no site of its own process: --disable-site-isolation-for-policy, the partial site isolation Android's Chrome leaves out
+ * on a phone under 1900 MB. (Chromium has a second name for the same, --disable-site-isolation-trials, for a user who sets it in
+ * about:flags: with it each start of Chrome said "You are using an unsupported feature flag ... Stability and security will
+ * suffer", up to 0.1.0.989. The user set nothing.) On the HP Elite x3 (3.2 GB) Chrome locked its renderer to a site that sent
  * Cross-Origin-Opener-Policy (Google's search, DuckDuckGo's) or where a password was typed, and the limit of one renderer
  * gives way to that lock: the next site had a process started for it past the limit, whose copy of libchrome.so found no
  * 101 MB of addresses left in one piece (0.1.0.794: browserbench.org from DuckDuckGo's results, "no address space for 101
@@ -1329,7 +1331,7 @@ static void map_files_list(void (*add)(const char *name, void *user), void *user
  *
  * On a 64-bit Megler (ARM64, x64: Windows 10 Mobile's ARM64 builds, a PC) every Chromium-based app has its renderer in a
  * process of its own so (chromium_processes), with Chrome's --in-process-gpu, --renderer-process-limit=1 and
- * --disable-site-isolation-trials but not its low-end mode: its addresses are no limit there, and a single process fails
+ * --disable-site-isolation-for-policy but not its low-end mode: its addresses are no limit there, and a single process fails
  * Chromium's own checks. Microsoft Edge's renderer, on a thread of the browser's, added an observer to a registry of the
  * browser's as its first navigation committed (RenderFrameImpl::DidCommitNavigation, a function-local static's first use),
  * and Chromium's ObserverList::AddObserver checked that it was the registry's own sequence: brk at libchrome.so+0x6d5b5f8
@@ -1677,11 +1679,12 @@ static char *synthetic(const char *g, size_t *size)
         tb_add(&t, "Hardware\t: Qualcomm Technologies, Inc MSM\nRevision\t: 0000\nSerial\t\t: 0000000000000000\n");
 #endif
     } else if (!strcmp(g, "/proc/meminfo")) {
-        u64 limit = mg_mem_told(), used = mg_mem_usage(); /* (the flag memory-<MB>'s, else the process's limit) */
+        u64 limit = mg_mem_told(), left;                  /* (the flag memory-<MB>'s, else the process's limit) */
         if (!limit) limit = 1024ull * 1024 * 1024;
+        left = mg_mem_told_free(limit);
         tb_add(&t, "MemTotal:       %u kB\nMemFree:        %u kB\nMemAvailable:   %u kB\nBuffers:        0 kB\nCached:         0 kB\n"
                    "SwapTotal:      0 kB\nSwapFree:       0 kB\n",
-               (unsigned)(limit >> 10), (unsigned)((limit > used ? limit - used : 0) >> 10), (unsigned)((limit > used ? limit - used : 0) >> 10));
+               (unsigned)(limit >> 10), (unsigned)(left >> 10), (unsigned)(left >> 10));
     } else if (!strcmp(g, "/proc/self/maps") || !strcmp(g, "/proc/self/smaps")) {
         const bool details = g[11] == 's';
         maps_text(&t, details);
@@ -1885,9 +1888,9 @@ static char *synthetic(const char *g, size_t *size)
         const int level = mg_egl_angle_level_ahead();
         const char *depth = level > 0 && level < 0xA100 ? NO_DEPTH_TEXTURES : "";
         if (chrome_itself())
-            tb_add(&t, "chrome --in-process-gpu --renderer-process-limit=1 --disable-site-isolation-trials --enable-low-end-device-mode%s%s\n",
+            tb_add(&t, "chrome --in-process-gpu --renderer-process-limit=1 --disable-site-isolation-for-policy --enable-low-end-device-mode%s%s\n",
                    mg_flag("chrome-msaa") ? "" : " --gpu-rasterization-msaa-sample-count=0", depth);
-        else if (chromium_processes()) tb_add(&t, "chrome --in-process-gpu --renderer-process-limit=1 --disable-site-isolation-trials%s\n", depth);
+        else if (chromium_processes()) tb_add(&t, "chrome --in-process-gpu --renderer-process-limit=1 --disable-site-isolation-for-policy%s\n", depth);
         else tb_add(&t, "chrome --single-process --in-process-gpu%s\n", depth);
     } else {
         return NULL;
@@ -4486,6 +4489,15 @@ static u32 file_ino(const char *host_path)
         mg_lock_release(&g_io_lock);
     }
     return ino;
+}
+
+bool mg_fs_host_file_open(const char *host_path)
+{
+    bool open;
+    mg_lock_acquire(&g_io_lock);
+    open = ino_open(ino_of_key(path_hash(host_path))) > 0;
+    mg_lock_release(&g_io_lock);
+    return open;
 }
 
 /*

@@ -465,6 +465,16 @@ static void MEGLER_CB a_write(void *user, const int16_t *samples, int frames)
 }
 
 /*
+ * How long until what was written last is heard (megler_audio_host.delay), by which an app that shows a film keeps its pictures to the sound: what waits for the
+ * output's thread, and what is ahead in the stream. A Bluetooth headset's own part nobody says. -1: the stream does not run yet.
+ */
+static int MEGLER_CB a_delay(void *user)
+{
+    (void)user;
+    return g_pcm && g_going && !g_rest_asked ? (int)(g_put - g_got) * 10000 + (g_plain ? g_frags * g_frag_us : stream_ahead(a_now_us())) : -1;
+}
+
+/*
  * The phone's volume, which is Android's media volume (megler_set_media_volume; megler_audio_host.volume): followed as BPS's
  * audio mixer tells it -- the volume keys, a video player's swipe, Android's Settings' slider are one volume --, 0 to 100 of
  * the output the sound goes to. Setting it needs the BAR's permission set_audio_volume (tool.c). On the main loop; an app
@@ -536,6 +546,7 @@ megler_audio_host player_audio_host(void)
     h.write = a_write;
     h.route = a_route;
     h.volume = a_volume;
+    h.delay = a_delay;
     h.rest = a_rest;
     return h;
 }

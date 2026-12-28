@@ -4,6 +4,7 @@
 #include <bb/cascades/ScreenIdleMode>
 #include <bb/cascades/Window>
 #include <bb/data/JsonDataAccess>
+#include <bb/device/DisplayInfo>
 #include <bb/system/InvokeManager>
 #include <bb/system/InvokeRequest>
 #include <bb/system/InvokeTargetReply>
@@ -425,6 +426,15 @@ void Library::queue(const QString &what, const QString &arg)
     if (!m_proc) next();
 }
 
+/* The dots an inch apps are told of, by which a bundle's splits are chosen: Megler's setting, else by the screen, as the player has it (app/bb10/player.c, density_of). */
+static int densityOf(const QString &set)
+{
+    const QSize screen = bb::device::DisplayInfo().pixelSize();
+    const int across = qMin(screen.width(), screen.height());
+    if (set.toInt() > 0) return set.toInt();
+    return across >= 1000 ? 480 : across >= 650 || across <= 0 ? 320 : 240;
+}
+
 void Library::next()
 {
     if (m_proc || m_queue.isEmpty()) {
@@ -450,6 +460,7 @@ void Library::next()
     QStringList env = QProcess::systemEnvironment();
     env << "MEGLER_PLAYER=" + appDir() + "/megler-player";
     env << "MEGLER_LANGS=" + phoneLocale().section('-', 0, 0) + ",en";
+    env << "MEGLER_DPI=" + QString::number(densityOf(setting("megler.density")));
     m_proc->setEnvironment(env);
     connect(m_proc, SIGNAL(readyRead()), this, SLOT(onOutput()));
     connect(m_proc, SIGNAL(finished(int, QProcess::ExitStatus)), this, SLOT(onFinished(int, QProcess::ExitStatus)));

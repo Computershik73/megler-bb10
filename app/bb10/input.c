@@ -1,5 +1,5 @@
 /*
- * What is not a finger: a mouse, a game controller and a keyboard of keys (a Bluetooth one's, a Q10's or a Passport's own), as BlackBerry
+ * What is not a finger: a mouse, a game controller, a Classic's trackpad and a keyboard of keys (a Bluetooth one's, a Q10's or a Passport's own), as BlackBerry
  * 10's Screen tells of them, for an app as Android has them (megler_mouse, megler_gamepad_axes, megler_device_key, megler_key_meta,
  * and Android's list of input devices, megler_input_device).
  *
@@ -10,6 +10,7 @@
 
 #include <screen/screen.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/keycodes.h>
 
@@ -181,12 +182,67 @@ void player_input_begin(void)
         if (screen_get_device_property_iv(devices[i], SCREEN_PROPERTY_TYPE, &kind) == 0 && (kind == SCREEN_EVENT_GAMEPAD || kind == SCREEN_EVENT_JOYSTICK)) pad_of(devices[i]);
 }
 
+/* ------------------------------------------------------------------------------------------------------- a trackpad */
+
+/*
+ * A Classic's: how far a finger went over it since the last event, and whether it is pressed. An arrow key for each step, as Android has a phone's own (KEYCODE_DPAD_*), its press the
+ * middle one's (KEYCODE_DPAD_CENTER); in a text field the arrows are the cursor's. No Classic was at hand: that it is this event, and how far a step should be, is a guess, and the first
+ * dozen events are in the log, for whoever has one.
+ */
+#define TRACK_STEP 50
+
+static void track_arrows(int key, int n)
+{
+    if (n > 8) n = 8;
+    while (n-- > 0) {
+        if (player_keyboard_arrow(key)) continue;
+        megler_key_meta(key, true, 0);
+        megler_key_meta(key, false, 0);
+    }
+}
+
+static void track_event(screen_event_t sev)
+{
+    static int x, y, told;
+    static bool pressed;
+    int went[2] = { 0, 0 }, buttons = 0, count = 0, n;
+    screen_get_event_property_iv(sev, SCREEN_PROPERTY_DISPLACEMENT, went);
+    screen_get_event_property_iv(sev, SCREEN_PROPERTY_BUTTONS, &buttons);
+    if (!told) megler_input_device(MEGLER_DEVICE_ID_KEYBOARD, MEGLER_DEVICE_KEYBOARD, true, "Keyboard", 0, 0);
+    if (told < 12) {
+        told++;
+        screen_get_event_property_iv(sev, SCREEN_PROPERTY_JOG_COUNT, &count);
+        player_log("input: a trackpad: went %d,%d, count %d, buttons %#x", went[0], went[1], count, (unsigned)buttons);
+    }
+    x += went[0];
+    y += went[1];
+    /* (One way at a time, the one it went further.) */
+    if (abs(x) >= abs(y)) {
+        if ((n = x / TRACK_STEP)) track_arrows(n > 0 ? 22 : 21, abs(n)), x -= n * TRACK_STEP, y = 0;
+    } else if ((n = y / TRACK_STEP)) {
+        track_arrows(n > 0 ? 20 : 19, abs(n)), y -= n * TRACK_STEP, x = 0;
+    }
+    if ((buttons != 0) != pressed) {
+        pressed = !pressed;
+        x = y = 0;
+        megler_key_meta(23, pressed, 0);
+    }
+}
+
 bool player_input_screen(screen_event_t sev, int type)
 {
+    static unsigned known;
     switch (type) {
     case SCREEN_EVENT_POINTER: mouse_event(sev); return true;
     case SCREEN_EVENT_GAMEPAD: case SCREEN_EVENT_JOYSTICK: pad_event(sev, type); return true;
     case SCREEN_EVENT_DEVICE: device_event(sev); return true;
-    default: return false;
+    case SCREEN_EVENT_JOG: track_event(sev); return true;
+    default:
+        /* (Of other phones than the one this was made on: what they send that nobody here takes is said once.) */
+        if (type >= SCREEN_EVENT_JOG && type < 32 && !(known & (1u << type))) {
+            known |= 1u << type;
+            if (type == SCREEN_EVENT_GESTURE || type == SCREEN_EVENT_INPUT_CONTROL) player_log("input: an event of the kind %d, which nothing is made of", type);
+        }
+        return false;
     }
 }

@@ -959,6 +959,21 @@ static int compile_main(megler_run_config *run, const char *package, const char 
     return g_compile_result == MEGLER_COMPILED || g_compile_result == MEGLER_COMPILED_ALREADY ? 0 : g_compile_result == MEGLER_COMPILE_NONE ? 4 : 1;
 }
 
+/*
+ * The keys of a Classic's belt, which BlackBerry 10.3.1 brought: Back is Android's, Send and End stay the phone's. It waits for the answer. The calls are asked for by name, for an older
+ * system has none, and the player is to start there too.
+ */
+static bool belt_back(bps_event_t *ev)
+{
+    int (*key_of)(bps_event_t *) = (int (*)(bps_event_t *))dlsym(RTLD_DEFAULT, "navigator_event_get_syskey_key");
+    const char *(*id_of)(bps_event_t *) = (const char *(*)(bps_event_t *))dlsym(RTLD_DEFAULT, "navigator_event_get_syskey_id");
+    int (*answer)(const char *, bool) = (int (*)(const char *, bool))dlsym(RTLD_DEFAULT, "navigator_syskey_press_response");
+    const char *id = id_of ? id_of(ev) : NULL;
+    const bool back = key_of && key_of(ev) == NAVIGATOR_SYSKEY_BACK;
+    if (id && answer) answer(id, back);
+    return back;
+}
+
 int main(int argc, char **argv)
 {
     static megler_config cfg;
@@ -1263,8 +1278,8 @@ int main(int argc, char **argv)
                 player_log_flush();                     /* (the navigator waits a moment, and no longer) */
                 megler_stop();
                 quit = 1;
-            } else if (code == NAVIGATOR_SWIPE_DOWN || code == NAVIGATOR_BACK) {
-                /* BB10 has no Back key: the swipe down from the top edge is it here (the keyboard's while it is up). */
+            } else if (code == NAVIGATOR_SWIPE_DOWN || code == NAVIGATOR_BACK || (code == NAVIGATOR_SYSKEY_PRESS && belt_back(ev))) {
+                /* BB10 has no Back key, but for a Classic's: the swipe down from the top edge is it here (the keyboard's while it is up). */
                 if (!player_keyboard_back()) {
                     int r = megler_back(500, 3000);
                     player_log("navigator: back (%d)", r);
@@ -1275,6 +1290,10 @@ int main(int argc, char **argv)
             } else if (code == NAVIGATOR_DEVICE_LOCK_STATE) {
                 g_locked = navigator_event_get_device_lock_state(ev) != NAVIGATOR_DEVICE_LOCK_STATE_UNLOCKED;
                 win_shown();
+            } else if (code == NAVIGATOR_LOW_MEMORY) {
+                /* (The app itself is told by the core, which looks at the same twice a second: mg_mem_room.) */
+                player_log("navigator: the phone is short of memory (%d)", navigator_event_get_severity(ev));
+                player_gpu_trim();
             } else if (code == NAVIGATOR_APP_STATE) {
                 /* The scheduler's partitions: an app without run_when_backgrounded is stopped behind others (a frozen
                  * process, as Windows' suspended app): what it holds is let go first, and taken back as it runs again. */

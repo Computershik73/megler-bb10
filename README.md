@@ -5,11 +5,11 @@ Android apps on BlackBerry 10 (QNX 8, ARMv7), by the core of
 BlackBerry process, and the core stands in for the Linux kernel, bionic and the system's services. BlackBerry's own Android
 runtime (4.3) is not used.
 
-**State, 2026-12-27.** The library (0.1.0.50) installs APKs, each an app of its own on the home screen. Tried on one phone, a
-BlackBerry Leap with 10.3.3: Google Play with an account signed in, TikTok Lite at 25 to 30 frames a second, Reddit, AIDA64, Google's
-Calculator, Android's Settings, a WebView of Chromium's, sound behind other apps, notifications in the Hub, BlackBerry's keyboard,
-its file picker and camera. The Z10, Z30, Q5, Q10, Classic and Passport have not been tried. What is open is in
-[docs/PORT-STATUS.md](docs/PORT-STATUS.md).
+**State, 2026-12-28.** The library, now 0.1.0.51, installs APKs, each an app of its own on the home screen. What ran on a
+BlackBerry Leap with 10.3.3, with the versions up to 0.1.0.50: Google Play with an account signed in, TikTok Lite at 25 to 30
+frames a second, Reddit, AIDA64, Google's Calculator, Android's Settings, a WebView of Chromium's, sound behind other apps,
+notifications in the Hub, BlackBerry's keyboard, its file picker and camera. The Z10, Z30, Q5, Q10, Classic and Passport have
+not been tried. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
 
 **It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
 root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
