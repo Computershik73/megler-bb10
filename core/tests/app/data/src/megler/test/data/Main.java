@@ -35,8 +35,12 @@ public class Main extends Activity {
         boolean run() throws Throwable;
     }
 
+    /** The steps to run, a name a line in the file "only" among the app's files: for a phone, where all of them take minutes. Without it, all. */
+    private java.util.List<String> only;
+
     private void step(String name, Step s) {
         boolean held;
+        if (only != null && !only.contains(name)) return;
         detail = null;
         try {
             held = s.run();
@@ -187,6 +191,11 @@ public class Main extends Activity {
             }
         });
         Log.i("DataTest", "onCreate");
+        try {
+            only = java.nio.file.Files.readAllLines(new File(getFilesDir(), "only").toPath());
+        } catch (java.io.IOException e) {
+            only = null;
+        }
         final Notes helper = new Notes(this, "notes.db", 1);
         final SQLiteDatabase db = helper.getWritableDatabase();
         final long run = DatabaseUtils.longForQuery(db, "SELECT count(*) FROM runs", null) + 1;
@@ -3161,6 +3170,15 @@ public class Main extends Activity {
             final android.accounts.AccountManager am = android.accounts.AccountManager.get(this);
             final android.accounts.Account google = new android.accounts.Account("signed out by run " + run, "com.google");
             final android.accounts.Account other = new android.accounts.Account("kept by run " + run, "megler.test.kept");
+            /*
+             * Not where somebody's own Google account is: the mark signs every one of them out, in the file all of Megler's apps share, and there is no way back but to sign in again
+             * (the owner of a BlackBerry had to, 2026-12-28, after this app was run on it).
+             */
+            for (android.accounts.Account own : am.getAccountsByType(google.type))
+                if (!own.name.startsWith("signed out by run ")) {
+                    Log.i("DataTest", "google-signed-out left out: there is a Google account that is not this app's");
+                    return true;
+                }
             int googleWere = am.getAccountsByType(google.type).length, otherWere = am.getAccountsByType(other.type).length;
             boolean added = am.addAccountExplicitly(google, null, null) && am.addAccountExplicitly(other, null, null);
             File accounts = (File) Class.forName("megler.Accounts").getMethod("file").invoke(null);
@@ -11629,8 +11647,28 @@ public class Main extends Activity {
             boolean drawnOk = bm.getPixel(15, 25) == 0xFFFFFFFF && bm.getPixel(35, 25) == 0xFFFFFFFF && bm.getPixel(25, 25) == 0
                 && bm.getPixel(45, 35) == 0;
             why.append(" drawn=").append(drawnOk);
+            /* Added paths of any length, the first into an empty path and the next after it: a picture of Lottie's with a hundred curves in a group (the Play Store's
+               microphone) was written past the end of the room there was for the path, over what lay beside it in the heap. */
+            boolean longOk = true;
+            for (int curves : new int[] { 40, 64, 65, 172, 1000, 5000 }) {
+                android.graphics.Path wave = new android.graphics.Path(), many = new android.graphics.Path();
+                wave.moveTo(0, 0);
+                for (int i = 0; i < curves; i++) wave.cubicTo(i * 2 + 1, 0, i * 2 + 1, 10, i * 2 + 2, 10);
+                wave.lineTo(curves * 2, 20);
+                wave.lineTo(0, 20);
+                wave.close();
+                for (int i = 0; i < 3; i++) many.addPath(wave, i * 3, i * 100);
+                many.computeBounds(b, true);
+                boolean ok = near(b.left, 0) && near(b.top, 0) && near(b.right, curves * 2 + 6) && near(b.bottom, 220);
+                c.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
+                c.drawPath(many, white);
+                ok &= bm.getPixel(20, 15) == 0xFFFFFFFF && bm.getPixel(20, 25) == 0;
+                if (!ok) why.append(" curves=").append(curves).append(' ').append(b.toShortString());
+                longOk &= ok;
+            }
+            why.append(" long=").append(longOk);
             detail = why.toString();
-            return matrixOk && offsetOk && transformedOk && lastOk && nestedOk && drawnOk;
+            return matrixOk && offsetOk && transformedOk && lastOk && nestedOk && drawnOk && longOk;
         });
     }
 

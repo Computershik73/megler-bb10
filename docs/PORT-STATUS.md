@@ -865,3 +865,82 @@ An app cannot do that: with twenty such threads in its part the system's program
   that could free a handle C still kept is mended since (megler-w10m 5a46d8622); whether it was that is not known.
 - TikTok Lite's recording screen opens; as it fetches its tools it has Play Store started beside it, and the phone's 2 GB do not hold both: it was ended.
 - Short gaps in TikTok Lite's sound as its feed turns.
+
+## 0.1.0.50: starts and updates, 2026-12-27 night
+
+Where 0.1.0.49 stood is above; what changed, measured on the Leap. Its battery was at 42 to 46 degrees most of the evening and the processor at half its speed with it, so numbers are only compared
+where they were taken in turns.
+
+- **An update of Megler.** 25 apps: 83 s, and 6 to 10 minutes before. A package's *form* (`library/<package>.form`, a sum of all that is in it but the player) says whether the player alone is another; then it
+  is put in the old one's place (`megler-player --tool player-put`), 1 s an app on a cool phone, also while the app runs. The first update to 0.1.0.50 is the long way once more: no form is known yet.
+  No app's code is looked at again after it (`aot/<package>/made` names the Android root and the APK, not Megler's version).
+- **The library's start.** 6 s, 25 to 90 before: `apps/apps.txt` is the player's work (`--tool apps`), not the shell's. An app Play Store hands over is taken in at once.
+- **An app's first frame.** TikTok Lite's main thread stood for half of its start at tasks of its settings' store (Keva, 190 files, six threads), half of that while the task was in the pool's queue. ART finds the
+  pool now and all its threads have the main thread's priority meanwhile (`MeglerPoolWaitedFor`): in turns 11.0, 10.7, 11.4 s against 15.2, 12.9, 14.5 (the flag no-pool-lending), warm phone.
+- **Right after an update** TikTok Lite's first video came after 34 s, 77 to 80 before, the phone warm both times.
+- The records of the libraries' patches (`aot/ld-cache`) went whenever a copy an app made of itself ended badly, and the next start of every app looked through the WebView's library anew, 12 to 19 s. They stay.
+- Small libraries are looked through 64 bytes at a time as they are patched.
+- The library compiles nothing while the battery is at 43 degrees or more.
+
+**Reddit** 2026.50.0 from Play Store: Google has an armeabi-v7a build of it (APKPure had arm64 alone). Installed from the Play Store in Megler, compiled in four minutes, first frame after 7.3 s; signed in with the
+phone's Google account at the first try; the feed, pictures, a post and its comments. Its videos, in the feed without sound and opened with it: the phone's own H.264 decoder, 28 to 29 pictures a second,
+nothing missing in the sound.
+
+**What a path costs.** A file fourteen folders deep, as an app's data is, takes 0.9 ms to open, nearly all of it the flash driver's processor time: some 0.05 for each folder and 0.25 for any path
+(`probe/depthcost.c`, at full speed). TikTok Lite opens 830 before its first frame. Not made cheaper yet.
+
+**The sound's gaps as the feed turns.** The flag trace-audio-chain says what the player's own threads do as its sound breaks off. What is left, two to seven gaps of 8 to 70 ms in a hundred seconds: a clip that begins
+anew (all of the player's threads wait, as on Android), and once in a run the copy TikTok Lite makes of itself (fork) 40 to 75 s after its start, which holds every thread of the process for as long as the
+process manager copies its memory, 0.32 to 0.46 s. What is gone:
+
+- *A copy that stood still, and was made again, and again.* What an app writes into a mapped file goes back to the file every five seconds, and each pass read all of every such file, 1 to 3 s of the 5 with
+  a lock in hand that a fork waits for. After two seconds of that the copy was made without the locks, and hung at the first one another thread had. Each 64 KB has a sum now (`probe/sumbench.c`, 35 us),
+  and what nobody wrote into is not read. In seven runs after it each copy was made at the first try.
+- *A page that a thread of a low priority waits for holds up the whole process.* Its addresses are in hand meanwhile: beside a thread one priority lower that touches a file's pages a mapping takes 1.5 to
+  3.9 ms and up to half a second, 0.4 without it (`probe/lowfault.c`). The Android root's code was brought into memory so, for up to 24 s; it is at the app's own priority now, and done in one.
+
+**Play Store ended by itself once in some forty starts**: "accessed deleted Global" in Thread.nativeCreate, half a minute after its start with everything at once. As ART makes a Java thread the layer asks which
+process' code makes it, by the class loader on the stack, for the services of Google Play are in the app's process (`code_process_art`). That is asked in a native of ART's own, where what Megler is given is held by
+nobody; every `new Thread` asks the same in a native of Megler's, whose end lets go of the loader's reference. Two threads that made threads at the same moment were enough. It is a call of its own now, which
+holds what it uses. The test app `procs` makes 1600 threads by four at once. Found by the run that ended, and ART now keeps who made and who let go of each global reference last (`refhistory`, megler-w10m's
+`tools/android9-art/patch-art.py`). What it was not: memory given back takes nothing beside it with it (`probe/discardrace.c`: 370 000 pages, memory short and the process copied meanwhile).
+
+**An update while Megler is at something.** The system asks Megler to end as another is put in its place, and waits two minutes for it. On 2026-12-28 it did not end: a step of its own was waiting for the same
+installer, and its last thread stood in a message to BlackBerry's keyboard service, for good: "navigator service failed", and only the phone's restart helped. The step is left to itself now, and a child is given
+nothing of what Megler has open. The kit says what to do where it happens all the same.
+
+**Pictures.** The player reads and writes them by code of its own now; before, PNG went through zlib a byte at a time, and Bitmap.compress made a PNG of everything, a JPEG asked for among it. On the Leap,
+at full speed, before and now: PNG 720 x 1280 388 and 45 ms, an icon of 192 x 192 15 and 3 ms; JPEG 1080 x 1350 310 and 33 ms, at half its size 86 and 18; WebP 720 x 900 60 and 18 ms. Written: PNG 720 x 1280
+691 ms, JPEG of the same 68 ms. PNG is `app/bb10/png.c` (all kinds, interlaced too, NEON where rows are undone); JPEG libjpeg-turbo 1.5.3 (`app/bb10/libjpeg-turbo`), as the phone's own has NEON for half of its
+reading and none for its writing; WebP has NEON in the shared core (`core/src/webp/mg_webp_dsp_*_neon.c`). `tools/test-pictures.py` reads and writes thousands on a PC, for ARM and with sanitizers, spoilt ones
+among them.
+
+**The sound output rests.** The mixer wrote silence for as long as an app ran, whatever it had paused. After three seconds in which no voice gives anything the output is emptied and left alone, and woken by the
+first sound (`megler_audio_host.rest`). Seen on the phone with TikTok Lite's video paused and played again.
+
+**Why the sound stuttered.** Three things, each found by measuring the one before (2026-12-28, before dawn):
+
+- *The mixer had no priority.* The thread that mixes what all of an app's tracks play ran as any thread of the app's does, at 11, below two hundred others: with TikTok Lite's feed it stood ready and waited for a
+  processor 60 to 110 ms at a time, a hundred times in ten seconds, and a tenth of the sound was silence nobody counted. It is above them all now (14), as Android's is.
+- *QSA's stream went one of two ways, by chance*: evenly, or with its queue running empty every 128 ms while the writer stood still (three starts of four; and any stream that had once run dry). It begins when it is
+  told to, with three fragments in it, and a thread of its own feeds it by the clock, with silence where the mixer is late (`app/bb10/audio.c`; `probe/qsastart.c`, `qsadelay.c`). A question to the phone's
+  sound service takes up to 80 ms with a busy app; a write takes none.
+- *libasound spoils d8 to d15*, registers that are its caller's (`app/bb10/qsa.h`).
+
+TikTok Lite's feed after it, sixty seconds: the mixer late 0 times, the stream dry 0 times, one gap of 7 ms in the app's own feeding; its videos at 30 pictures a second, one of 60 at 60. The videos' player goes by its
+sound: what held up the one held up the other. Once in a run TikTok Lite makes a copy of itself (fork), 0.25 to 0.5 s, once 2.1, and everything stands still for that.
+
+**A new Megler comes from within Megler.** From 0.1.0.50 on, tried whole on the phone: offered, downloaded, installed by the phone (which closes Megler for it), 140 s. The first screen says how much has come and can stop it.
+The download (`app/bb10/fetch.c`, `tools/test-fetch.py`) goes on where a connection was cut and leaves a slow one: GitHub gave 0.3 MB a second or 2.8, by chance, to the phone and a PC alike.
+
+**0.1.0.49 cannot update itself**: its own update stood still both times it was tried. The child that installs has the library's connection to BlackBerry's input methods (imfwk) open too, so the library, told to close, never ends;
+the installer gives up after four minutes, and until the phone is restarted nothing takes Megler's place, nor does the kit. So a release's BAR is named `Megler-BB10-<version>.bar` from 0.1.0.50 on, which 0.1.0.49
+does not look for: it offers nothing, and the way from it is the kit's.
+
+**A phone whose root may run no file but the system's own** (BlackBerry's PathTrust; AutoRoot's option `use.berrycore`, which the test Leap has, takes it away): the kit ran its commands as a file and was refused at
+its first step, on a Q10. They go to the phone's shell as input now, as the library's own always did (`tool.c`, root_run).
+
+**Google Play comes with the kit**, as in the W10M packages (the owner's word, 2026-12-28): the kit's folder `google` has Google Play services, Play Store, the Google Services Framework and microG, and
+`2-install.cmd` puts them into Megler's `bundled/`, for the question of the first start that was there before them. The library takes them in under a second name (`ln`), without a copy of 370 MB; where that is
+refused it copies. Who has both of Google's in the library already is not asked; Settings' Google Services installs them for who had answered microG. The kit's steps and the library's were run on a PC against a stand-in of a
+phone whose root runs no file of ours, and test apps under qemu with microG's services and Google's on the root of 0.1.0.50. **Not yet on a phone**: this whole first start, and an app with microG's services.

@@ -119,6 +119,13 @@ int mg_artvm_bind(void);
 mg_jobj *mg_artvm_handle(void *ref);            /* the handle of a JNI reference (any kind); NULL for null */
 void *mg_artvm_ref(const mg_jobj *o);            /* the handle's global reference; NULL for NULL */
 void mg_artvm_flush(void);                       /* arrays C changed written back to their objects */
+/*
+ * C's own call into Java where no native method of Megler's is running (in one of ART's own: dvm/mg_dvm_art.c, code_process_art), a scope as a native method is: the
+ * arrays C is given in it are written back and forgotten as it ends, and the handles held till then, whatever another thread's call that has them too lets go of.
+ */
+typedef struct mg_artvm_call { void *arrays; int n, cap; } mg_artvm_call;
+void mg_artvm_call_begin(mg_artvm_call *c);
+void mg_artvm_call_end(mg_artvm_call *c);
 
 /* The dvm's API, over ART: as mg_dvm.h describes each. */
 bool mg_artvm_call_static(const char *cls, const char *name, const char *sig, const mg_jvalue *args, mg_jvalue *ret);

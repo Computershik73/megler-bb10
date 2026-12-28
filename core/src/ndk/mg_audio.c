@@ -97,12 +97,15 @@ static void gaps_said(void)
     g_gaps_said = now;
 }
 
+/* The flag trace-audio-chain: whose sound has just broken off, for what the other threads of that player do then (mg_threads_doing_beside, once g_lock is let go). */
+static u32 g_chain_of;
 /* A voice has just run dry: when it was last fed, and what its thread does. Under g_lock; a few hundredths of a millisecond, once a gap. */
 static void feeder_was(mg_voice *v)
 {
     char doing[340];
     v->was[0] = 0;
     if (!v->feeder || !mg_thread_doing(v->feeder, doing, sizeof(doing))) return;
+    if (mg_flag("trace-audio-chain")) g_chain_of = v->feeder;
     snprintf(v->was, sizeof(v->was), "last fed %u ms before it began, its thread %s", (unsigned)((mg_time_monotonic_ns() - v->fed_at) / 1000000u), doing);
 }
 
@@ -121,6 +124,16 @@ static void *volatile g_tap_user;
  */
 #define NEVER_HEARD 0xFFFFFFFFu
 static volatile u32 g_silent_chunks = NEVER_HEARD;
+/*
+ * The mixer's rest (megler_audio_host.rest): no voice has given anything for three seconds, the time after which Android's audio thread goes into
+ * standby, and nothing is mixed or written until one does. Reddit's video, paused, had a BlackBerry's output play silence for forty minutes. The
+ * mixer waits for `g_wake`, which whatever gives it something to do signals under g_lock, and looks around once a second all the same.
+ */
+static int g_rest_after = 3000 / 10;     /* chunks (the tests' is shorter: mg_audio_rest_after) */
+static mg_cond g_wake = MG_COND_INIT;
+static bool g_rests;                     /* set by the mixer's thread alone, under g_lock */
+/* Under g_lock: whether a voice has something for the mixer to do -- to be played, to be stopped where it ended, to be freed. */
+static bool voices_wait(void);
 
 /* One sample of a voice's own format as a float in -1..1. */
 static float sample_at(const mg_voice *v, const u8 *frame, int channel)
@@ -425,6 +438,14 @@ static u32 mix_voice(mg_voice *v, float *mix, int from, int frames, bool tell_fi
 /* Whether a voice has anything to be heard still: in its queue, or in what changes its speed. */
 static bool has_more(const mg_voice *v) { return v->count || v->carried || (v->stretch && mg_stretch_held(v->stretch) > 0.5); }
 
+static bool voices_wait(void)
+{
+    const mg_voice *v;
+    for (v = g_voices; v; v = v->next)
+        if (v->dead || (v->playing && (v->last || has_more(v)))) return true;
+    return false;
+}
+
 /*
  * The flag "record-audio": what the mixer puts out, from the first sound on
  * and for half a minute, written to megler-audio.wav in the data folder. With
@@ -497,13 +518,39 @@ static MG_HOSTCB void mixer_thread(void *arg)
     static float mix[MG_AUDIO_CHUNK * 2];
     static i16 out[MG_AUDIO_CHUNK * 2];
     u64 next = mg_time_monotonic_ns();
+    int unplayed = 0;                    /* chunks in a row nothing was mixed in */
     (void)arg;
+    /*
+     * Above the app's threads, as Android's mixer is above them all: it has little to do and that each ten milliseconds. It ran as any thread does; where the highest
+     * thread runs and no other (QNX) it had the processor after all that were busy: TikTok Lite's sound stood still for up to 110 ms a hundred times in ten seconds
+     * on a BlackBerry Leap, while the threads that fed it ran at an audio thread's priority (mg_gthread_feeds_audio).
+     */
+#if defined(__QNXNTO__)
+    mg_thread_set_priority(NULL, 3);
+#else
+    mg_thread_set_priority(NULL, 2);
+#endif
     for (;;) {
         const megler_run_config *run = mg_run_config();
         struct { mg_voice *v; u32 ended; mg_voice_done_fn fn; void *user; } done[32];
         int ndone = 0, i;
         bool mixed = false, heard = false;
         mg_voice *v, **link;
+        if (g_rests) {
+            const u64 from = mg_time_monotonic_ns();
+            u64 waited;
+            mg_lock_acquire(&g_lock);
+            if (!voices_wait()) mg_cond_wait_ns(&g_wake, &g_lock, 1000000000ull);
+            mg_lock_release(&g_lock);
+            waited = mg_time_monotonic_ns() - from;
+            /* (A voice that has something and gives none of it does not have the mixer go round without a pause.) */
+            if (waited < 1000000ull && unplayed > g_rest_after) {
+                mg_sleep_ns(10000000ull);
+                waited += 10000000ull;
+            }
+            /* (The mixer's time goes on, by which mg_audio_heard_within tells.) */
+            if (g_silent_chunks < NEVER_HEARD - 1 - 1000) g_silent_chunks += (u32)(waited / 10000000ull);
+        }
         memset(mix, 0, sizeof(mix));
         /*
          * A voice whose queue runs dry within the chunk has its callbacks called, and what they queued is mixed into the rest of
@@ -581,6 +628,11 @@ static MG_HOSTCB void mixer_thread(void *arg)
                     if (v->dry > 4 * MG_AUDIO_RATE) v->dry = 4 * MG_AUDIO_RATE;
                 }
             mg_lock_release(&g_lock);
+            if (g_chain_of) {
+                mg_info("audio: its sound breaks off; of its player's threads");
+                mg_threads_doing_beside(g_chain_of);
+                g_chain_of = 0;
+            }
             gaps_said();
         }
         if (g_tap) g_tap(g_tap_user, mix, MG_AUDIO_CHUNK);
@@ -594,7 +646,19 @@ static MG_HOSTCB void mixer_thread(void *arg)
             /* (Heard in the background: the system timer's finer tick back, mg_run_timer_check.) */
             if (mg_run_paused()) mg_run_timer_check();
         }
-        else if (g_silent_chunks < NEVER_HEARD - 1) g_silent_chunks++;
+        else if (g_silent_chunks < NEVER_HEARD - 1 && !g_rests) g_silent_chunks++;
+        if (mixed) {
+            if (g_rests) {
+                mg_lock_acquire(&g_lock);
+                g_rests = false;
+                mg_lock_release(&g_lock);
+                next = mg_time_monotonic_ns();
+            }
+            unplayed = 0;
+        } else {
+            unplayed++;
+            if (g_rests) continue;
+        }
         /*
          * An app that has ended is heard no more, and the shell's output is given nothing of it: YouTube, ended, had the mixer
          * hand the output a hundred blocks of silence a second for five hours, to Windows an app playing, never suspended, and
@@ -607,6 +671,12 @@ static MG_HOSTCB void mixer_thread(void *arg)
             record(out, MG_AUDIO_CHUNK);
             /* Silence is written too: the output paces the mixer, and write returns when there is room for more. */
             run->audio.write(run->audio.user, out, MG_AUDIO_CHUNK);
+            if (unplayed >= g_rest_after && run->audio.rest) {
+                mg_lock_acquire(&g_lock);
+                g_rests = true;
+                mg_lock_release(&g_lock);
+                run->audio.rest(run->audio.user);
+            }
         } else {
             u64 now;
             next += 10000000ull;
@@ -616,6 +686,8 @@ static MG_HOSTCB void mixer_thread(void *arg)
         }
     }
 }
+
+void mg_audio_rest_after(int ms) { g_rest_after = ms / 10; }
 
 bool mg_audio_heard_within(u32 ms)
 {
@@ -682,6 +754,7 @@ void mg_voice_destroy(mg_voice *v)
     v->playing = false;
     v->done = NULL;
     v->dead = true;                    /* the mixer frees it: it may be in the middle of this voice's callbacks */
+    if (g_rests) mg_cond_signal(&g_wake);
     mg_lock_release(&g_lock);
 }
 
@@ -696,6 +769,7 @@ bool mg_voice_enqueue(mg_voice *v, const void *data, u32 bytes)
         v->count++;
         v->feeder = mg_thread_self_id();
         v->fed_at = mg_time_monotonic_ns();
+        if (g_rests && v->playing) mg_cond_signal(&g_wake);
         ok = true;
     }
     mg_lock_release(&g_lock);
@@ -728,6 +802,7 @@ void mg_voice_set_playing(mg_voice *v, bool playing)
     mg_lock_acquire(&g_lock);
     v->playing = playing;
     v->last = false;
+    if (g_rests && playing) mg_cond_signal(&g_wake);
     mg_lock_release(&g_lock);
 }
 
@@ -735,6 +810,7 @@ void mg_voice_play_out(mg_voice *v)
 {
     mg_lock_acquire(&g_lock);
     if (v->playing) v->last = true;
+    if (g_rests) mg_cond_signal(&g_wake);
     mg_lock_release(&g_lock);
 }
 

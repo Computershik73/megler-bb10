@@ -72,8 +72,8 @@ void mg_run_files(const char *data_dir, const char *storage_dir, const char *pac
  * google-signed-out, which megler.Accounts acts on.
  */
 bool mg_run_clear_data_if_asked(const char *data_dir, const char *storage_dir, const char *package);
-/* Whether Google's own Play services have this device registered and a Google account is signed in. */
-bool mg_run_services_settled(const char *storage_dir);
+/* Whether Google's own Play services have this device registered and, for one of Google's own apps, a Google account is signed in. */
+bool mg_run_services_settled(const char *storage_dir, const char *package);
 /* An app's start with Google Play services of the APK `gms_apk`: whether they are to look through their modules at it again. Before their code runs. */
 void mg_run_services_scanned(const char *storage_dir, const char *gms_apk);
 /*

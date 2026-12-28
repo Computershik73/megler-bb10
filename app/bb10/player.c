@@ -452,9 +452,32 @@ static char *apk_report_kept(const char *apk)
  * the surface's own, as it is.
  */
 static int g_touches_said;
+
+/*
+ * Whether a touch is of the phone's keys, not of its screen: the Passport's keyboard feels fingers, and tells of them by the same events with a place on it (its device is a keyboard).
+ * They would be taps on the app as its user types. (Written by the NDK's word; no Passport was at hand.)
+ */
+static bool of_keys(screen_event_t ev)
+{
+    static screen_device_t known[4];
+    static bool keys[4];
+    static int n;
+    screen_device_t device = NULL;
+    int i, type = 0;
+    if (screen_get_event_property_pv(ev, SCREEN_PROPERTY_DEVICE, (void **)&device) != 0 || !device) return false;
+    for (i = 0; i < n; i++) if (known[i] == device) return keys[i];
+    if (screen_get_device_property_iv(device, SCREEN_PROPERTY_TYPE, &type) != 0) type = 0;
+    i = n < 4 ? n++ : 3;
+    known[i] = device;
+    keys[i] = type == SCREEN_EVENT_KEYBOARD;
+    if (keys[i]) player_log("touch: the keyboard feels fingers too: they are not the app's");
+    return keys[i];
+}
+
 static void touch_event(screen_event_t ev, int type)
 {
     int id = 0, pos[2] = { 0, 0 }, at[2] = { 0, 0 }, phase;
+    if (of_keys(ev)) return;
     screen_get_event_property_iv(ev, SCREEN_PROPERTY_TOUCH_ID, &id);
     screen_get_event_property_iv(ev, SCREEN_PROPERTY_SOURCE_POSITION, pos);
     screen_get_event_property_iv(ev, SCREEN_PROPERTY_POSITION, at);
@@ -820,10 +843,18 @@ static int display_size(screen_context_t ctx, int *w, int *h)
 }
 
 /*
+ * The density Android's phones have for a screen so many pixels across, upright: 360 to 480 of its units. BlackBerry 10's are 720 and 768 across for the most part, 320 dpi; the Passport's
+ * 1440 are 480, for at 320 an app took it for a tablet and drew everything small, and the Z3's 540 are 240.
+ */
+static int density_of(int across) { return across >= 1000 ? 480 : across >= 650 ? 320 : 240; }
+
+/*
  * The apps' code compiled ahead of time (ART) is in Megler's shared folder, aot/<package>: an app's own data folder is its sandbox's
  * alone, and it is the library that has the code compiled as it installs the app (--compile below). Whoever uses it holds a lock on
- * it: an app that runs one it shares with others of its kind, a compile the whole. An app started while its code is being compiled
- * runs without: false.
+ * it: an app that runs one it shares with others of its kind, a compile the whole. A compile gives way to an app that comes in front
+ * of its user (in_front), its own as well, within some three tenths of a second: the app waits for that, two seconds at the most, and
+ * where it does not come runs without its code: false. (It did so at once, and right after an update of Megler, when each app's code is
+ * looked at, two or three seconds an app, TikTok Lite's first video came after 35 s in place of 11.)
  */
 static int g_code_lock = -1;
 
@@ -831,6 +862,7 @@ static bool code_folder(const char *package, bool compile, char *out, size_t cap
 {
     char p[1100];
     struct flock l;
+    int turns;
     if (!package[0]) return false;
     snprintf(out, cap, "%s/%s", AOT_FOLDER, package);
     snprintf(p, sizeof(p), "%s/lock", out);
@@ -843,7 +875,14 @@ static bool code_folder(const char *package, bool compile, char *out, size_t cap
     memset(&l, 0, sizeof(l));
     l.l_type = compile ? F_WRLCK : F_RDLCK;
     l.l_whence = SEEK_SET;
-    if (fcntl(g_code_lock, F_SETLK, &l) == 0) return true;
+    for (turns = 0;; turns++) {
+        if (fcntl(g_code_lock, F_SETLK, &l) == 0) {
+            if (turns) player_log("code: the library was at it: its compile gave way after %d ms", turns * 20);
+            return true;
+        }
+        if (compile || g_background || turns >= 100) break;
+        usleep(20000);
+    }
     close(g_code_lock);
     g_code_lock = -1;
     return false;
@@ -926,7 +965,7 @@ int main(int argc, char **argv)
     static megler_run_config run;
     const char *apk = NULL, *root = NULL, *apps = NULL, *storage_arg = NULL, *splits = NULL, *beside = NULL;
     char log_path[1100], storage[1100];
-    int density = 320, i, quit = 0;
+    int density = 0, i, quit = 0;             /* (0: by the screen, density_of) */
     char *report, package[256], label[256], held[32];
     static char code[1100];
     bool java, compile = false;
@@ -987,7 +1026,7 @@ int main(int argc, char **argv)
         run.splits_dir = splits;
         run.width = 720;
         run.height = 1280;
-        run.density_dpi = density;
+        run.density_dpi = density ? density : 320;
         run.android_root = root;
         run.ld_records_dir = AOT_FOLDER "/ld-cache";
         player_services(package[0] ? package : NULL, &run.gms_apk_path, &run.gms_splits_dir, &run.gsf_apk_path);
@@ -1002,6 +1041,7 @@ int main(int argc, char **argv)
         return 1;
     }
     display_size(g_player.ctx, &g_player.screen_w, &g_player.screen_h);
+    if (!density) density = density_of(g_player.screen_w);
     if (screen_create_window(&g_player.win, g_player.ctx) != 0) {
         player_log("no Screen window (errno %d)", errno);
         return 1;

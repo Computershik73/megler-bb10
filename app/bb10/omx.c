@@ -478,6 +478,11 @@ static void reconfigure(omx_decoder *d)
 static void *worker_main(void *arg)
 {
     omx_decoder *d = (omx_decoder *)arg;
+    struct sched_param sp;
+    /* (As the app's UI thread, for the pictures wait for nothing else. Made as whoever opened the decoder, it was one of two hundred that take what is left.) */
+    memset(&sp, 0, sizeof(sp));
+    sp.sched_priority = 13;
+    pthread_setschedparam(pthread_self(), SCHED_RR, &sp);
     pthread_mutex_lock(&d->lock);
     while (!d->quit && !g_ending) {
         if (d->port_changed && !d->reconfiguring) {
