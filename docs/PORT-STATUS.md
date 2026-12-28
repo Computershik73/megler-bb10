@@ -949,6 +949,12 @@ read crashes a tool process), but the acceleration code in `/base/sbin/screen` a
 (type 15): the joystick's displacement reaches the app raw. 35350 as Q16.16 is 0.539398193359375, the X constant in the converter's table
 (Y 0.5286102294921875 = 34643/65536).
 
+**Spotify's crackle.** The QSA stream's fragment is 3764 bytes (941 frames, 21 ms) on the Classic's 44.1 kHz output, while the core's mixer writes 10 ms chunks (441 frames): a write of less than a fragment blocks until a whole fragment is free, so the mixer ran at the fragment's pace -- about 25000 frames a second, the device dry between writes (the log said 5.7 s of sound written in 10 s, the writes waited 10.8 s). `app/bb10/audio.c` now keeps the mixer's frames until a full fragment is there and writes it in one call.
+
+**The splash picture.** The player's starting picture sampled the app's icon at the nearest pixel (a 192 px icon drawn at 216 px, blocky); it is sampled bilinearly now.
+
+**Volume, mute, power and media keys.** The Classic's side keys and the power key arrive as Screen keyboard events with BlackBerry's consumer keycodes (`KEYCODE_CONSUMER_KEYS` = 0xF200: volume up 0xF21D, down 0xF21E, mute 0xF21C, power 0xF200, sleep 0xF202, play 0xF210, play/pause 0xF21A, stop 0xF217, next 0xF215, previous 0xF216). `android_key` in `app/bb10/input.c` maps them to Android's KEYCODE_VOLUME_UP (24), VOLUME_DOWN (25), VOLUME_MUTE (164), POWER (26), SLEEP (223), MEDIA_PLAY (126), MEDIA_PLAY_PAUSE (85), MEDIA_STOP (86), MEDIA_NEXT (87), MEDIA_PREVIOUS (88), MEDIA_RECORD (130).
+
 **Open on the Classic.**
 
 - The trackpad's D-pad mapping on the screen with BlackBerry 10's own converter numbers (the Hardware Test app's Trackpad screen and its
