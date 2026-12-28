@@ -7428,8 +7428,11 @@ public class Main extends Activity {
             }
             try (android.content.res.AssetFileDescriptor afd = cr.openTypedAssetFileDescriptor(file, "text/*", null)) { said.append(' ').append(afd.getLength()); }
             try { cr.openTypedAssetFileDescriptor(file, "image/*", null).close(); said.append(" any"); } catch (java.io.FileNotFoundException e) { said.append(" refused"); }
+            final android.content.pm.ProviderInfo by = getPackageManager().resolveContentProvider("megler.test.streams", 0);
+            said.append(' ').append(by == null ? "unknown" : by.authority).append(' ')
+                .append(getPackageManager().getProviderInfo(new android.content.ComponentName(this, Streams.class), 0).authority);
             detail = said.toString();
-            return detail.equals("piped: through written 7 refused");
+            return detail.equals("piped: through written 7 refused megler.test.streams megler.test.streams");
         });
         /*
          * A CursorWindow through a parcel as the DataHolder of Google Play services writes its windows: the array in place, each
@@ -9775,7 +9778,7 @@ public class Main extends Activity {
         step("vibration", () -> {
             detail = Small.vibration(this);
             return ("true; ArrayIndexOutOfBoundsException; IllegalArgumentException IllegalArgumentException IllegalArgumentException; "
-                + "160 9223372036854775807 150; true true false").equals(detail);
+                + "160 9223372036854775807 150; true true false; true").equals(detail);
         });
         step("foreground-padding", () -> "10 8 90 102 false true false true".equals(detail = Small.foreground(this)));
         step("phone-and-memory", () -> "1 1 1 1 1 1 true false true true".equals(detail = Small.phoneAndMemory(this)));

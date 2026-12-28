@@ -513,10 +513,13 @@ static void heap_said(void)
     at = now;
 }
 
-/* Taps asked for in <data>/flags/tap ("x y" a line, in the surface's pixels), each down and up 80 ms apart. */
+/*
+ * Taps asked for in <data>/flags/tap ("x y" a line, in the surface's pixels), each down and up 80 ms apart; "type <text>" puts a text in the field that has the focus, as the phone's
+ * keyboard does, and "key <code>" presses one of Android's keys.
+ */
 static void flag_taps(void)
 {
-    char path[1100], line[128];
+    char path[1100], line[512];
     FILE *f;
     snprintf(path, sizeof(path), "%s/flags/tap", g_player.data_dir);
     f = fopen(path, "r");
@@ -541,6 +544,19 @@ static void flag_taps(void)
             if (!strncmp(line, "back", 4)) {
                 player_log("flag: back");
                 megler_back(500, 3000);
+            }
+            if (!strncmp(line, "type ", 5)) {
+                line[strcspn(line, "\r\n")] = 0;
+                player_log("flag: type %d bytes", (int)strlen(line + 5));
+                megler_text_commit(line + 5);
+                usleep(200000);
+            }
+            if (!strncmp(line, "key ", 4)) {
+                player_log("flag: the key %d", atoi(line + 4));
+                megler_key(atoi(line + 4), true);
+                usleep(60000);
+                megler_key(atoi(line + 4), false);
+                usleep(200000);
             }
             /* (A line "stacks": every Java thread's stack said in the log now.) */
             if (!strncmp(line, "stacks", 6)) {
@@ -960,18 +976,24 @@ static int compile_main(megler_run_config *run, const char *package, const char 
 }
 
 /*
- * The keys of a Classic's belt, which BlackBerry 10.3.1 brought: Back is Android's, Send and End stay the phone's. It waits for the answer. The calls are asked for by name, for an older
- * system has none, and the player is to start there too.
+ * The keys of a Classic's belt, which BlackBerry 10.3.1 brought: Back is Android's, Send and End stay the phone's. The navigator waits half a second for the answer and then goes home by
+ * itself, so it is told at once that the key is taken, and told otherwise where the app then went to the back with it (Alex Nguyen, on a Classic). The calls are asked for by name, for an
+ * older system has none, and the player is to start there too.
  */
+static int (*g_belt_answer)(const char *, bool);
+static char g_belt_id[64];
+
 static bool belt_back(bps_event_t *ev)
 {
     int (*key_of)(bps_event_t *) = (int (*)(bps_event_t *))dlsym(RTLD_DEFAULT, "navigator_event_get_syskey_key");
     const char *(*id_of)(bps_event_t *) = (const char *(*)(bps_event_t *))dlsym(RTLD_DEFAULT, "navigator_event_get_syskey_id");
-    int (*answer)(const char *, bool) = (int (*)(const char *, bool))dlsym(RTLD_DEFAULT, "navigator_syskey_press_response");
     const char *id = id_of ? id_of(ev) : NULL;
-    const bool back = key_of && key_of(ev) == NAVIGATOR_SYSKEY_BACK;
-    if (id && answer) answer(id, back);
-    return back;
+    const int key = key_of ? key_of(ev) : -1;
+    g_belt_answer = (int (*)(const char *, bool))dlsym(RTLD_DEFAULT, "navigator_syskey_press_response");
+    snprintf(g_belt_id, sizeof(g_belt_id), "%s", id ? id : "");
+    if (g_belt_id[0] && g_belt_answer) g_belt_answer(g_belt_id, key == NAVIGATOR_SYSKEY_BACK);
+    player_log("navigator: the belt's key %d%s", key, key == NAVIGATOR_SYSKEY_BACK ? ", the app's" : ", the phone's");
+    return key == NAVIGATOR_SYSKEY_BACK;
 }
 
 int main(int argc, char **argv)
@@ -1209,6 +1231,7 @@ int main(int argc, char **argv)
 
     phone_first(true);
     while (!quit) {
+        static long looked;
         bps_event_t *ev = NULL;
         player_devices_apply();
         player_keyboard_apply();
@@ -1229,14 +1252,15 @@ int main(int argc, char **argv)
             quit = 1;
             continue;
         }
-        if (bps_get_event(&ev, 200) != BPS_SUCCESS) continue;
-        if (!ev) {
+        /* (By the clock and not where no event comes: an app that reads the phone's sensors has one every few tens of milliseconds, and no wait for one ends without.) */
+        if (since_start() - looked >= 200) {
+            looked = since_start();
             flag_taps();
             player_turn_flag();
             heap_said();
             player_window_flags();
-            continue;
         }
+        if (bps_get_event(&ev, 200) != BPS_SUCCESS || !ev) continue;
         if (g_wake_domain > 0 && bps_event_get_domain(ev) == g_wake_domain) {
             __sync_lock_release(&g_waking);          /* (before the loop's turn takes what was asked: what comes after wakes it again) */
             continue;
@@ -1283,6 +1307,7 @@ int main(int argc, char **argv)
                 if (!player_keyboard_back()) {
                     int r = megler_back(500, 3000);
                     player_log("navigator: back (%d)", r);
+                    if (r == MEGLER_BACK_LEAVE && code == NAVIGATOR_SYSKEY_PRESS && g_belt_id[0] && g_belt_answer) g_belt_answer(g_belt_id, false);
                 }
             } else if (code == NAVIGATOR_WINDOW_STATE) {
                 g_win_state = (int)navigator_event_get_window_state(ev);

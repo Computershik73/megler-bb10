@@ -969,8 +969,7 @@ two suites pass, and of the Java test apps on ART (qemu) hello, natives, gc, dem
   voices above. 63 steps fail there and were gone through one by one: the others go by the tests' stand-in shell (its pictures with numbers in them, its fonts and density, its location, its other app). **It is not
   to be run on a phone in use**: a step of it signed the owner out of Google.
 - **Other phones** than the Leap, none of which was at hand: the density goes by the screen (480 on a Passport, 240 on a Z3), a bundle's parts are chosen by it too, and a finger on the Passport's keyboard is no touch
-  of the app. A Classic's Back key is Android's (NAVIGATOR_SYSKEY_PRESS), its trackpad the arrow keys and its press the middle one (`input.c`, track_event): that Screen tells of it by SCREEN_EVENT_JOG, and how far a
-  step is, are guesses, and the log has the first dozen events.
+  of the app. A Classic's Back key is Android's and its trackpad the arrow keys: how it tells of them is in the section below, by one who has it.
 - **The memory card** is a folder of the apps' storage, SD Card (`folders.c`).
 - **Default sounds.** Android's ringtone, notification and alarm, which Megler had none of, are made by their notes (`megler/Sounds.java`): RingtoneManager.getRingtone gives one that plays, where it gave null and ended
   apps that did not look, and an alarm clock's default alarm is heard.
@@ -979,3 +978,46 @@ two suites pass, and of the Java test apps on ART (qemu) hello, natives, gc, dem
 **To be done on the phone:** starts and scrolling with the smooth edges against the two flags; what a blurred layer costs; recording, and how soon the microphone hears (`probe/michears.c`); vibration; the clipboard;
 the account chooser; the voices; the default sounds; a memory card; an app with microG's services; an app's own brightness of the screen (`/pps/services/backlight`, megler_display_host.brightness: not there yet); ART's own start, 0.38 s of an app's, 0.19 of it unexplained (the flag
 cpu-profile).
+
+## On a BlackBerry Classic, by Alex Nguyen (vietsman), 2026-12-27 and 28 (from 0.1.0.49 on, merged after 0.1.0.51)
+
+Made and tried on a Classic (Q20, SQC100-4, 10.3.3.3216, 720x720, Adreno 225 as the Leap's), a fork whose seventeen commits are in this repository's history: Open Camera, the Q20 Hardware Test app
+(`org.bb2droid.hwtest`: its Keyboard screen lights each key it hears of), FX File Explorer, Fossify Clock, Notes, Spotify and TextNow 26.49.0, the framework compiled ahead of time on the phone.
+
+**The keys.** All of a Classic's are Screen's keyboard events, but for three of the belt's, which are the navigator's (NAVIGATOR_SYSKEY_PRESS, 10.3.1 and later):
+
+| key | what the phone sends | what the app gets |
+|---|---|---|
+| the letters, Enter, Del, Space, Shift, Alt | Screen, their symbols (0xF0xx where they are no text) | text in a field, else the key |
+| Sym | Screen, 0xF0D3 | KEYCODE_SYM (63) |
+| BlackBerry logo | Screen, 0xF067 (flags 0xC1 pressed, 0xC0 let go) | KEYCODE_MENU (82) |
+| volume, mute | Screen, 0xF21D, 0xF21E, 0xF21C; the phone goes by them too | KEYCODE_VOLUME_UP, _DOWN, _MUTE |
+| Back | navigator, 2 | KEYCODE_BACK by `megler_back` |
+| Send, End | navigator, 0 and 1 | nothing: declined, and the phone app opens, or the home screen |
+
+A key that is no text goes to the app with a text field in focus too, pressed and let go, but for Shift, Alt and Sym. A Q10 is said to give some of them by their low byte alone (0xE1 for Shift): made whole on phones with
+keys of their own (`player_key_norm`). Of the letters nothing is in the log. The navigator goes home by itself when Back is not answered in half a second: it is told at once that the key is taken (`belt_back`), and told
+otherwise if the app went to the back with it. The phone's tools that press keys go round the navigator, so Back is tried by a finger alone.
+
+**The trackpad** is a joystick to Screen (type 15) without a name. Its press is the button A; how far a finger went is each event's SCREEN_PROPERTY_DISPLACEMENT (141, with SCREEN_FLAG_DISPLACEMENT_VALID),
+its sticks stay at 0: 2 to 7 counts an event, some 130 events a second, 300 to 800 counts a second as a finger walks. An arrow key for each 60 counts, or 30 where one event has 12 and more, moved the focus from tile to
+tile in the Hardware Test app, its press is KEYCODE_DPAD_CENTER (`input.c`, track_event). BB10's browser makes a pointer's way of the same counts by `libtrackpad_converter.so.1` (a pixel for 44 counts, more and more as it goes
+faster, 35 at the most for one event): right for a pointer, and too many arrows. Screen's own acceleration is for pointers (type 6), not for this.
+
+**Pages in a WebView** stayed white where a page asks for WebGL (TextNow's check for robots): the ANGLE in Chromium has a context current with no surface, which BB10's EGL refuses (EGL_BAD_MATCH; it names no
+EGL_KHR_surfaceless_context), and makes EGL images of textures with one level and OpenGL's first filter, of which the Adreno 225's driver makes none, with no error. Both are there now (`mg_egl.c`, stand_in_for_none,
+texture_image_complete; the tests' stand-in has a BlackBerry's ways, test_blackberry).
+
+**The torch** (Camera2's setTorchMode, its callbacks) is the camera's video light, which is on only while its viewfinder runs: the camera is started at its smallest size for it, on a thread of its own, about a second. It goes out where
+the app opens a camera.
+
+**An app's private files from a ZIP.** Install Data from ZIP takes `data/data/<package>/...` too, and shared_prefs, databases, app_webview and the like under the app's folder: TextNow was signed in so, by its files of another phone.
+They wait in the shared storage (`storage/put-data/<package>`) and the app puts them in their place as it next starts, as only it may write there; the journals of a database they take the place of go.
+
+**Vibration** as strongly as an app asks (`megler_system_host.vibrate_at`, BB10's 1 to 100 for Android's 1 to 255). **The starting picture** is the icon sampled between its pixels, not at the nearest. **Name servers**: where QNX's own string
+of them is empty, `/pps/services/networking/interfaces/<interface>` has them (`nameservers:json:`). **A provider's authorities** may be a string of the app's resources.
+
+What the fork found and 0.1.0.50 and 51 had mended in other ways: a camera's preview behind a view whose onDraw does not call up (SurfaceView.draw); Spotify's crackle, the mixer's 10 ms against the sound card's fragment of 941 frames
+(the sound's own thread, `audio.c`). Each app's BAR has a player of its own: one built anew reaches an app only as its BAR is made again, which the library does after an update of itself.
+
+**Open there:** the trackpad's steps in a list and in a text; the torch and Spotify with this player; TextNow's calls, whose network said it had no name server.

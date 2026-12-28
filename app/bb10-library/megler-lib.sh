@@ -53,7 +53,7 @@ apps_list() { "$P" --tool apps $M; }
 take() {
   case $1 in
     $M/from-apps/*) mv "$1" "$2" 2>/dev/null || cp "$1" "$2" ;;
-    $M/bundled/*|*/app/native/google/*) named "$1" "$2" || cp "$1" "$2" ;;
+    $M/bundled/*|*/app/native/google/*) named "$1" "$2" || { cp "$1" "$2" && chmod a+r "$2" 2>/dev/null; [ -s "$2" ]; } ;;
     *) cp "$1" "$2" ;;
   esac
 }
@@ -224,7 +224,7 @@ case $op in
       "$P" --tool uninstall megler.$pkg
     fi
     rm -rf $APKS/$pkg.apk $APKS/$pkg.apk.splits $LIB/$pkg.json $LIB/$pkg.png $LIB/$pkg.home $LIB/$pkg.form $LIB/$pkg.background $APPS/$pkg.png \
-      $M/aot/$pkg $M/aot/$pkg.wanted $M/aot/$pkg.framework
+      $M/aot/$pkg $M/aot/$pkg.wanted $M/aot/$pkg.framework $STORAGE/put-data/$pkg
     apps_list
     echo "done: remove $pkg"
     ;;
@@ -292,7 +292,7 @@ case $op in
         echo "step: copy ${pair%%:*}"
         # (a second name of the file, as in take; the one of a try cut short is taken away first: a copy would be written through it)
         rm -f "$to.new"
-        { named "$from" "$to.new" || cp "$from" "$to.new"; } && mv "$to.new" "$to"
+        { named "$from" "$to.new" || cp "$from" "$to.new"; } && { chmod a+r "$to.new" 2>/dev/null; mv "$to.new" "$to"; }
       fi
     done
     if [ -f app/native/platform-apps/AndroidSettings.apk ] && [ ! -f $LIB/android-settings.offered ]; then

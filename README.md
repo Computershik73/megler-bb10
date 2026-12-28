@@ -8,8 +8,9 @@ runtime (4.3) is not used.
 **State, 2026-12-28.** The library, now 0.1.0.51, installs APKs, each an app of its own on the home screen. What ran on a
 BlackBerry Leap with 10.3.3, with the versions up to 0.1.0.50: Google Play with an account signed in, TikTok Lite at 25 to 30
 frames a second, Reddit, AIDA64, Google's Calculator, Android's Settings, a WebView of Chromium's, sound behind other apps,
-notifications in the Hub, BlackBerry's keyboard, its file picker and camera. The Z10, Z30, Q5, Q10, Classic and Passport have
-not been tried. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
+notifications in the Hub, BlackBerry's keyboard, its file picker and camera. On a BlackBerry Classic, by
+[vietsman](https://github.com/vietsman): Open Camera, FX File Explorer, Spotify, TextNow, its keys, Back and trackpad. The Z10,
+Z30, Q5, Q10 and Passport have not been tried. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
 
 **It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
 root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
@@ -40,6 +41,11 @@ Building wants BlackBerry's NDK 10.3.1, the Android root the W10M repository mak
 Megler is made by Computershik: [Telegram channel @cmplog](https://t.me/cmplog),
 [profile on 4pda](https://4pda.to/forum/index.php?showuser=4458524),
 [Megler for Windows 10 Mobile and desktop Windows](https://github.com/Computershik73/megler-w10m).
+
+## Thanks
+
+- **[vietsman](https://github.com/vietsman)** (Alex Nguyen): Megler on a BlackBerry Classic -- its trackpad, its keys and Back as they are,
+  the torch, pages of a WebView on the graphics processor, an app's private files from a ZIP
 
 ## Licence
 

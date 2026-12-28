@@ -30,6 +30,7 @@
  "bb10.root.no": "Megler has no root here: it cannot install apps on the home screen.",
  "bb10.root.footer": "BlackBerry 10 installs an app that BlackBerry did not sign only through its installer as root, on a phone rooted with AutoRoot (Development Mode on). Megler asks BB10's own root helper (__root) for it; the apps themselves run without root.",
  "bb10.about.device": "BlackBerry 10, QNX 8, ARMv7",
+ "bb10.thanks.vietsman": "the BlackBerry Classic: its trackpad, its keys and Back, the torch, and web pages on the graphics processor",
  "settings.language.system": "As on the phone",
  "settings.language.system.detail": "The phone's language when Megler has it, English otherwise",
  "settings.locale.phone.detail": "{locale}, as in the phone's settings",

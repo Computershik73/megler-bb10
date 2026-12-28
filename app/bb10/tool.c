@@ -1221,7 +1221,7 @@ static void MEGLER_CB zip_progress(void *user, uint64_t done, uint64_t total)
 
 /*
  * An app's page, Install Data from ZIP (megler_data_zip_install: its .obb into Android/obb/<package>, the rest into
- * Android/data/<package>/files), Install ZIP to SD Card (megler_sdcard_zip_install: into /sdcard/<subdir> as the ZIP has
+ * Android/data/<package>/files, and its private files for the app to take as it next starts), Install ZIP to SD Card (megler_sdcard_zip_install: into /sdcard/<subdir> as the ZIP has
  * it), Remove from SD Card (megler_sdcard_installed, remove) -- the W10M shell's. The answer as the core says it, a JSON
  * line after "result: ".
  */
