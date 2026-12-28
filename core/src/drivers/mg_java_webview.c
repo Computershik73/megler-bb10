@@ -326,7 +326,7 @@ enum {
     WV_FUNCTORS = 32,
     WV_ROUND = 64,                     /* a pbuffer's size, rounded up to this: a part that changes a little keeps its pbuffer */
     WV_PICTURES = MG_PAGE_PICTURES,    /* the shell's ids of functors' pictures: above any a TextureView's texture is given */
-    WV_WAIT_MS = 4000,                 /* how long the UI thread waits for a functor's draw before it looks why: see wv_ask */
+    WV_WAIT_MS = 500,                  /* how long the UI thread waits for a functor's draw before it withdraws it: see wv_ask */
     WV_WAIT_ES2_MS = 15000,            /* the same on a display of OpenGL ES 2 at most (Direct3D 9_3) */
 };
 
@@ -1036,21 +1036,16 @@ N(WF_on) { c->ret.z = wv_wanted(); }
 /*
  * The functor drawn on the render thread, the part of the view at (l, t), w x h; the calling thread waits. The shell's id of
  * its picture and the pbuffer's size (id | width << 32 | height << 48); 0 when it could not be drawn; WV_BUSY when the
- * render thread was not asked, or did not take the request and it was withdrawn.
+ * render thread was not asked, or the request was withdrawn at the wait's end.
  *
- * The wait is HWUI's for a frame it cannot let go of, and once the render thread has taken the request it has no end of its
- * own: Chromium is then in the functor's callbacks, and a UI thread that went on would be in the same WebView with it. It
- * did: a draw that outlasted four seconds was left behind, still drawing, and the page was drawn in software from then on,
- * on the UI thread. Candy Crush Saga's pages took Chromium 4.9 and 5.6 seconds to draw (their first frames, with the game's
- * own thread drawing on the same display), and the app ended during the software frames that followed, in Chromium's
- * compositor (libwebviewchromium.so+0x3879a08: a frame's view transition saved by a frame sink manager given no shared
- * images, which is where a page that starts a view transition ends when it is drawn in software -- the webview test app's
- * did under qemu, given document.startViewTransition and a draw into a bitmap; Chromium 128's own). So a draw that takes
- * long is said in the log and waited for to its end. Only a request the render thread has not
- * taken by then -- it is in a released functor's last callbacks, or does not run -- is withdrawn, under the lock it would
- * take it under, so that it is never started; and none is made until the render thread is back at its wait (W.behind), the
- * WebView showing its last picture meanwhile (android.webkit.WebView.meglerDrawFunctor). The pages stay on the graphics
- * processor throughout.
+ * The wait is HWUI's for a frame it cannot let go of, and the UI thread must not stay in it: Chromium's frame future, which
+ * the render thread's draw waits for (FrameFuture::GetFrame), is signaled by the browser's own work on the UI thread's loop
+ * (SynchronousCompositorBrowserFilter). A draw waited for to its end here hung the app when that frame was not ready yet --
+ * a page loading, the URL field focused: the UI thread in wv_ask, the render thread in GetFrame, neither able to move. So a
+ * draw not answered in time is withdrawn, whether the render thread had taken it or not, and none is made until the render
+ * thread is back at its wait (W.behind), the WebView showing its last picture meanwhile and asking to be drawn again a tenth
+ * of a second later (android.webkit.WebView.meglerDrawFunctor, WebFunctors.BUSY). The pages stay on the graphics processor
+ * throughout: a draw that outlasted the wait is still drawn on the render thread, and its picture is the next frame's.
  *
  * (At Direct3D feature level 9_3 -- OpenGL ES 2 at most -- a draw that needs a program of Skia's not made yet waits for it
  * to be compiled, by D3DCompile on the phone's processor -- a Lumia 650's Cortex-A7 -- and the first frames of a page need
@@ -1084,22 +1079,28 @@ static i64 wv_ask(i32 id, i32 l, i32 t, i32 w, i32 h)
         if (now >= until) break;
         mg_cond_wait_ns(&g_wv_answered, &g_wv_lock, until - now);
     }
-    if (!W.done && W.asked) {
-        /* Not taken: withdrawn, and the render thread woken to say when it is back. */
+    if (!W.done) {
+        /*
+         * Not answered in time: withdrawn, whether the render thread had taken it or not, and none is asked for until it is
+         * back at its wait. The UI thread goes on so that the browser's own work can run -- the frame the render thread's
+         * draw waits for is made on the UI thread's loop (Chromium's SynchronousCompositorBrowserFilter): a draw waited for
+         * to its end here hung the app when that frame was not signaled yet (a page loading, the URL field focused), the
+         * UI thread in wv_ask and the render thread in FrameFuture::GetFrame. The WebView shows its last picture meanwhile
+         * (android.webkit.WebView.meglerDrawFunctor) and asks to be drawn again a tenth of a second later.
+         */
+        bool taken = !W.asked;
         W.asked = false;
         W.behind = true;
         W.behind_since = mg_time_monotonic_ns();
         mg_cond_signal(&g_wv_wake);
         answer = WV_BUSY;
-        mg_warn("webview: the render thread did not take draw functor %d's draw in %d ms: withdrawn, and none is asked for until it answers",
-                (int)id, wait_ms);
+        if (taken)
+            mg_warn("webview: draw functor %d has been drawing for %d ms on the render thread: withdrawn, and none is asked for until it answers",
+                    (int)id, wait_ms);
+        else
+            mg_warn("webview: the render thread did not take draw functor %d's draw in %d ms: withdrawn, and none is asked for until it answers",
+                    (int)id, wait_ms);
     } else {
-        if (!W.done) {
-            /* Taken, and Chromium still draws. */
-            mg_warn("webview: draw functor %d has been drawing for %d ms on the render thread: waited for to its end", (int)id, wait_ms);
-            while (!W.done) mg_cond_wait(&g_wv_answered, &g_wv_lock);
-            mg_info("webview: draw functor %d's draw ended after %d ms", (int)id, (int)((mg_time_monotonic_ns() - t0) / 1000000ull));
-        }
         answer = W.answer;
     }
     mg_lock_release(&g_wv_lock);
