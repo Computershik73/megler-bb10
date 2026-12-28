@@ -873,6 +873,12 @@ Tried on the Classic (SQC100-4, 10.3.3.3216, 720x720) with the library and playe
 Spotify. The player here has the optional libraries built for QNX (SQLite 3.54.0, WebP 1.6.0, BearSSL 0.6, eSpeak NG 1.52.0, FFmpeg) and the
 framework is compiled ahead of time on the phone (`mg_tests --dex2oat`, ART kept).
 
+**TextNow 26.49.0** (`com.enflick.android.TextNow`, 100.5 MB APK trimmed to 90.2 MB: the loyalty/onboarding videos and the two TensorFlow Lite
+models taken out; it is armeabi-v7a only, 8 DEX files, 61 MB of code). Installed from the library's inbox and home flags; the library compiled
+it ahead of time (done in 20:20). It starts, draws its Jetpack Compose sign-in screen ("Your free phone number is waiting." with Continue with
+Google / Facebook / Apple / Email) and its log shows the network, SQLite, WebView and Firebase setup; the app then finished its SignInActivity
+and the navigator exited it. It needs an account to go further, so only the start was seen.
+
 **A camera preview that stayed black.** Open Camera's preview view (`MySurfaceView`) overrides `onDraw` and does not call up. The framework's
 `SurfaceView` drew the camera's frame in `onDraw`, so the frame was never drawn and never counted as drawn (`meglerFrameDrawn`): the camera
 showed one picture in 846. `View.draw` now calls a protected `meglerDrawUnder(Canvas)` after `drawBackground` and before `onDraw`, and
@@ -926,15 +932,28 @@ arrives as `SCREEN_A_GAME_BUTTON` (bit 0x1), and moving it sends `SCREEN_EVENT_J
 event, and no `SCREEN_EVENT_POINTER` event comes). The movement is the event's relative displacement: `SCREEN_PROPERTY_DISPLACEMENT` (141),
 a pair of ints (a dump of every property of the event showed `141 = -7 -12`), with `SCREEN_FLAG_DISPLACEMENT_VALID` (1<<12) in the event's
 flags (the stock browser's native code checks that flag and reads 141 the same way). Measured on the Classic: 2 to 7 counts an event, about
-130 events a second (some 300 to 800 counts a second at a walking pace). The player maps the trackpad to the D-pad, as the Classic's Android
-key layout has it: 60 counts of displacement is a `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT` or `DPAD_RIGHT` key (some 10 steps a second at a
-walking pace), halved to 30 when one event carries 12 counts or more (a fast move); the press is `DPAD_CENTER` (23) rather than `BUTTON_A`
-(96). The trackpad is no longer listed as a game controller to the app. Seen on the Hardware Test app: moving the trackpad moved the focus
-from tile to tile on its home screen.
+130 events a second (some 300 to 800 counts a second at a walking pace).
+
+The numbers are BlackBerry 10's own, not chosen: the stock browser turns the trackpad's displacement into pointer movement with
+`/base/usr/lib/libtrackpad_converter.so.1` (`TrackpadAlgoChange`, default filter mask 1, sensitivity 70), and the player runs that same
+algorithm on the event's displacement and timestamp (`app/bb10/input.c`): scaled = displacement * 25400 / 420; a 20 ms low-pass on the
+velocity (alpha = exp(-0.6931 * s17 / 655), s17 = dt * 32.768 + 1); below |velocity| 750 the step is 0.9 * scaled, above it the cubic
+5e-6 v^3 - 0.0061455 v^2 + 5.33811 v - 1051; the accumulator is divided by the sensitivity's divisor (2416 at 70), clamped to 35 px an
+event, the remainder kept. That is one pixel of pointer movement per 44.4 counts (the acceleration starts at 12.4 counts an event), and
+every pixel is one `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT` or `DPAD_RIGHT` key; the press is `DPAD_CENTER` (23) rather than `BUTTON_A` (96).
+The trackpad is no longer listed as a game controller to the app. Seen on the Hardware Test app: moving the trackpad moved the focus from
+tile to tile on its home screen (with the earlier 60/30-count step; the converter's step is in the bars now, to be tried on the screen).
+
+The screen service's own joystick device carries `SCREEN_PROPERTY_SPEED` 35350 (0x8A16) and `SCREEN_PROPERTY_ACCELERATION` (six ints; the
+read crashes a tool process), but the acceleration code in `/base/sbin/screen` applies only to pointer devices (type 6), not the joystick
+(type 15): the joystick's displacement reaches the app raw. 35350 as Q16.16 is 0.539398193359375, the X constant in the converter's table
+(Y 0.5286102294921875 = 34643/65536).
 
 **Open on the Classic.**
 
-- The trackpad's D-pad mapping on the screen (the Hardware Test app's Trackpad screen and its Keyboard screen's Press key).
+- The trackpad's D-pad mapping on the screen with BlackBerry 10's own converter numbers (the Hardware Test app's Trackpad screen and its
+  Keyboard screen's Press key); the player with it is in every bar.
 - The Flashlight app's torch (camera2 `setTorchMode` off the main thread, callbacks only for cameras with a torch) and Spotify after its
   compile, both to be tried again on the screen with the new player in their bars.
 - The other lightweight apps of the seven (NoNonsense Notes, File Manager, Calculator, Notes, Flashlight, Open Camera, Clock) on this library.
+- TextNow past its sign-in screen (it needs an account).

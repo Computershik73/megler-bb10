@@ -8,6 +8,7 @@
  */
 #include "player.h"
 
+#include <math.h>
 #include <screen/screen.h>
 #include <stdio.h>
 #include <string.h>
@@ -145,32 +146,78 @@ static float stick(int v) { return v <= -127 ? -1.0f : v >= 127 ? 1.0f : v > -8 
 /*
  * The Classic's optical trackpad is a joystick device to Screen (type 15, no name): its movement is the event's relative
  * displacement (SCREEN_PROPERTY_DISPLACEMENT, a pair of ints) and its press is SCREEN_A_GAME_BUTTON. To an Android app it is
- * the D-pad: every 20 counts of movement is a DPAD_* key (as Android's trackball makes them), and the press is DPAD_CENTER.
+ * the D-pad: the movement goes through BlackBerry 10's own trackpad-to-pointer conversion (libtrackpad_converter.so.1,
+ * TrackpadAlgoChange, its default filter mask 1 and sensitivity 70) and every pixel it moves the pointer is a DPAD_* key;
+ * the press is DPAD_CENTER.
  */
-#define TRACK_STEP 60
-static int g_track_x, g_track_y, g_track_buttons;
+#define TRACK_SENS 70
+static const int g_track_div[11] = { 6644, 6040, 5436, 4832, 4228, 3624, 3020, 2416, 1812, 1208, 604 };
+static int g_track_acc[2], g_track_filt[2], g_track_buttons, g_track_speed = 32768;
+static long long g_track_last;
+
+static int track_abs(int v) { return v < 0 ? -v : v; }
 
 static void trackpad_event(screen_event_t sev)
 {
     static bool said;
-    int disp[2] = { 0, 0 }, buttons = 0, changed, speed, step;
+    int disp[2] = { 0, 0 }, buttons = 0, changed, i, dt, s17, scaled[2], out[2] = { 0, 0 }, first;
+    long long ts = 0;
+    float alpha, v;
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_DISPLACEMENT, disp);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_BUTTONS, &buttons);
+    screen_get_event_property_llv(sev, SCREEN_PROPERTY_TIMESTAMP, &ts);
     if (!said) {
         said = true;
         megler_input_device(MEGLER_DEVICE_ID_KEYBOARD, MEGLER_DEVICE_KEYBOARD, true, "Trackpad", 0, 0);
         player_log("input: the trackpad (a joystick device)");
     }
-    /* (The Classic's trackpad sends 2 to 7 counts an event, about 130 a second: 60 counts a step is some 10 steps a second
-       at a walking pace, and a fast move halves it.) */
-    speed = (disp[0] < 0 ? -disp[0] : disp[0]) + (disp[1] < 0 ? -disp[1] : disp[1]);
-    step = speed >= 12 ? TRACK_STEP / 2 : TRACK_STEP;
-    g_track_x += disp[0];
-    g_track_y += disp[1];
-    while (g_track_x >= step) { g_track_x -= step; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 22, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 22, false, 0); }
-    while (g_track_x <= -step) { g_track_x += step; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 21, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 21, false, 0); }
-    while (g_track_y >= step) { g_track_y -= step; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 20, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 20, false, 0); }
-    while (g_track_y <= -step) { g_track_y += step; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 19, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 19, false, 0); }
+    dt = g_track_last ? (int)((ts - g_track_last) / 1000000) : 0;
+    first = g_track_last == 0;
+    g_track_last = ts;
+    if (dt < 4) dt = 4;
+    if (first || dt > ((g_track_speed * 1000 - 1000) >> 15)) {
+        g_track_acc[0] = g_track_acc[1] = g_track_filt[0] = g_track_filt[1] = 0;
+        g_track_speed = 32768;
+        alpha = 0.0f;
+    } else {
+        alpha = expf(-0.6931f * (float)((dt << 15) / 1000 + 1) / 655.0f);
+    }
+    s17 = (dt << 15) / 1000 + 1;
+    for (i = 0; i < 2; i++) {
+        scaled[i] = (int)((float)disp[i] * 25400.0f / 420.0f);
+        v = (float)scaled[i] * 256.0f / (float)s17;
+        g_track_filt[i] = (int)((float)g_track_filt[i] * alpha + v * (1.0f - alpha));
+    }
+    if (track_abs(g_track_filt[0]) + track_abs(g_track_filt[1]) >= 201) g_track_speed = 5120;
+    for (i = 0; i < 2; i++) {
+        int accel, sl, div = g_track_div[TRACK_SENS / 10];
+        if (scaled[i] * g_track_acc[i] < 0) g_track_acc[i] = 0;
+        if (track_abs(g_track_filt[i]) >= 750) {
+            double x = (double)(float)track_abs(scaled[i]);
+            double a = x * 5e-6 * x * x + x * -0.0061455 * x * x + x * 5.33811 - 1051.0;
+            if (a < 0.0) a = 0.0;
+            accel = (int)a;
+            if (scaled[i] < 0) accel = -accel;
+        } else {
+            accel = (int)(0.9 * (double)(float)scaled[i]);
+        }
+        sl = accel + g_track_acc[i];
+        g_track_acc[i] = sl;
+        out[i] = sl / div;
+        if (out[i] > 35) out[i] = 35;
+        else if (out[i] < -35) out[i] = -35;
+        g_track_acc[i] = sl - out[i] * div;
+    }
+    for (i = 0; i < track_abs(out[0]); i++) {
+        int key = out[0] > 0 ? 22 : 21;
+        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, key, true, 0);
+        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, key, false, 0);
+    }
+    for (i = 0; i < track_abs(out[1]); i++) {
+        int key = out[1] > 0 ? 20 : 19;
+        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, key, true, 0);
+        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, key, false, 0);
+    }
     changed = buttons ^ g_track_buttons;
     if (changed) {
         g_track_buttons = buttons;
