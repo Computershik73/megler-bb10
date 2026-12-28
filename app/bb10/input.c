@@ -147,13 +147,13 @@ static float stick(int v) { return v <= -127 ? -1.0f : v >= 127 ? 1.0f : v > -8 
  * displacement (SCREEN_PROPERTY_DISPLACEMENT, a pair of ints) and its press is SCREEN_A_GAME_BUTTON. To an Android app it is
  * the D-pad: every 20 counts of movement is a DPAD_* key (as Android's trackball makes them), and the press is DPAD_CENTER.
  */
-#define TRACK_STEP 20
+#define TRACK_STEP 60
 static int g_track_x, g_track_y, g_track_buttons;
 
 static void trackpad_event(screen_event_t sev)
 {
     static bool said;
-    int disp[2] = { 0, 0 }, buttons = 0, changed;
+    int disp[2] = { 0, 0 }, buttons = 0, changed, speed, step;
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_DISPLACEMENT, disp);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_BUTTONS, &buttons);
     if (!said) {
@@ -161,12 +161,16 @@ static void trackpad_event(screen_event_t sev)
         megler_input_device(MEGLER_DEVICE_ID_KEYBOARD, MEGLER_DEVICE_KEYBOARD, true, "Trackpad", 0, 0);
         player_log("input: the trackpad (a joystick device)");
     }
+    /* (The Classic's trackpad sends 2 to 7 counts an event, about 130 a second: 60 counts a step is some 10 steps a second
+       at a walking pace, and a fast move halves it.) */
+    speed = (disp[0] < 0 ? -disp[0] : disp[0]) + (disp[1] < 0 ? -disp[1] : disp[1]);
+    step = speed >= 12 ? TRACK_STEP / 2 : TRACK_STEP;
     g_track_x += disp[0];
     g_track_y += disp[1];
-    while (g_track_x >= TRACK_STEP) { g_track_x -= TRACK_STEP; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 22, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 22, false, 0); }
-    while (g_track_x <= -TRACK_STEP) { g_track_x += TRACK_STEP; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 21, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 21, false, 0); }
-    while (g_track_y >= TRACK_STEP) { g_track_y -= TRACK_STEP; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 20, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 20, false, 0); }
-    while (g_track_y <= -TRACK_STEP) { g_track_y += TRACK_STEP; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 19, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 19, false, 0); }
+    while (g_track_x >= step) { g_track_x -= step; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 22, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 22, false, 0); }
+    while (g_track_x <= -step) { g_track_x += step; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 21, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 21, false, 0); }
+    while (g_track_y >= step) { g_track_y -= step; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 20, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 20, false, 0); }
+    while (g_track_y <= -step) { g_track_y += step; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 19, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 19, false, 0); }
     changed = buttons ^ g_track_buttons;
     if (changed) {
         g_track_buttons = buttons;

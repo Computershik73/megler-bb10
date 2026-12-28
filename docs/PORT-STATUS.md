@@ -925,9 +925,12 @@ arrives as `SCREEN_A_GAME_BUTTON` (bit 0x1), and moving it sends `SCREEN_EVENT_J
 `SCREEN_PROPERTY_ANALOG0` is 0, 0, 0 (the read succeeds; `ANALOG1`, `POSITION`, `SOURCE_POSITION`, `MOUSE_WHEEL` are not properties of the
 event, and no `SCREEN_EVENT_POINTER` event comes). The movement is the event's relative displacement: `SCREEN_PROPERTY_DISPLACEMENT` (141),
 a pair of ints (a dump of every property of the event showed `141 = -7 -12`), with `SCREEN_FLAG_DISPLACEMENT_VALID` (1<<12) in the event's
-flags (the stock browser's native code checks that flag and reads 141 the same way). The player now maps the trackpad to the D-pad, as the
-Classic's Android key layout has it: every 20 counts of displacement is a `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT` or `DPAD_RIGHT` key, and the
-press is `DPAD_CENTER` (23) rather than `BUTTON_A` (96). The trackpad is no longer listed as a game controller to the app.
+flags (the stock browser's native code checks that flag and reads 141 the same way). Measured on the Classic: 2 to 7 counts an event, about
+130 events a second (some 300 to 800 counts a second at a walking pace). The player maps the trackpad to the D-pad, as the Classic's Android
+key layout has it: 60 counts of displacement is a `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT` or `DPAD_RIGHT` key (some 10 steps a second at a
+walking pace), halved to 30 when one event carries 12 counts or more (a fast move); the press is `DPAD_CENTER` (23) rather than `BUTTON_A`
+(96). The trackpad is no longer listed as a game controller to the app. Seen on the Hardware Test app: moving the trackpad moved the focus
+from tile to tile on its home screen.
 
 **Open on the Classic.**
 
