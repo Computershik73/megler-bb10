@@ -920,15 +920,18 @@ duration)` (bps/vibration.h): Android's amplitude 1 to 255 as BB10's intensity 1
 (`Vibrator.cancel()` and `VibratorManager.cancel()` call it). Seen on the Classic: the Hardware Test app's Vibration screen shows "vibrator
 yes", and its log says `java: the app vibrates for 40 ms at -1` then `player: vibrate: 40 ms at 10 (asked)`.
 
-**The trackpad.** The phone exposes the Classic's optical trackpad as a joystick device (type 15, no name, no vendor or product): its press
-arrives as `SCREEN_A_GAME_BUTTON` (bit 0x1, mapped to `KEYCODE_BUTTON_A` 96), and moving it sends `SCREEN_EVENT_JOYSTICK` events at about
-100 a second whose `SCREEN_PROPERTY_ANALOG0` is 0, 0, 0 (the read succeeds; `ANALOG1`, `POSITION`, `SOURCE_POSITION`, `MOUSE_WHEEL` are not
-properties of the event, and no `SCREEN_EVENT_POINTER` event comes). So the movement is not in the joystick event's axes where a gamepad's
-is. Open: where BB10 carries it (the device's own analog state, or the pointer), and what the trackpad should be to an Android app.
+**The trackpad.** The phone exposes the Classic's optical trackpad as a joystick device (type 15, no name, no vendor or product). Its press
+arrives as `SCREEN_A_GAME_BUTTON` (bit 0x1), and moving it sends `SCREEN_EVENT_JOYSTICK` events at about 100 a second whose
+`SCREEN_PROPERTY_ANALOG0` is 0, 0, 0 (the read succeeds; `ANALOG1`, `POSITION`, `SOURCE_POSITION`, `MOUSE_WHEEL` are not properties of the
+event, and no `SCREEN_EVENT_POINTER` event comes). The movement is the event's relative displacement: `SCREEN_PROPERTY_DISPLACEMENT` (141),
+a pair of ints (a dump of every property of the event showed `141 = -7 -12`), with `SCREEN_FLAG_DISPLACEMENT_VALID` (1<<12) in the event's
+flags (the stock browser's native code checks that flag and reads 141 the same way). The player now maps the trackpad to the D-pad, as the
+Classic's Android key layout has it: every 20 counts of displacement is a `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT` or `DPAD_RIGHT` key, and the
+press is `DPAD_CENTER` (23) rather than `BUTTON_A` (96). The trackpad is no longer listed as a game controller to the app.
 
 **Open on the Classic.**
 
-- The trackpad's movement (above) and its press: `BUTTON_A` (96) rather than `DPAD_CENTER` (23) as the Classic's Android key layout has it.
+- The trackpad's D-pad mapping on the screen (the Hardware Test app's Trackpad screen and its Keyboard screen's Press key).
 - The Flashlight app's torch (camera2 `setTorchMode` off the main thread, callbacks only for cameras with a torch) and Spotify after its
   compile, both to be tried again on the screen with the new player in their bars.
 - The other lightweight apps of the seven (NoNonsense Notes, File Manager, Calculator, Notes, Flashlight, Open Camera, Clock) on this library.

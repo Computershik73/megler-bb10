@@ -142,6 +142,38 @@ static int pad_of(screen_device_t device)
 
 static float stick(int v) { return v <= -127 ? -1.0f : v >= 127 ? 1.0f : v > -8 && v < 8 ? 0.0f : (float)v / 127.0f; }
 
+/*
+ * The Classic's optical trackpad is a joystick device to Screen (type 15, no name): its movement is the event's relative
+ * displacement (SCREEN_PROPERTY_DISPLACEMENT, a pair of ints) and its press is SCREEN_A_GAME_BUTTON. To an Android app it is
+ * the D-pad: every 20 counts of movement is a DPAD_* key (as Android's trackball makes them), and the press is DPAD_CENTER.
+ */
+#define TRACK_STEP 20
+static int g_track_x, g_track_y, g_track_buttons;
+
+static void trackpad_event(screen_event_t sev)
+{
+    static bool said;
+    int disp[2] = { 0, 0 }, buttons = 0, changed;
+    screen_get_event_property_iv(sev, SCREEN_PROPERTY_DISPLACEMENT, disp);
+    screen_get_event_property_iv(sev, SCREEN_PROPERTY_BUTTONS, &buttons);
+    if (!said) {
+        said = true;
+        megler_input_device(MEGLER_DEVICE_ID_KEYBOARD, MEGLER_DEVICE_KEYBOARD, true, "Trackpad", 0, 0);
+        player_log("input: the trackpad (a joystick device)");
+    }
+    g_track_x += disp[0];
+    g_track_y += disp[1];
+    while (g_track_x >= TRACK_STEP) { g_track_x -= TRACK_STEP; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 22, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 22, false, 0); }
+    while (g_track_x <= -TRACK_STEP) { g_track_x += TRACK_STEP; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 21, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 21, false, 0); }
+    while (g_track_y >= TRACK_STEP) { g_track_y -= TRACK_STEP; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 20, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 20, false, 0); }
+    while (g_track_y <= -TRACK_STEP) { g_track_y += TRACK_STEP; megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 19, true, 0); megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 19, false, 0); }
+    changed = buttons ^ g_track_buttons;
+    if (changed) {
+        g_track_buttons = buttons;
+        megler_device_key(MEGLER_DEVICE_ID_KEYBOARD, 23, (buttons & SCREEN_A_GAME_BUTTON) != 0, 0);
+    }
+}
+
 static void pad_event(screen_event_t sev, int type)
 {
     static const struct { int button, key; } keys[] = {
@@ -159,28 +191,6 @@ static void pad_event(screen_event_t sev, int type)
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG0, left);
     if (type == SCREEN_EVENT_GAMEPAD) screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG1, right);
     changed = buttons ^ g_pads[slot].buttons;
-    {
-        static int seen;
-        if (seen < 20) {
-            int a0[3] = { 0, 0, 0 }, a1[3] = { 0, 0, 0 }, pos[2] = { 0, 0 }, spos[2] = { 0, 0 }, wheel = 0, mods = 0;
-            int r0 = screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG0, a0);
-            int r1 = screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG1, a1);
-            int rp = screen_get_event_property_iv(sev, SCREEN_PROPERTY_POSITION, pos);
-            int rs = screen_get_event_property_iv(sev, SCREEN_PROPERTY_SOURCE_POSITION, spos);
-            int rw = screen_get_event_property_iv(sev, SCREEN_PROPERTY_MOUSE_WHEEL, &wheel);
-            int rm = screen_get_event_property_iv(sev, SCREEN_PROPERTY_MODIFIERS, &mods);
-            int d0[3] = { 0, 0, 0 }, d1[3] = { 0, 0, 0 }, db = 0, dmods = 0;
-            int rd0 = screen_get_device_property_iv(device, SCREEN_PROPERTY_ANALOG0, d0);
-            int rd1 = screen_get_device_property_iv(device, SCREEN_PROPERTY_ANALOG1, d1);
-            int rdb = screen_get_device_property_iv(device, SCREEN_PROPERTY_BUTTONS, &db);
-            int rdm = screen_get_device_property_iv(device, SCREEN_PROPERTY_MODIFIERS, &dmods);
-            player_log("input: pad event type %d buttons 0x%x analog0 %d %d %d (rc %d) analog1 %d %d %d (rc %d) pos %d %d (rc %d) spos %d %d (rc %d) wheel %d (rc %d) mods 0x%x (rc %d)",
-                       type, buttons, a0[0], a0[1], a0[2], r0, a1[0], a1[1], a1[2], r1, pos[0], pos[1], rp, spos[0], spos[1], rs, wheel, rw, mods, rm);
-            player_log("input: pad device analog0 %d %d %d (rc %d) analog1 %d %d %d (rc %d) buttons 0x%x (rc %d) mods 0x%x (rc %d)",
-                       d0[0], d0[1], d0[2], rd0, d1[0], d1[1], d1[2], rd1, db, rdb, dmods, rdm);
-        }
-        seen++;
-    }
     if (changed) player_log("input: gamepad %d buttons 0x%x -> 0x%x", slot + 1, g_pads[slot].buttons, buttons);
     g_pads[slot].buttons = buttons;
     for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
@@ -209,7 +219,7 @@ static void device_event(screen_event_t sev)
     if (screen_get_event_property_pv(sev, SCREEN_PROPERTY_DEVICE, (void **)&device) != 0 || !device) return;
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_ATTACHED, &there);
     if (there) {
-        if (screen_get_device_property_iv(device, SCREEN_PROPERTY_TYPE, &kind) == 0 && (kind == SCREEN_EVENT_GAMEPAD || kind == SCREEN_EVENT_JOYSTICK)) pad_of(device);
+        if (screen_get_device_property_iv(device, SCREEN_PROPERTY_TYPE, &kind) == 0 && kind == SCREEN_EVENT_GAMEPAD) pad_of(device);
         return;
     }
     for (i = 0; i < PADS; i++)
@@ -228,14 +238,15 @@ void player_input_begin(void)
     if (screen_get_context_property_iv(g_player.ctx, SCREEN_PROPERTY_DEVICE_COUNT, &n) != 0 || n <= 0 || n > 32) return;
     if (screen_get_context_property_pv(g_player.ctx, SCREEN_PROPERTY_DEVICES, (void **)devices) != 0) return;
     for (i = 0; i < n; i++)
-        if (screen_get_device_property_iv(devices[i], SCREEN_PROPERTY_TYPE, &kind) == 0 && (kind == SCREEN_EVENT_GAMEPAD || kind == SCREEN_EVENT_JOYSTICK)) pad_of(devices[i]);
+        if (screen_get_device_property_iv(devices[i], SCREEN_PROPERTY_TYPE, &kind) == 0 && kind == SCREEN_EVENT_GAMEPAD) pad_of(devices[i]);
 }
 
 bool player_input_screen(screen_event_t sev, int type)
 {
     switch (type) {
     case SCREEN_EVENT_POINTER: mouse_event(sev); return true;
-    case SCREEN_EVENT_GAMEPAD: case SCREEN_EVENT_JOYSTICK: pad_event(sev, type); return true;
+    case SCREEN_EVENT_GAMEPAD: pad_event(sev, type); return true;
+    case SCREEN_EVENT_JOYSTICK: trackpad_event(sev); return true;
     case SCREEN_EVENT_DEVICE: device_event(sev); return true;
     default: {
         static int said[32];
