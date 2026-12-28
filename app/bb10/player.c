@@ -976,10 +976,10 @@ static int compile_main(megler_run_config *run, const char *package, const char 
 }
 
 /*
- * The keys of a Classic's belt, which BlackBerry 10.3.1 brought: Back is Android's, Send and End stay the phone's. The navigator waits half a second for the answer and then goes home by
- * itself, and takes one answer for each press (a second one is ignored): the app is asked first, and the navigator told once what the app did with the key -- taken (a page or a dialog
- * went), or not (the app went to the back, and the navigator goes home as Android 12's Back on a task's root activity does). Send and End are the phone's at once (Alex Nguyen, on a
- * Classic). The calls are asked for by name, for an older system has none, and the player is to start there too.
+ * The keys of a Classic's belt, which BlackBerry 10.3.1 brought: Back is Android's, Send and End stay the phone's. The navigator takes one answer for each press (a second one is ignored)
+ * and goes home when it is false or when none comes in time (a fraction of a second): the app is asked first, and the navigator told once, as soon as the app answers, what it did with
+ * the key -- taken (a page or a dialog went), or not (the app went to the back, and the navigator goes home as Android 12's Back on a task's root activity does). Send and End are the
+ * phone's at once (Alex Nguyen, on a Classic). The calls are asked for by name, for an older system has none, and the player is to start there too.
  */
 static int (*g_belt_answer)(const char *, bool);
 static char g_belt_id[64];
@@ -995,6 +995,13 @@ static bool belt_back(bps_event_t *ev)
     if (g_belt_id[0] && g_belt_answer && key != NAVIGATOR_SYSKEY_BACK) g_belt_answer(g_belt_id, false);
     player_log("navigator: the belt's key %d%s", key, key == NAVIGATOR_SYSKEY_BACK ? ", the app's" : ", the phone's");
     return key == NAVIGATOR_SYSKEY_BACK;
+}
+
+/* megler_back_answered: the app's answer to the belt's Back, told to the navigator at once (the navigator takes one answer for each press). */
+static void belt_answered(int verdict, void *user)
+{
+    (void)user;
+    if (g_belt_id[0] && g_belt_answer) g_belt_answer(g_belt_id, verdict == MEGLER_BACK_TAKEN);
 }
 
 int main(int argc, char **argv)
@@ -1307,11 +1314,13 @@ int main(int argc, char **argv)
                 /* BB10 has no Back key, but for a Classic's: the swipe down from the top edge is it here (the keyboard's while it is up). */
                 if (player_keyboard_back()) {
                     if (code == NAVIGATOR_SYSKEY_PRESS && g_belt_id[0] && g_belt_answer) g_belt_answer(g_belt_id, true);
-                } else {
-                    /* The belt's Back is answered once, after the app: a short quiet_ms keeps the answer within the navigator's half second. */
-                    int r = megler_back(code == NAVIGATOR_SYSKEY_PRESS ? 150 : 500, 3000);
+                } else if (code == NAVIGATOR_SYSKEY_PRESS) {
+                    /* The belt's Back: the navigator is answered as soon as the app answers (belt_answered), within its short wait. */
+                    int r = megler_back_answered(500, 3000, belt_answered, NULL);
                     player_log("navigator: back (%d)", r);
-                    if (code == NAVIGATOR_SYSKEY_PRESS && g_belt_id[0] && g_belt_answer) g_belt_answer(g_belt_id, r == MEGLER_BACK_TAKEN);
+                } else {
+                    int r = megler_back(500, 3000);
+                    player_log("navigator: back (%d)", r);
                 }
             } else if (code == NAVIGATOR_WINDOW_STATE) {
                 g_win_state = (int)navigator_event_get_window_state(ev);
