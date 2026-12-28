@@ -1993,6 +1993,16 @@ N(Native_openUrl)
     if (s->open_url) s->open_url(s->user, text_of(c->args[0].l));
 }
 
+/* vibrate(ms, amplitude): the phone's vibrator (megler_system_host.vibrate); 0 ms stops it. */
+N(Native_vibrate)
+{
+    const megler_system_host *s = &J.config->system;
+    i64 ms = c->args[0].j;
+    i32 amplitude = c->args[1].i;
+    mg_info("java: the app vibrates for %d ms at %d%s", (int)ms, (int)amplitude, s->vibrate ? "" : " (nothing here to vibrate)");
+    if (s->vibrate) s->vibrate(s->user, (int)ms, (int)amplitude);
+}
+
 /* installApk(path, name): an APK or a bundle of APKs the app wants installed, by its path in the app's files; true when the shell took it. */
 N(Native_installApk)
 {
@@ -2897,7 +2907,7 @@ static const mg_jhle k_native[] = {
     { "megler/Native", "accentColor", NULL, Native_accentColor },
     { "megler/Native", "paletteTone", NULL, Native_paletteTone },
     { "megler/Native", "dnsServers", NULL, Native_dnsServers },
-    { "megler/Native", "vibrate", NULL, Native_nothing },
+    { "megler/Native", "vibrate", NULL, Native_vibrate },
     { "megler/Native", "openUrl", NULL, Native_openUrl },
     { "megler/Native", "exit", NULL, Native_exit },
     { "megler/Native", "backDone", NULL, Native_backDone },

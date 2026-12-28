@@ -2006,6 +2006,9 @@ typedef struct megler_system_host {
     int (MEGLER_CB *adb_key)(void *user, const char *fingerprint, const char *comment);
     int (MEGLER_CB *background_app)(void *user, const char *package, const char *request, int what);
     bool (MEGLER_CB *install_folder)(void *user, const char *host_path, const char *name);
+    /* The phone's vibrator for an app's android.os.Vibrator: vibrate for `ms` milliseconds at `amplitude` (Android's 1 to 255, or -1
+       for the default); 0 ms stops it. May be left NULL. */
+    void (MEGLER_CB *vibrate)(void *user, int ms, int amplitude);
 } megler_system_host;
 
 /*

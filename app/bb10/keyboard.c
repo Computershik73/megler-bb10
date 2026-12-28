@@ -12,6 +12,7 @@
 
 #include <bps/navigator.h>
 #include <bps/navigator_invoke.h>
+#include <bps/vibration.h>
 #include <bps/virtualkeyboard.h>
 #include <clipboard/clipboard.h>
 #include <errno.h>
@@ -382,6 +383,18 @@ static bool MEGLER_CB s_install_folder(void *user, const char *host_path, const 
     return true;
 }
 
+/* The phone's vibrator (megler_system_host.vibrate): BB10's vibration service; Android's amplitude 1 to 255 as its intensity 1 to 100,
+   -1 medium; 0 ms stops it. */
+static void MEGLER_CB s_vibrate(void *user, int ms, int amplitude)
+{
+    int duration = ms < 0 ? 0 : ms > 5000 ? 5000 : ms;
+    int intensity = duration == 0 ? 0 : amplitude < 0 ? VIBRATION_INTENSITY_MEDIUM : amplitude == 0 ? 0 : amplitude * 100 / 255;
+    int r;
+    if (intensity < 1 && duration > 0) intensity = 1;
+    r = vibration_request(intensity, duration);
+    player_log("vibrate: %d ms at %d (%s)", duration, intensity, r == BPS_SUCCESS ? "asked" : "not asked");
+}
+
 megler_system_host player_system_host(void)
 {
     megler_system_host h;
@@ -390,6 +403,7 @@ megler_system_host player_system_host(void)
     h.launch_app = s_launch;
     h.install_apk = s_install_apk;
     h.install_folder = s_install_folder;
+    h.vibrate = s_vibrate;
     return h;
 }
 

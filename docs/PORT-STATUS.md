@@ -913,11 +913,22 @@ the Back key ran the old copy and saw nothing; after the eight bars' copies were
 | Call (Send) | navigator syskey 0 (`NAVIGATOR_SYSKEY_SEND`) | declined: the navigator opens the phone app |
 | End | navigator syskey 1 (`NAVIGATOR_SYSKEY_END`) | declined: the navigator goes home |
 
+**Vibration.** The framework's `android.os.Vibrator` called `megler.Native.vibrate`, which was a no-op, and `VibrationEffect` kept only the
+duration (`hasAmplitudeControl()` false: 25, 50, 75 and 100 % all played at one strength). Now `megler_system_host.vibrate(user, ms,
+amplitude)` carries both, `megler.Native.vibrate(ms, amplitude)` calls it, and the BB10 player calls `vibration_request(intensity,
+duration)` (bps/vibration.h): Android's amplitude 1 to 255 as BB10's intensity 1 to 100, -1 as `VIBRATION_INTENSITY_MEDIUM`, 0 ms stops it
+(`Vibrator.cancel()` and `VibratorManager.cancel()` call it). Seen on the Classic: the Hardware Test app's Vibration screen shows "vibrator
+yes", and its log says `java: the app vibrates for 40 ms at -1` then `player: vibrate: 40 ms at 10 (asked)`.
+
+**The trackpad.** The phone exposes the Classic's optical trackpad as a joystick device (type 15, no name, no vendor or product): its press
+arrives as `SCREEN_A_GAME_BUTTON` (bit 0x1, mapped to `KEYCODE_BUTTON_A` 96), and moving it sends `SCREEN_EVENT_JOYSTICK` events at about
+100 a second whose `SCREEN_PROPERTY_ANALOG0` is 0, 0, 0 (the read succeeds; `ANALOG1`, `POSITION`, `SOURCE_POSITION`, `MOUSE_WHEEL` are not
+properties of the event, and no `SCREEN_EVENT_POINTER` event comes). So the movement is not in the joystick event's axes where a gamepad's
+is. Open: where BB10 carries it (the device's own analog state, or the pointer), and what the trackpad should be to an Android app.
+
 **Open on the Classic.**
 
-- The trackpad press: it showed as `BUTTON_A` (96) three times from the phone's "Game controller" device (`SCREEN_A_GAME_BUTTON`), not as
-  `DPAD_CENTER` (23) as the Classic's Android key layout has it; the phone exposes the optical trackpad as a gamepad (its axes as sticks).
-  What the trackpad should be to an Android app (a pointer, or the D-pad) is to be decided and tried.
+- The trackpad's movement (above) and its press: `BUTTON_A` (96) rather than `DPAD_CENTER` (23) as the Classic's Android key layout has it.
 - The Flashlight app's torch (camera2 `setTorchMode` off the main thread, callbacks only for cameras with a torch) and Spotify after its
   compile, both to be tried again on the screen with the new player in their bars.
 - The other lightweight apps of the seven (NoNonsense Notes, File Manager, Calculator, Notes, Flashlight, Open Camera, Clock) on this library.

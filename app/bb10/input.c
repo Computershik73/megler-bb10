@@ -159,6 +159,28 @@ static void pad_event(screen_event_t sev, int type)
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG0, left);
     if (type == SCREEN_EVENT_GAMEPAD) screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG1, right);
     changed = buttons ^ g_pads[slot].buttons;
+    {
+        static int seen;
+        if (seen < 20) {
+            int a0[3] = { 0, 0, 0 }, a1[3] = { 0, 0, 0 }, pos[2] = { 0, 0 }, spos[2] = { 0, 0 }, wheel = 0, mods = 0;
+            int r0 = screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG0, a0);
+            int r1 = screen_get_event_property_iv(sev, SCREEN_PROPERTY_ANALOG1, a1);
+            int rp = screen_get_event_property_iv(sev, SCREEN_PROPERTY_POSITION, pos);
+            int rs = screen_get_event_property_iv(sev, SCREEN_PROPERTY_SOURCE_POSITION, spos);
+            int rw = screen_get_event_property_iv(sev, SCREEN_PROPERTY_MOUSE_WHEEL, &wheel);
+            int rm = screen_get_event_property_iv(sev, SCREEN_PROPERTY_MODIFIERS, &mods);
+            int d0[3] = { 0, 0, 0 }, d1[3] = { 0, 0, 0 }, db = 0, dmods = 0;
+            int rd0 = screen_get_device_property_iv(device, SCREEN_PROPERTY_ANALOG0, d0);
+            int rd1 = screen_get_device_property_iv(device, SCREEN_PROPERTY_ANALOG1, d1);
+            int rdb = screen_get_device_property_iv(device, SCREEN_PROPERTY_BUTTONS, &db);
+            int rdm = screen_get_device_property_iv(device, SCREEN_PROPERTY_MODIFIERS, &dmods);
+            player_log("input: pad event type %d buttons 0x%x analog0 %d %d %d (rc %d) analog1 %d %d %d (rc %d) pos %d %d (rc %d) spos %d %d (rc %d) wheel %d (rc %d) mods 0x%x (rc %d)",
+                       type, buttons, a0[0], a0[1], a0[2], r0, a1[0], a1[1], a1[2], r1, pos[0], pos[1], rp, spos[0], spos[1], rs, wheel, rw, mods, rm);
+            player_log("input: pad device analog0 %d %d %d (rc %d) analog1 %d %d %d (rc %d) buttons 0x%x (rc %d) mods 0x%x (rc %d)",
+                       d0[0], d0[1], d0[2], rd0, d1[0], d1[1], d1[2], rd1, db, rdb, dmods, rdm);
+        }
+        seen++;
+    }
     if (changed) player_log("input: gamepad %d buttons 0x%x -> 0x%x", slot + 1, g_pads[slot].buttons, buttons);
     g_pads[slot].buttons = buttons;
     for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
@@ -172,6 +194,9 @@ static void pad_event(screen_event_t sev, int type)
     axes[MEGLER_AXIS_HAT_X] = (float)(!!(buttons & SCREEN_DPAD_RIGHT_GAME_BUTTON) - !!(buttons & SCREEN_DPAD_LEFT_GAME_BUTTON));
     axes[MEGLER_AXIS_HAT_Y] = (float)(!!(buttons & SCREEN_DPAD_DOWN_GAME_BUTTON) - !!(buttons & SCREEN_DPAD_UP_GAME_BUTTON));
     if (memcmp(axes, g_pads[slot].axes, sizeof(axes)) != 0) {
+        static int said;
+        if (said < 20 || said % 100 == 0) player_log("input: gamepad %d axes %d %d %d %d (type %d)", slot + 1, left[0], left[1], right[0], right[1], type);
+        said++;
         memcpy(g_pads[slot].axes, axes, sizeof(axes));
         megler_gamepad_axes(MEGLER_DEVICE_ID_GAMEPADS + slot, axes);
     }
@@ -212,6 +237,10 @@ bool player_input_screen(screen_event_t sev, int type)
     case SCREEN_EVENT_POINTER: mouse_event(sev); return true;
     case SCREEN_EVENT_GAMEPAD: case SCREEN_EVENT_JOYSTICK: pad_event(sev, type); return true;
     case SCREEN_EVENT_DEVICE: device_event(sev); return true;
-    default: return false;
+    default: {
+        static int said[32];
+        if (type >= 0 && type < 32 && said[type]++ < 5) player_log("input: screen event type %d (not handled)", type);
+        return false;
+    }
     }
 }

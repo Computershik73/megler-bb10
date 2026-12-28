@@ -544,7 +544,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback {
     public void setHapticFeedbackEnabled(boolean e) { mHapticEnabled = e; }
     public boolean isHapticFeedbackEnabled() { return mHapticEnabled; }
     public boolean performHapticFeedback(int c) { return performHapticFeedback(c, 0); }
-    public boolean performHapticFeedback(int c, int flags) { if (!mHapticEnabled && (flags & 1) == 0) return false; megler.Native.vibrate(c == HapticFeedbackConstants.LONG_PRESS ? 30 : 10); return true; }
+    public boolean performHapticFeedback(int c, int flags) { if (!mHapticEnabled && (flags & 1) == 0) return false; megler.Native.vibrate(c == HapticFeedbackConstants.LONG_PRESS ? 30 : 10, -1); return true; }
     public void setContentDescription(CharSequence c) { mContentDescription = c; }
     public CharSequence getContentDescription() { return mContentDescription; }
     public void setTooltipText(CharSequence t) { mTooltip = t; }
