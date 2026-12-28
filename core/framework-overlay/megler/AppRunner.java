@@ -1077,6 +1077,19 @@ public final class AppRunner {
         if (Resolver.start(from, i, request)) return;
         Manifest.Component c = Manifest.resolve(i);
         android.util.Log.d("Megler", "startActivity " + i + (c != null ? " -> " + c.name : " (not an activity of this app)"));
+        {
+            Bundle ex = i.getExtras();
+            if (ex != null) for (String k : ex.keySet()) {
+                Object v = ex.get(k);
+                if (v instanceof String) {
+                    String s = (String) v;
+                    android.util.Log.d("Megler", "intent extra " + k + ": " + s.length() + " chars");
+                    for (int at = 0; at < s.length(); at += 400) android.util.Log.d("Megler", "intent extra " + k + " [" + at + "]: " + s.substring(at, Math.min(s.length(), at + 400)));
+                } else {
+                    android.util.Log.d("Megler", "intent extra " + k + ": " + (v == null ? "null" : v.getClass().getName()));
+                }
+            }
+        }
         if (c != null) {
             startOwn(from, i, request, c);
             return;

@@ -490,16 +490,77 @@ static void heap_said(void)
     at = now;
 }
 
-/* Taps asked for in <data>/flags/tap ("x y" a line, in the surface's pixels), each down and up 80 ms apart. */
+/* An ASCII character as Android's key code and meta state (KeyEvent.META_SHIFT_ON), for "type" lines of the tap flag. */
+static int type_key(char c, int *meta)
+{
+    *meta = 0;
+    if (c >= 'a' && c <= 'z') return 29 + (c - 'a');
+    if (c >= 'A' && c <= 'Z') { *meta = 1; return 29 + (c - 'A'); }
+    if (c >= '0' && c <= '9') return 7 + (c - '0');
+    switch (c) {
+    case ' ': return 62;
+    case '\n': return 66;
+    case '.': return 56;
+    case ',': return 55;
+    case '-': return 69;
+    case '_': *meta = 1; return 69;
+    case '/': return 76;
+    case ':': *meta = 1; return 74;
+    case ';': return 74;
+    case '?': *meta = 1; return 76;
+    case '!': *meta = 1; return 18;
+    case '@': *meta = 1; return 77;
+    case '#': *meta = 1; return 18;
+    case '\'': return 75;
+    case '"': *meta = 1; return 75;
+    case '+': return 81;
+    case '=': return 70;
+    case '(': *meta = 1; return 16;
+    case ')': *meta = 1; return 7;
+    case '&': *meta = 1; return 14;
+    case '%': *meta = 1; return 12;
+    case '$': *meta = 1; return 11;
+    case '*': *meta = 1; return 17;
+    default: return 0;
+    }
+}
+
+/* Taps asked for in <data>/flags/tap ("x y" a line, in the surface's pixels), each down and up 80 ms apart; "type <text>"
+   types ASCII through Android's key codes, "key <code>" presses one key. */
 static void flag_taps(void)
 {
-    char path[1100], line[128];
+    char path[1100], line[256];
     FILE *f;
     snprintf(path, sizeof(path), "%s/flags/tap", g_player.data_dir);
     f = fopen(path, "r");
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
         float x, y;
+        if (!strncmp(line, "type ", 5)) {
+            const char *p = line + 5;
+            size_t n = strlen(p);
+            while (n && (p[n - 1] == '\n' || p[n - 1] == '\r')) n--;
+            player_log("flag: type %.*s", (int)n, p);
+            for (; n; p++, n--) {
+                int meta = 0, code = type_key(*p, &meta);
+                if (!code) continue;
+                megler_key_meta(code, true, meta);
+                usleep(30000);
+                megler_key_meta(code, false, meta);
+                usleep(30000);
+            }
+            usleep(200000);
+            continue;
+        }
+        if (!strncmp(line, "key ", 4)) {
+            int code = atoi(line + 4);
+            player_log("flag: key %d", code);
+            megler_key(code, true);
+            usleep(60000);
+            megler_key(code, false);
+            usleep(200000);
+            continue;
+        }
         if (sscanf(line, "%f %f", &x, &y) != 2) {
             float x1, y1, x2, y2;
             int ms, steps, k;
@@ -1174,14 +1235,14 @@ int main(int argc, char **argv)
             quit = 1;
             continue;
         }
+        /* (Asked every turn, not only when no event comes: an app that reads the sensors has an event every few tens of
+           milliseconds and the wait for one never times out.) */
+        flag_taps();
+        player_turn_flag();
+        heap_said();
+        player_window_flags();
         if (bps_get_event(&ev, 200) != BPS_SUCCESS) continue;
-        if (!ev) {
-            flag_taps();
-            player_turn_flag();
-            heap_said();
-            player_window_flags();
-            continue;
-        }
+        if (!ev) continue;
         if (g_wake_domain > 0 && bps_event_get_domain(ev) == g_wake_domain) {
             __sync_lock_release(&g_waking);          /* (before the loop's turn takes what was asked: what comes after wakes it again) */
             continue;

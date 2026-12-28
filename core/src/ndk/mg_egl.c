@@ -4502,6 +4502,57 @@ static void note_mesa_d3d12_renderer(void)
 }
 
 #endif
+/*
+ * A context with no surface (EGL_KHR_surfaceless_context), which BB10's EGL does not have: its eglMakeCurrent refuses one
+ * (EGL_BAD_MATCH). Chromium's ANGLE makes its GPU thread's context current so (the WebView's WebGL, and every page's
+ * fingerprinting), and with it refused the context is never current and every eglCreateImageKHR of its textures fails.
+ * A 1x1 pbuffer of the context's own configuration stands for the surface the app did not give; the app is told
+ * EGL_NO_SURFACE as it asked (g_eglGetCurrentSurface).
+ */
+static struct { EGLDisplay d; EGLConfig config; EGLSurface pb; } g_surfaceless[8];
+static mg_lock g_surfaceless_lock = MG_LOCK_INIT;
+static MG_THREAD_LOCAL bool t_surfaceless;
+
+static EGLSurface surfaceless_surface(EGLDisplay d, EGLContext ctx)
+{
+    fn_pbuffer real = A(fn_pbuffer, "eglCreatePbufferSurface");
+    EGLConfig config = NULL;
+    EGLSurface pb = NULL;
+    size_t i;
+    if (!real) return NULL;
+    mg_lock_acquire(&g_live_lock);
+    for (i = 0; i < MG_COUNT(g_live); i++)
+        if (g_live[i].ctx == ctx) config = g_live[i].config;
+    mg_lock_release(&g_live_lock);
+    if (!config) return NULL;
+    mg_lock_acquire(&g_surfaceless_lock);
+    for (i = 0; i < MG_COUNT(g_surfaceless); i++)
+        if (g_surfaceless[i].d == d && g_surfaceless[i].config == config) {
+            pb = g_surfaceless[i].pb;
+            break;
+        }
+    if (!pb) {
+        EGLint attribs[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
+        pb = real(d, config, attribs);
+        if (pb) {
+            for (i = 0; i < MG_COUNT(g_surfaceless); i++)
+                if (!g_surfaceless[i].pb) {
+                    g_surfaceless[i].d = d;
+                    g_surfaceless[i].config = config;
+                    g_surfaceless[i].pb = pb;
+                    break;
+                }
+            if (i == MG_COUNT(g_surfaceless)) {
+                fn_destroy_surface destroy = A(fn_destroy_surface, "eglDestroySurface");
+                if (destroy) destroy(d, pb);
+                pb = NULL;
+            }
+        }
+    }
+    mg_lock_release(&g_surfaceless_lock);
+    return pb;
+}
+
 static EGLBoolean g_eglMakeCurrent(EGLDisplay d, EGLSurface draw, EGLSurface read, EGLContext ctx)
 {
     static volatile i32 said;
@@ -4509,11 +4560,24 @@ static EGLBoolean g_eglMakeCurrent(EGLDisplay d, EGLSurface draw, EGLSurface rea
     surface *wd = window_surface(draw), *wr = window_surface(read);
     EGLSurface real_draw, real_read;
     EGLBoolean ok;
+    bool surfaceless = false;
     if (!wd && ctx) wd = stood_for(t_draw, draw);
     if (!wr && ctx) wr = stood_for(t_read, read);
     real_draw = wd ? window_real(wd, NULL, NULL) : draw;
     real_read = wr ? window_real(wr, NULL, NULL) : read;
     if (!real) return 0;
+    if (!ctx && (real_draw || real_read)) {
+        /* (BB10's EGL refuses an unbind that names surfaces, EGL_BAD_MATCH; EGL's unbind is the same with none.) */
+        wd = wr = NULL;
+        real_draw = real_read = NULL;
+    }
+    if (ctx && !real_draw && !real_read) {
+        EGLSurface pb = surfaceless_surface(d, ctx);
+        if (pb) {
+            real_draw = real_read = pb;
+            surfaceless = true;
+        }
+    }
     if (g_lost && ctx) {
         /* Every context is lost with Mesa's device: as Android's EGL after a reset, EGL_CONTEXT_LOST ("a lost device"). */
         mg_egl_lost_take_current();
@@ -4529,6 +4593,7 @@ static EGLBoolean g_eglMakeCurrent(EGLDisplay d, EGLSurface draw, EGLSurface rea
         surface *was_draw = t_draw, *was_read = t_read;
         t_draw = ctx ? wd : NULL;
         t_read = ctx ? wr : NULL;
+        t_surfaceless = surfaceless;
         surface_hold(t_draw);
         surface_hold(t_read);
         surface_let_go(was_draw);
@@ -4544,6 +4609,10 @@ static EGLBoolean g_eglMakeCurrent(EGLDisplay d, EGLSurface draw, EGLSurface rea
         /* (Textures whose EGL images are gone, of this context's textures, deleted now: below.) */
         if (ctx) kept_sweep();
     } else {
+        static volatile i32 said_args;
+        if (mg_atomic_add(&said_args, 1) < 10)
+            mg_warn("egl: eglMakeCurrent(%p, draw %p, read %p, ctx %p) refused: real draw %p read %p, window surfaces %p %p", (void *)d, (void *)draw, (void *)read,
+                    (void *)ctx, (void *)real_draw, (void *)real_read, (void *)wd, (void *)wr);
         refused(wd || wr ? "eglMakeCurrent of a window surface on a view's window" : "eglMakeCurrent", &said);
     }
     turn_end();
@@ -4555,6 +4624,7 @@ static EGLSurface g_eglGetCurrentSurface(EGLint which)
     fn_current_surface real = A(fn_current_surface, "eglGetCurrentSurface");
     EGLSurface h = real ? real(which) : NULL;
     surface *w = which == EGL_READ ? t_read : which == EGL_DRAW ? t_draw : NULL;
+    if (t_surfaceless) return NULL;
     if (h && w && window_surface(w->handle) == w && window_real(w, NULL, NULL) == h) return w->handle;
     return h;
 }
@@ -6712,9 +6782,16 @@ static EGLBoolean g_eglDestroyImageKHR(EGLDisplay d, void *image)
 static volatile i32 g_texture_images_refused;
 static void texture_image_refused(EGLContext ctx, u32 texture, const EGLint *attribs)
 {
-    enum { TEXTURE_2D = 0x0DE1, TEXTURE_BINDING_2D = 0x8069, TEXTURE_WIDTH = 0x1000, TEXTURE_HEIGHT = 0x1001, TEXTURE_INTERNAL_FORMAT = 0x1003 };
+    enum { TEXTURE_2D = 0x0DE1, TEXTURE_BINDING_2D = 0x8069, TEXTURE_WIDTH = 0x1000, TEXTURE_HEIGHT = 0x1001, TEXTURE_INTERNAL_FORMAT = 0x1003,
+           TEXTURE_MIN_FILTER = 0x2801, TEXTURE_MAG_FILTER = 0x2800, TEXTURE_WRAP_S = 0x2802, TEXTURE_WRAP_T = 0x2803, TEXTURE_MAX_LEVEL = 0x813D,
+           TEXTURE_BASE_LEVEL = 0x813C,
+           QCOM_WIDTH = 0x8BD2, QCOM_HEIGHT = 0x8BD3, QCOM_FORMAT = 0x8BD5, QCOM_TYPE = 0x8BD6, QCOM_IMAGE_VALID = 0x8BD8, QCOM_NUM_LEVELS = 0x8BD9,
+           QCOM_TARGET = 0x8BDA, QCOM_OBJECT_VALID = 0x8BDB };
     typedef void (*fn_bind)(u32, u32);
     typedef void (*fn_level_param)(u32, i32, u32, i32 *);
+    typedef void (*fn_ext_level)(u32, u32, i32, u32, i32 *);
+    typedef void (*fn_tex_param)(u32, u32, i32 *);
+    typedef void *(*fn_proc_address)(const char *);
     typedef u8 (*fn_is_texture)(u32);
     typedef EGLint (*fn_error)(void);
     fn_error err = A(fn_error, "eglGetError");
@@ -6722,11 +6799,14 @@ static void texture_image_refused(EGLContext ctx, u32 texture, const EGLint *att
     fn_gl_get_integerv get = A(fn_gl_get_integerv, "glGetIntegerv");
     fn_bind bind = A(fn_bind, "glBindTexture");
     fn_level_param level_param = A(fn_level_param, "glGetTexLevelParameterivANGLE");
+    fn_tex_param tex_param = A(fn_tex_param, "glGetTexParameteriv");
     fn_is_texture is_texture = A(fn_is_texture, "glIsTexture");
     const EGLint e = err ? err() : 0;
     const i32 n = mg_atomic_add(&g_texture_images_refused, 1) + 1;
     EGLint level = 0;
     int was = 0, width = -1, height = -1, format = -1, known = -1, later = 0;
+    int valid = -1, defined = -1, levels = -1, qwidth = -1, qheight = -1, qformat = -1, qtype = -1, qtarget = -1;
+    int min_filter = -1, mag_filter = -1, wrap_s = -1, wrap_t = -1, max_level = -1, base_level = -1;
     const char *here = "not current here";
     /* (Read from ANGLE, where reading clears it: the app's to read again.) */
     if (e && e != EGL_SUCCESS) g_error = e;
@@ -6735,22 +6815,94 @@ static void texture_image_refused(EGLContext ctx, u32 texture, const EGLint *att
         if (attribs[0] == EGL_GL_TEXTURE_LEVEL_KHR) level = attribs[1];
     if (ctx && live_textures(ctx) && live_textures(ctx) == live_textures(t_turn.ctx)) {
         const char *ext = get_string ? (const char *)get_string(GL_EXTENSIONS) : NULL;
+        fn_proc_address proc = A(fn_proc_address, "eglGetProcAddress");
+        fn_ext_level ext_level = proc ? (fn_ext_level)proc("glExtGetTexLevelParameterivQCOM") : NULL;
         here = "current here";
         if (is_texture) known = is_texture(texture) ? 1 : 0;
         /* (Bound for a moment only where it is a texture already: binding a name that is none would make it one.) */
-        if (known == 1 && get && bind && level_param && has_ext(ext, "GL_ANGLE_get_tex_level_parameter")) {
+        if (known == 1 && get && bind) {
             get(TEXTURE_BINDING_2D, &was);
             bind(TEXTURE_2D, texture);
-            level_param(TEXTURE_2D, level, TEXTURE_WIDTH, &width);
-            level_param(TEXTURE_2D, level, TEXTURE_HEIGHT, &height);
-            level_param(TEXTURE_2D, level, TEXTURE_INTERNAL_FORMAT, &format);
+            if (level_param && has_ext(ext, "GL_ANGLE_get_tex_level_parameter")) {
+                level_param(TEXTURE_2D, level, TEXTURE_WIDTH, &width);
+                level_param(TEXTURE_2D, level, TEXTURE_HEIGHT, &height);
+                level_param(TEXTURE_2D, level, TEXTURE_INTERNAL_FORMAT, &format);
+            }
+            /* (The driver's own view of the texture: the Adreno 225's eglCreateImageKHR of a texture refuses one it holds
+               incomplete (bit 2 of its flags, GL_TEXTURE_OBJECT_VALID_QCOM), one whose level is not defined, or one whose
+               hardware image it cannot make room for.) */
+            if (ext_level) {
+                ext_level(texture, 0, level, QCOM_OBJECT_VALID, &valid);
+                ext_level(texture, 0, level, QCOM_IMAGE_VALID, &defined);
+                if (defined) {
+                    ext_level(texture, 0, level, QCOM_WIDTH, &qwidth);
+                    ext_level(texture, 0, level, QCOM_HEIGHT, &qheight);
+                    ext_level(texture, 0, level, QCOM_FORMAT, &qformat);
+                    ext_level(texture, 0, level, QCOM_TYPE, &qtype);
+                }
+                ext_level(texture, 0, level, QCOM_NUM_LEVELS, &levels);
+                ext_level(texture, 0, level, QCOM_TARGET, &qtarget);
+            }
+            if (tex_param) {
+                tex_param(TEXTURE_2D, TEXTURE_MIN_FILTER, &min_filter);
+                tex_param(TEXTURE_2D, TEXTURE_MAG_FILTER, &mag_filter);
+                tex_param(TEXTURE_2D, TEXTURE_WRAP_S, &wrap_s);
+                tex_param(TEXTURE_2D, TEXTURE_WRAP_T, &wrap_t);
+                tex_param(TEXTURE_2D, TEXTURE_MAX_LEVEL, &max_level);
+                tex_param(TEXTURE_2D, TEXTURE_BASE_LEVEL, &base_level);
+            }
             bind(TEXTURE_2D, (u32)was);
         }
     }
     mg_warn("egl: an EGL image of texture %u level %d was refused (EGL error 0x%x), %d times now: the textures %s, the name %s, the level %dx%d of "
-            "format 0x%x; %d images of textures live, %d deleted textures waiting for theirs to go",
+            "format 0x%x; the driver's: valid %d, level defined %d, %dx%d of format 0x%x type 0x%x, %d levels, target 0x%x; filters min 0x%x mag 0x%x, "
+            "wrap 0x%x 0x%x, levels %d..%d; %d images of textures live, %d deleted textures waiting for theirs to go",
             (unsigned)texture, (int)level, (unsigned)e, (int)n, here, known < 0 ? "not asked" : known ? "a texture" : "NOT a texture", width, height,
-            (unsigned)format, (int)mg_egl_sources_count(&later), later);
+            (unsigned)format, valid, defined, qwidth, qheight, (unsigned)qformat, (unsigned)qtype, levels, (unsigned)qtarget, (unsigned)min_filter,
+            (unsigned)mag_filter, (unsigned)wrap_s, (unsigned)wrap_t, base_level, max_level, (int)mg_egl_sources_count(&later), later);
+}
+
+/*
+ * The Adreno 225's driver makes an image of a texture only where the texture is complete: one with only level 0 and the
+ * default mipmap min filter (GL_NEAREST_MIPMAP_LINEAR) is not, and the driver then returns no image and no error at all
+ * (BLAC-4's probe on the Classic: default filter, no mipmaps -> NULL; GL_LINEAR -> an image; default filter with
+ * glGenerateMipmap -> an image). Chromium's WebView makes its shared images so, ANGLE's textures level 0 only with the
+ * filter left at the default, and every one of them was refused. So a texture that is not complete is made complete for
+ * the call (GL_LINEAR, no mipmaps) and its filter put back after: the image keeps the texture's hardware image, and the
+ * app's own sampling state is as it was.
+ */
+static void *texture_image_complete(EGLDisplay d, EGLContext ctx, void *buffer, const EGLint *attribs)
+{
+    enum { TEXTURE_2D = 0x0DE1, TEXTURE_BINDING_2D = 0x8069, TEXTURE_MIN_FILTER = 0x2801, LINEAR = 0x2601 };
+    typedef void (*fn_bind)(u32, u32);
+    typedef void (*fn_tex_param_i)(u32, u32, i32);
+    typedef void (*fn_tex_param_iv)(u32, u32, i32 *);
+    typedef u8 (*fn_is_texture)(u32);
+    fn_create_image real = A(fn_create_image, "eglCreateImageKHR");
+    fn_gl_get_integerv get = A(fn_gl_get_integerv, "glGetIntegerv");
+    fn_bind bind = A(fn_bind, "glBindTexture");
+    fn_tex_param_i param_i = A(fn_tex_param_i, "glTexParameteri");
+    fn_tex_param_iv param_iv = A(fn_tex_param_iv, "glGetTexParameteriv");
+    fn_is_texture is_texture = A(fn_is_texture, "glIsTexture");
+    const u32 texture = (u32)(mg_addr)buffer;
+    void *image;
+    int was = 0, filter = 0;
+    if (!real || !get || !bind || !param_i || !param_iv || !is_texture || !texture) return NULL;
+    /* (The driver takes the context current on the calling thread, and the texture must be one of its share group's.) */
+    if (!ctx || !live_textures(ctx) || live_textures(ctx) != live_textures(t_turn.ctx)) return NULL;
+    if (!is_texture(texture)) return NULL;
+    get(TEXTURE_BINDING_2D, &was);
+    bind(TEXTURE_2D, texture);
+    param_iv(TEXTURE_2D, TEXTURE_MIN_FILTER, &filter);
+    if (filter == LINEAR) {
+        bind(TEXTURE_2D, (u32)was);
+        return NULL;
+    }
+    param_i(TEXTURE_2D, TEXTURE_MIN_FILTER, LINEAR);
+    image = real(d, ctx, EGL_GL_TEXTURE_2D_KHR, buffer, attribs);
+    param_i(TEXTURE_2D, TEXTURE_MIN_FILTER, filter);
+    bind(TEXTURE_2D, (u32)was);
+    return image;
 }
 
 static void *g_eglCreateImageKHR(EGLDisplay d, EGLContext ctx, EGLenum target, void *buffer, const EGLint *attribs)
@@ -6772,6 +6924,18 @@ static void *g_eglCreateImageKHR(EGLDisplay d, EGLContext ctx, EGLenum target, v
         return image;
     }
     image = real ? real(d, ctx, target, buffer, attribs) : NULL;
+    if (!image && target == EGL_GL_TEXTURE_2D_KHR) image = texture_image_complete(d, ctx, buffer, attribs);
+    if (!image && target == EGL_GL_TEXTURE_2D_KHR) {
+        static volatile i32 said;
+        const i32 n = mg_atomic_add(&said, 1) + 1;
+        if (n <= 5) {
+            fn_get_error err = A(fn_get_error, "eglGetError");
+            const EGLint e = err ? err() : 0;
+            mg_warn("egl: eglCreateImageKHR(%p, %p, 0x%x, %p) refused: real error 0x%x, the display %s, its first words %08x %08x, the context's %08x %08x, real %p",
+                    (void *)d, (void *)ctx, (unsigned)target, buffer, (unsigned)e, d == display() ? "the app's" : "ANOTHER", d ? ((const u32 *)d)[0] : 0,
+                    d ? ((const u32 *)d)[1] : 0, ctx ? ((const u32 *)ctx)[0] : 0, ctx ? ((const u32 *)ctx)[1] : 0, (void *)real);
+        }
+    }
     if (image && target == EGL_GL_TEXTURE_2D_KHR) kept_image_made(d, ctx, (u32)(mg_addr)buffer, attribs, image);
     if (!image && target == EGL_GL_TEXTURE_2D_KHR) texture_image_refused(ctx, (u32)(mg_addr)buffer, attribs);
     return image;
