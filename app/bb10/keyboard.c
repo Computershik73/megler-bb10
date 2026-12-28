@@ -423,11 +423,18 @@ static void vibrate_apply(int ms, int how)
     }
 }
 
+static void MEGLER_CB s_to_back(void *user)
+{
+    (void)user;
+    player_put_away();
+}
+
 megler_system_host player_system_host(void)
 {
     megler_system_host h;
     memset(&h, 0, sizeof(h));
     h.open_url = s_open_url;
+    h.to_back = s_to_back;
     h.web_tabs = true;                     /* (BlackBerry 10's browser is of 2015, and knows no scheme of an app's here) */
     h.launch_app = s_launch;
     h.install_apk = s_install_apk;

@@ -543,7 +543,7 @@ static void flag_taps(void)
             }
             if (!strncmp(line, "back", 4)) {
                 player_log("flag: back");
-                megler_back(500, 3000);
+                if (megler_back(500, 3000) == MEGLER_BACK_LEAVE) player_put_away();
             }
             if (!strncmp(line, "type ", 5)) {
                 line[strcspn(line, "\r\n")] = 0;
@@ -976,13 +976,33 @@ static int compile_main(megler_run_config *run, const char *package, const char 
 }
 
 /*
- * The keys of a Classic's belt, which BlackBerry 10.3.1 brought: Back is Android's, Send and End stay the phone's. The navigator takes one answer for each press (a second one is ignored)
- * and goes home when it is false or when none comes in time (a fraction of a second): the app is asked first, and the navigator told once, as soon as the app answers, what it did with
- * the key -- taken (a page or a dialog went), or not (the app went to the back, and the navigator goes home as Android 12's Back on a task's root activity does). Send and End are the
- * phone's at once (Alex Nguyen, on a Classic). The calls are asked for by name, for an older system has none, and the player is to start there too.
+ * The app's window put away, as the phone's own apps put away theirs (bb::Application::minimize of BB10's libbb is this one message to the navigator): the app went to the back, by Back on its
+ * root activity or by itself. The swipe down that is Back on the other phones left it in front, paused, until 0.1.0.52.
  */
+static void put_away(void)
+{
+    static const char ask[] = "msg::minimizeWindow\n";
+    const bool asked = navigator_raw_write(ask, sizeof(ask) - 1) == BPS_SUCCESS;
+    player_log("navigator: asked to put the app's window away%s", asked ? "" : ": it did not take it");
+}
+static volatile bool g_away;
+void player_put_away(void)
+{
+    g_away = true;
+    player_wake();
+}
+
+/*
+ * The keys of a Classic's belt, which BlackBerry 10.3.1 brought: Back is Android's, Send and End stay the phone's. The navigator takes one answer for each press (a second one is ignored)
+ * and goes home when it is false or when none comes within some 150 ms: the app is asked first, and the navigator told once, as soon as the app answers, what it did with
+ * the key -- taken (a page or a dialog went), or not (the app went to the back, and the navigator goes home as Android 12's Back on a task's root activity does). Send and End are the
+ * phone's at once (Alex Nguyen, on a Classic). One that is slow is said to have taken it before the navigator goes home over its head (BELT_BY_MS), and put away
+ * (put_away) if it went to the back after all. The calls are asked for by name, for an older system has none, and the player is to start there too.
+ */
+#define BELT_BY_MS 110
 static int (*g_belt_answer)(const char *, bool);
 static char g_belt_id[64];
+static bool g_belt_home;                                   /* the navigator was told that the key is not the app's: it goes home itself */
 
 static bool belt_back(bps_event_t *ev)
 {
@@ -1001,6 +1021,7 @@ static bool belt_back(bps_event_t *ev)
 static void belt_answered(int verdict, void *user)
 {
     (void)user;
+    g_belt_home = verdict != MEGLER_BACK_TAKEN && g_belt_id[0] && g_belt_answer;
     if (g_belt_id[0] && g_belt_answer) g_belt_answer(g_belt_id, verdict == MEGLER_BACK_TAKEN);
 }
 
@@ -1102,7 +1123,8 @@ int main(int argc, char **argv)
         if (screen_create_window_group(g_player.win, group) != 0) player_log("the window's group not made (errno %d): no card can be shown over it", errno);
     }
     screen_request_events(g_player.ctx);
-    if (navigator_request_events(0) != BPS_SUCCESS) player_log("no navigator events (started over SSH?): the app is ended by its own exit");
+    /* (With the extended data: navigator_raw_write is allowed so, put_away's.) */
+    if (navigator_request_events(NAVIGATOR_EXTENDED_DATA) != BPS_SUCCESS) player_log("no navigator events (started over SSH?): the app is ended by its own exit");
     phone_first(false);
     g_player.surface_w = g_player.screen_w;
     g_player.surface_h = g_player.screen_h;
@@ -1243,6 +1265,10 @@ int main(int argc, char **argv)
         bps_event_t *ev = NULL;
         player_devices_apply();
         player_keyboard_apply();
+        if (g_away) {
+            g_away = false;
+            put_away();
+        }
         player_permissions_apply();
         player_awake_apply();
         player_turn_apply();
@@ -1312,15 +1338,15 @@ int main(int argc, char **argv)
                 quit = 1;
             } else if (code == NAVIGATOR_SWIPE_DOWN || code == NAVIGATOR_BACK || (code == NAVIGATOR_SYSKEY_PRESS && belt_back(ev))) {
                 /* BB10 has no Back key, but for a Classic's: the swipe down from the top edge is it here (the keyboard's while it is up). */
+                const bool belt = code == NAVIGATOR_SYSKEY_PRESS;
+                g_belt_home = false;
                 if (player_keyboard_back()) {
-                    if (code == NAVIGATOR_SYSKEY_PRESS && g_belt_id[0] && g_belt_answer) g_belt_answer(g_belt_id, true);
-                } else if (code == NAVIGATOR_SYSKEY_PRESS) {
-                    /* The belt's Back: the navigator is answered as soon as the app answers (belt_answered), within its short wait. */
-                    int r = megler_back_answered(500, 3000, belt_answered, NULL);
-                    player_log("navigator: back (%d)", r);
+                    if (belt) belt_answered(MEGLER_BACK_TAKEN, NULL);
                 } else {
-                    int r = megler_back(500, 3000);
+                    /* (The belt's: the navigator is answered within its short wait, belt_answered.) */
+                    const int r = belt ? megler_back_answered(500, 3000, BELT_BY_MS, belt_answered, NULL) : megler_back(500, 3000);
                     player_log("navigator: back (%d)", r);
+                    if (r == MEGLER_BACK_LEAVE && !g_belt_home) put_away();
                 }
             } else if (code == NAVIGATOR_WINDOW_STATE) {
                 g_win_state = (int)navigator_event_get_window_state(ev);
