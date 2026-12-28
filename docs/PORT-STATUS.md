@@ -1112,3 +1112,14 @@ logged in. Two things then failed:
 - TextNow with the new player: its calls (DNS from the networking PPS) and its WebView page (Chromium's DnsConfig), after a restart.
 - Install Data from ZIP from the library's app page for an app's internal data (the tool was run as devuser from a shell; the library's own
   step is the same command).
+
+## On the BlackBerry Classic (Q20), 2026-12-28: the keyboard after 0.1.0.51 (player and framework after 0.1.0.51)
+
+The 0.1.0.51 merge took upstream's `app/bb10/input.c`, `keyboard.c` and `player.c` whole, and with them lost the BlackBerry Classic's work of 0.1.0.50: the keys, the trackpad and the Back key. Seen on the BlackBerry Classic (SQC100-4, 10.3.3.3216) with Brochure and TextNow:
+
+- **A key in a WebView ended the app.** Brochure's log at its first Back key: `WebView.dispatchKeyEvent` -> `ContentUiEventHandler.dispatchKeyEvent` -> `GamepadList` -> `GamepadDevice.<init>` -> `InputDevice.getVibratorManager().getVibratorIds()` -> `NullPointerException` in native code -> `FATAL: Uncaught Java exception in native code` (libwebviewchromium.so). The framework's `android.view.InputDevice.getVibratorManager()` returned null; it now returns a `VibratorManager` (`core/framework/src/android/view/InputDevice.java`), as Android's does. Any key typed into a WebView would have done it, not only Back.
+- **The BlackBerry Classic's keys, trackpad and Back key restored** (`app/bb10/input.c`, `keyboard.c`, `player.c`): `player_key_norm` (Q10 special keys cut to their low byte), the Menu belt key (0xF067) as `KEYCODE_MENU`, Sym (0xF0D3) as `KEYCODE_SYM`, the stock browser's action keys, the consumer keys (volume, mute, power, sleep, media), the trackpad as the joystick device (type 15) through BlackBerry 10's own converter (`libtrackpad_converter.so.1`) to D-pad keys with its press `DPAD_CENTER`, a key that is not text (0xF000-0xF8FF: Menu, Escape, Tab, function keys) going to the app as a key while a text field has the focus, and the Back belt key answered to the navigator at once (`will_handle=true`), the app's Back asked after, and the navigator told again (`will_handle=false`) when the app goes to the back so it goes home. Upstream's `SCREEN_EVENT_JOG` trackpad stays for other phones.
+- **The Q20 Hardware Test app** (`org.bb2droid.hwtest`) installed on the BlackBerry Classic from the library's inbox and home flags; its Keyboard screen draws the BlackBerry Classic's keys and lights each one it sees.
+
+**To be tried on the BlackBerry Classic:** the new player and framework (built and deployed to the phone, not yet run on it: the phone was stuck at the boot logo): the Hardware Test app's Keyboard screen with every key, the trackpad and its press, the Back key in Brochure (a page with history goes back; the first page goes home) and in the Hardware Test app (Back twice leaves), and the volume, mute and power keys.
+
