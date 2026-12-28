@@ -380,6 +380,7 @@ typedef struct wv_functor {
     mg_java_gl_share share;
     u32 tex[2], fbo[2];                /* by name: the textures the page is drawn into (taking turns), and their framebuffers */
     int cur;                           /* the one drawn into next */
+    void *fence;                       /* the EGL fence sync of the last draw into tex[cur ^ 1], until the shell takes it (mg_java_webview_fence) */
     u32 draws;
     u64 draw_ns;
 } wv_functor;
@@ -423,6 +424,9 @@ static struct {
     void (*framebuffer_texture_2d)(u32, u32, u32, u32, i32);
     u32 (*check_framebuffer_status)(u32);
     void (*finish)(void);
+    /* EGL_KHR_fence_sync: the texture's fence, waited for by the shell (eglClientWaitSyncKHR) instead of glFinish here */
+    void *(*create_sync)(void *display, u32 type, const i32 *attribs);
+    u32 (*destroy_sync)(void *display, void *sync);
     bool textures;                     /* the functions above are there */
 } W;
 
@@ -653,6 +657,8 @@ static bool wv_egl(void)
     W.framebuffer_texture_2d = (void (*)(u32, u32, u32, u32, i32))mg_egl_host("glFramebufferTexture2D");
     W.check_framebuffer_status = (u32 (*)(u32))mg_egl_host("glCheckFramebufferStatus");
     W.finish = (void (*)(void))mg_egl_host("glFinish");
+    W.create_sync = (void *(*)(void *, u32, const i32 *))mg_egl_host("eglCreateSyncKHR");
+    W.destroy_sync = (u32 (*)(void *, void *))mg_egl_host("eglDestroySyncKHR");
     W.textures = W.gen_textures && W.delete_textures && W.bind_texture && W.tex_image_2d && W.tex_parameter && W.gen_framebuffers && W.delete_framebuffers &&
                  W.framebuffer_texture_2d && W.check_framebuffer_status && W.finish;
     if (!W.create_context || !W.create_pbuffer || !W.destroy_surface || !W.make_current || !W.get_error || !W.current_context || !W.viewport || !W.scissor ||
@@ -883,12 +889,31 @@ static i64 wv_draw(wv_functor *f, int l, int t, int w, int h)
     }
     rendered = mg_time_monotonic_ns();
     if (mg_java_gl_shares_textures()) {
-        /* (Finished, so the texture is whole before the shell draws it; the shell's context shares it by name.) */
+        /*
+         * The texture is whole before the shell draws it: a fence sync of this context's commands (EGL_KHR_fence_sync), which
+         * the shell waits for (eglClientWaitSyncKHR) before it draws the texture -- not glFinish here, which held the UI
+         * thread that asked for the draw until the graphics processor had finished the page's frame. Where the driver has
+         * no fence, glFinish as before.
+         */
         const megler_gfx_host *sh = mg_java_gl_shell();
-        if (W.finish) W.finish();
+        void *fence = W.create_sync && W.destroy_sync ? W.create_sync(W.display, 0x30F9 /* EGL_SYNC_FENCE_KHR */, NULL) : NULL;
+        void *old;
+        if (!fence && W.finish) W.finish();
         W.bind_framebuffer(0x8D40, f->fbo[f->cur]);
         wv_trace(f, l, t, w, h);
+        /* (The fence before the picture is handed over: the shell that takes the new texture finds its fence.) */
+        mg_lock_acquire(&g_wv_lock);
+        old = f->fence;
+        f->fence = fence;
+        mg_lock_release(&g_wv_lock);
+        if (old) W.destroy_sync(W.display, old);
         if (!sh || !sh->texture_frame || !sh->texture_frame(sh->user, WV_PICTURES + f->id, (void *)(mg_addr)f->tex[f->cur], f->pw, f->ph)) {
+            if (fence) {
+                mg_lock_acquire(&g_wv_lock);
+                if (f->fence == fence) f->fence = NULL;
+                mg_lock_release(&g_wv_lock);
+                W.destroy_sync(W.display, fence);
+            }
             mg_note_once("webview: the shell did not take a functor's picture: pages are drawn in software");
             return 0;
         }
@@ -932,6 +957,8 @@ static void wv_releases(void)
         if (f->cb.on_destroyed) MG_GFN(void (*)(i32, void *), f->cb.on_destroyed)(f->id, f->data);
         /* (The shell lets its picture go first: the textures are deleted after.) */
         mg_java_gl_share_gone(WV_PICTURES + f->id);
+        if (f->fence && W.destroy_sync) W.destroy_sync(W.display, f->fence);
+        f->fence = NULL;
         if (f->surface) wv_surface_free(f);
         mg_info("webview: draw functor %d gone, drawn %u times", (int)f->id, (unsigned)f->draws);
         /* (What a draw asked for meanwhile waited for: wv_ask.) */
@@ -1102,6 +1129,28 @@ void *mg_java_webview_context(void)
     ctx = W.egl == 1 ? W.context : NULL;
     mg_lock_release(&g_wv_lock);
     return ctx;
+}
+
+/*
+ * The fence sync (EGLsyncKHR) of the last picture `id` (the shell's picture id, WV_PICTURES + the functor's, as texture_frame
+ * handed it over) which the shell waits for (eglClientWaitSyncKHR) before it draws the texture, and destroys
+ * (eglDestroySyncKHR) after; NULL where none is owed (the driver has no fence, or the shell took it already). The shell's
+ * render thread, before it draws the texture.
+ */
+void *mg_java_webview_fence(int id)
+{
+    void *fence = NULL;
+    int i;
+    mg_lock_acquire(&g_wv_lock);
+    for (i = 0; i < WV_FUNCTORS; i++) {
+        if (W.f[i].id && W.f[i].id == id - WV_PICTURES) {
+            fence = W.f[i].fence;
+            W.f[i].fence = NULL;
+            break;
+        }
+    }
+    mg_lock_release(&g_wv_lock);
+    return fence;
 }
 
 void mg_java_webview_forget_egl(void)

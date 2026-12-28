@@ -47,6 +47,9 @@ void mg_egl_set_provider(void *(*resolve)(const char *name));
 /* drivers/mg_java_webview.c: the WebView's render thread's EGL context, once it has one; NULL before. gpu.c's context shares
    with it (megler_gfx_host.gl_share_context), so a texture the render thread draws a page into is the window's to draw by name. */
 void *mg_java_webview_context(void);
+/* drivers/mg_java_webview.c: the EGL fence sync of the last picture the functor `id` handed over, for the shell to wait for
+   (eglClientWaitSyncKHR) and destroy (eglDestroySyncKHR) before it draws the texture; NULL where none is owed. */
+void *mg_java_webview_fence(int id);
 /* The window's buffers for OpenGL ES, made once (egl.c, from acquire_target). */
 bool player_window_gl(int width, int height);
 /* A window's buffers of `size`, shown over all of it, and its own size as the app is held (window.c). */

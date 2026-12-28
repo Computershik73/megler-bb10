@@ -52,6 +52,7 @@
 bool mg_mcodec_render(const megler_codec_picture *p, void *bgra, int32_t width, int32_t height, int32_t stride);   /* core/src/drivers/mg_java_media.c */
 
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
 #include <errno.h>
@@ -141,6 +142,9 @@ static void (*p_glStartTilingQCOM)(GLuint, GLuint, GLuint, GLuint, GLbitfield);
 static void (*p_glEndTilingQCOM)(GLbitfield);
 /* OES_EGL_image_external's: a texture that is an EGLImage (a decoder's picture, video.c). */
 static void (*p_glEGLImageTargetTexture2DOES)(GLenum, GLeglImageOES);
+/* EGL_KHR_fence_sync's, where the driver has it: the WebView's picture's fence, waited for before the texture is drawn. */
+static EGLint (*p_eglClientWaitSyncKHR)(EGLDisplay, void *, EGLint, EGLTimeKHR);
+static EGLBoolean (*p_eglDestroySyncKHR)(EGLDisplay, void *);
 #define TILE_COLOR 0x00000001                 /* GL_COLOR_BUFFER_BIT0_QCOM */
 
 static bool gl_load(void)
@@ -154,6 +158,8 @@ static bool gl_load(void)
     }
     GL_CALLS(GL_LOAD)
 #undef GL_LOAD
+    p_eglClientWaitSyncKHR = (EGLint(*)(EGLDisplay, void *, EGLint, EGLTimeKHR))player_egl_resolve("eglClientWaitSyncKHR");
+    p_eglDestroySyncKHR = (EGLBoolean(*)(EGLDisplay, void *))player_egl_resolve("eglDestroySyncKHR");
     return ok;
 }
 
@@ -3727,6 +3733,9 @@ typedef struct gwebview {
     unsigned version;                        /* each new picture of the id */
 } gwebview;
 static gwebview g_webviews[8];
+/* The table's own lock: the WebView's render thread hands a picture over (w_texture_frame) while the render thread shows a
+   frame (w_present holds g_lock through the swap), and it must not wait for that. */
+static pthread_mutex_t g_wv_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static gwebview *webview_of(int id, bool make)
 {
@@ -3742,7 +3751,7 @@ static gwebview *webview_of(int id, bool make)
     return room;
 }
 
-/* The id's picture as the render thread last handed it over: false where there is none. (g_lock held.) */
+/* The id's picture as the render thread last handed it over: false where there is none. (g_wv_lock held.) */
 static bool webview_get(int id, gwebview *out)
 {
     gwebview *v = webview_of(id, false);
@@ -3764,6 +3773,22 @@ static void webview_draw(gcan *c, const gwebview *wv, float l, float t, float r,
     const float *m = s->m, a = (float)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha) / 255.0f, col[4] = { a, a, a, a }, ex[4] = { 0, 0, 0, 0 };
     const bool upright = m[1] == 0 && m[3] == 0 && m[0] > 0 && m[4] > 0;
     const float x0 = m[0] * l + m[2], y0 = m[4] * t + m[5], x1 = m[0] * r + m[2], y1 = m[4] * b + m[5];
+    /*
+     * The picture's fence (mg_java_webview_fence): the WebView's render thread drew the page into the texture and made a fence
+     * sync of its commands; the texture is whole once it is signaled. Waited for here, on this thread, before the texture is
+     * drawn -- the UI thread that asked for the draw does not wait for the graphics processor (it was glFinish there).
+     */
+    {
+        void *fence = mg_java_webview_fence(wv->id);
+        if (fence) {
+            if (p_eglClientWaitSyncKHR) {
+                EGLint r = p_eglClientWaitSyncKHR(g_dpy, fence, 0, 100000000ull);
+                if (r != 0x30F6 /* EGL_CONDITION_SATISFIED_KHR */ && r != 0x30F5 /* EGL_ALREADY_SIGNALED_KHR */)
+                    player_log("gpu: the WebView's picture fence was not signaled in 100 ms (0x%x): drawn as it is", (unsigned)r);
+            }
+            if (p_eglDestroySyncKHR) p_eglDestroySyncKHR(g_dpy, fence);
+        }
+    }
     g_kind = K_BITMAP_BGRA;
     if (upright) {
         rect_cut(c, wv->tex, x0, y0, x1, y1, 0, 1, 1, 0, col, ex, 1);
@@ -3781,13 +3806,13 @@ static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, 
     gcan *c = C;
     player_vframe *f;
     gwebview wv;
-    pthread_mutex_lock(&g_lock);
+    pthread_mutex_lock(&g_wv_lock);
     if (webview_get(id, &wv)) {
-        pthread_mutex_unlock(&g_lock);
+        pthread_mutex_unlock(&g_wv_lock);
         if (c->g && !c->g->lost && gpu_ready(c) && native_ok(c)) webview_draw(c, &wv, l, t, r, b, alpha);
         return;
     }
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_wv_lock);
     f = player_video_newest(id);
     if (!f) return;
     if (c->g && !c->g->lost && gpu_ready(c)) {
@@ -3896,7 +3921,7 @@ static bool MEGLER_CB w_texture_frame(void *user, int id, void *share_handle, in
     if (share_handle) {
         gwebview *v;
         if (!g_shared || !g_ctx || width <= 0 || height <= 0) return false;
-        pthread_mutex_lock(&g_lock);
+        pthread_mutex_lock(&g_wv_lock);
         v = webview_of(id, true);
         if (v) {
             v->tex = (GLuint)(uintptr_t)share_handle;
@@ -3904,12 +3929,12 @@ static bool MEGLER_CB w_texture_frame(void *user, int id, void *share_handle, in
             v->h = height;
             v->version++;
         }
-        pthread_mutex_unlock(&g_lock);
+        pthread_mutex_unlock(&g_wv_lock);
         return v != NULL;
     }
-    pthread_mutex_lock(&g_lock);
+    pthread_mutex_lock(&g_wv_lock);
     webview_forget(id);
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_wv_lock);
     player_video_forget(id);
     return true;
 }
