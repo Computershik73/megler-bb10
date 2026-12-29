@@ -1264,6 +1264,8 @@ Android once in a process of its own; 0.17 s one read of a drawable out of an AP
 
 ## The WebView brought up to 136.0.7103.129 (2026-12-28 evening, on a Classic)
 
+(136 and 140 were tested on the phones; the fork's main keeps the WebView the Android root has, 128 -- see the 128 vs 140 section below.)
+
 The phone's WebView was 128.0.6613.88 (Android 15). The newest AOSP WebView that is a drop-in for our Android 15 overlay is **136.0.7103.129** (Android 16 QPR1): its `classes.dex` calls no framework API the overlay lacks, and its `libwebviewchromium.so` imports no symbol Megler lacks beyond `AInputEvent_release`. 133.0.6943.137 is an equally clean fallback; 140.0.7339.15 adds `DisplayManager.getDisplayTopology`, `DisplayTopology.getAbsoluteBounds`, `AconfigPackage.load`/`getBooleanFlagValue`, `AAudioStreamBuilder_setDeviceId`, `AAudioStream_getDeviceId` and a V8 TLS guard symbol; 145.0.7632.218 adds `SelectionActionMenuClient` + `WebViewDelegate.getSelectionActionMenuClient`, `AccessibilityEvent.setTextChangeTypes`, `TextAttribute.isTextSuggestionSelected`, `Context.updateServiceBindings`, `AIBinder_*`, `AParcel_*`, `AStatus_*`, `ANativeService_*`, `pthread_gettid_np` and `libbinder_ndk.so`. The draw functor ABI (`draw_fn.h`) is byte-identical from 128 to 145, the plat_support natives are the same, `WebViewChromiumFactoryProviderForT` is present in all, minSdk 26, targetSdk 35, armeabi-v7a, and DT_NEEDED is the same for 128 to 140.
 
 The 136 APK is 90,519,040 bytes, SHA-1 `f1a1dcf3c9259dfaa5504db3e6131896a8f2150c`, git blob `5b91211ceb4fb87097ed6ee448a9ffe3899649e1`, from `android16-qpr1-release` commit `9037cdbb9b19590479b79e27c6693110381ce7ff`, folder `136.0.7103.129/arm`. The 133 fallback is 89,518,935 bytes, SHA-1 `01742984f2260b6d8b9ae347822b7ccaf2416aec`, blob `484fe29b3eaabf646716fb52d586d3f481d5d506`, `android16-release` commit `57206b62c3d8fded926bef051a219147e61c1dc1`. `tools/webview-fetch.sh` fetches 136.0.7103.129.
@@ -1308,7 +1310,7 @@ Same phone (720x720), same player (direct rendering), same framework, same page 
 
 Steady-state drawing is the same on both (the 5-6 ms showing-each is the direct-window swap, not the WebView version); startup and first draw are within noise; 136 is the faster JS engine here (about 30% on the hoisted benchmark, 28% on the per-call one). The earlier 136 load-time regression (16 s) was the missing compiled oat, not the version: with its oat 136 loads in 137 ms warm.
 
-The 128 WebView's compiled oat was stale: with it, 128 died on `Array resource ID #0x2100003` (its compiled `WV.zo.<init>` called `obtainTypedArray` with `0x02100003`); with the oat removed, 128 runs from the APK's dex (its R class IDs are `0x7F10xxxx`, package `0x7F`, which the framework resolves). 136 is restored on the phone with its oat.
+The 128 WebView's compiled oat was stale: with it, 128 died on `Array resource ID #0x2100003` (its compiled `WV.zo.<init>` called `obtainTypedArray` with `0x02100003`); with the oat removed, 128 runs from the APK's dex (its R class IDs are `0x7F10xxxx`, package `0x7F`, which the framework resolves). 136 was restored on the phone with its oat (140 since, 2026-12-29).
 
 ## The shell's window given three buffers: showing each at 128's cost (2026-12-28 late, on a Classic)
 
@@ -1341,19 +1343,19 @@ WV Bench 2 (package `wvbench.test`, launched by the navigator, fullscreen 720x72
 
 The first WV Bench app id (`megler.megler.test.wvbench.testDev_est_wvbenchc8199cd5`) was blocked by the navigator's permission dialog: it appeared on the first launch, timed out after 30 s, and later launches failed with `unable to send windowState message ... not connected`; the dialog did not reappear after uninstall and reinstall. The fresh app id (`megler.wvbench.test.testDev_vbench_testa4f7af33`) launched with no dialog. The 128 WebView crashed on page load when swapped in for comparison: `Chromium ran out of memory asking for 335593472 bytes (320 MB)` (its OOM trap, breakpoint at pc 5afba358 in `libwebviewchromium.so`); 136 was restored afterwards.
 
-## The WebView updated to 140.0.7339.15, and a view of a file sees descriptor writes (2026-12-29, on a Classic)
+## 128.0.6613.88 against 140.0.7339.15 (2026-12-29, on a Classic), and a view of a file sees descriptor writes
 
-140.0.7339.15 (Android 16 QPR1) runs on the same framework with no additions (the APIs it adds are not hit by the test pages). Its obfuscated CommandLine class is `WV.su` (static field `d`, `a(String,String)` appendSwitchWithValue, `b(String)` getSwitchValue), added to `WebViewFlags.COMMAND_LINE`; with it the switches are put on 140's command line (`the WebView's command line has --force-gpu-mem-available-mb=64 ...`). 141.0.7366.2 was also a drop-in and measured the same as 140 (within 0.2-0.3 ms); both phones run 140 with its oat. Its APK is 90,862,891 bytes; its dex is compiled with `mg_tests --dex2oat` (`$M/bin/wv-compile.sh`, exit 0, 11.9 s, `webview.odex` 6,623,656, `webview.vdex` 31,070 -- the vdex is small because 140's `classes.dex` is stored uncompressed in the APK). The oat is loaded: the memory census shows `ART's compiled code 15 MB in 4 views of its files` against 9 MB in 3 without it (the mmap line is not logged for the WebView's oat).
+The fork's main stays on the WebView the Android root has, 128.0.6613.88. 140.0.7339.15 (Android 16 QPR1) was brought up on the phones as well and measured: it runs on the same framework with no additions (the APIs it adds are not hit by the test pages), its APK is 90,862,891 bytes and its dex is compiled with `mg_tests --dex2oat` (`$M/bin/wv-compile.sh`, exit 0, 11.9 s, `webview.odex` 6,623,656, `webview.vdex` 31,070 -- the vdex is small because 140's `classes.dex` is stored uncompressed in the APK). The oat is loaded: the memory census shows `ART's compiled code 15 MB in 4 views of its files` against 9 MB in 3 without it (the mmap line is not logged for the WebView's oat). 140's obfuscated CommandLine class is `WV.su` (static field `d`, `a(String,String)` appendSwitchWithValue, `b(String)` getSwitchValue) -- not in main's WebViewFlags, which handles 128 alone.
 
 Measured on the Classic, same state, back to back (Chromium draw / render-thread frames per 5 s / `gpu: 10 s` frames / Java frame work with draw traversal):
 
-| Metric | 128 dex/JIT | 136 + oat | 140 + oat |
-|---|---|---|---|
-| Chromium draw | 18.2-18.4 ms | 19.4-19.9 ms | 19.1-19.4 ms |
-| Render-thread frames / 5 s | 196-198 | 177-190 | 187-194 |
-| `gpu: 10 s` frames | 392 | 367-373 | 381-382 |
-| Java frame work (traversal) | 23.9-24.2 ms (20.8-21.0) | 24.8-26.9 ms (21.3-23.5) | 24.3-25.0 ms (21.2-22.1) |
+| Metric | 128 dex/JIT | 140 + oat |
+|---|---|---|
+| Chromium draw | 18.2-18.4 ms | 19.1-19.4 ms |
+| Render-thread frames / 5 s | 196-198 | 187-194 |
+| `gpu: 10 s` frames | 392 | 381-382 |
+| Java frame work (traversal) | 23.9-24.2 ms (20.8-21.0) | 24.3-25.0 ms (21.2-22.1) |
 
-140 + oat beats 136 by about 1.5-2% on Chromium draw and 2-4% on the Java side, and is about 5% behind 128's dex/JIT. 140 with its oat is the WebView the phones run now; 136 is outdated. 133.0.6943.137 measured 31.3 ms (an outlier, not a midpoint), so the 128-to-140 difference is not a monotonic renderer/GPU regression a version bisect can isolate; no Chromium switch (~25 tested) closes it.
+140 + oat is about 5% behind 128's dex/JIT on Chromium draw, 3% behind on render-thread frames and 2.5% on the Java side. 128 stays the fastest WebView measured. 133.0.6943.137 measured 31.3 ms (an outlier, not a midpoint), so the 128-to-140 difference is not a monotonic renderer/GPU regression a version bisect can isolate; no Chromium switch (~25 tested) closes it.
 
 On QNX a page already faulted into a `MAP_SHARED` mapping does not see a write made through a descriptor (`msync(MS_INVALIDATE)` gives it back to the file's). Megler's read-only views of files are host `mmap`s and were not in the copies mechanism that keeps shared mappings in step with descriptor writes; `mg_tests`' `t_mremap_file` returned -12. Fixed in `core/src/bionic/mg_libc_mem.c`/`mg_libc_io.c`/`mg_fd.h` and `core/src/host/mg_host*.c`: views are registered with the file's copies, a write through a descriptor invalidates the written pages of each view, and `file_remap` names the host-opened descriptor with the guest path. The `mg_tests` suite on a Classic is 22,771 checks, 0 failed (run one at a time: two share `$M/scratch-mg`).
