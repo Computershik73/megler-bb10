@@ -391,6 +391,7 @@ typedef struct wv_functor {
     void *fence;                       /* the EGL fence sync of the last draw into tex[cur ^ 1], until the shell takes it (mg_java_webview_fence) */
     u32 draws;
     u64 draw_ns;
+    u64 setup_ns, chromium_ns, swap_ns;
 } wv_functor;
 
 /* The functors, the render thread and what is asked of it, under g_wv_lock; one draw is asked for at a time (g_wv_serial). */
@@ -408,6 +409,8 @@ static struct {
     bool behind;                       /* a request was withdrawn: none is made until the render thread is back at its wait */
     u64 behind_since;
     i32 wait_ms;                       /* a test's, in place of WV_WAIT_MS (mg_java_webview_wait_ms) */
+    u64 ask_ns;                        /* the UI thread's wait for a draw, summed over asks */
+    u32 asks;
     /* the render thread's own */
     i32 egl;                           /* 0 not tried, 1 ready, 2 none */
     EGLDisplay display;
@@ -1010,13 +1013,17 @@ static i64 wv_draw(wv_functor *f, int l, int t, int w, int h)
     mg_java_gfx_page_drawn();
     finished = mg_time_monotonic_ns();
     f->draw_ns += finished - t0;
+    f->setup_ns += ready - t0;
+    f->chromium_ns += rendered - ready;
+    f->swap_ns += finished - rendered;
     if (finished - t0 >= 100000000ull && (f->draws < 20 || f->draws % 120 == 0))
         mg_info("webview: slow frame %d: setup %.1f ms, Chromium %.1f ms, %s %.1f ms",
                 (int)f->id, (double)(ready - t0) / 1e6, (double)(rendered - ready) / 1e6, direct ? "swap" : "shared picture",
                 (double)(finished - rendered) / 1e6);
-    if (f->draws == 1 || f->draws % 600 == 0)
-        mg_info("webview: draw functor %d drawn %u times, %u us each (the last %dx%d of a %dx%d %s)", (int)f->id, (unsigned)f->draws,
-                (unsigned)(f->draw_ns / f->draws / 1000), w, h, pw, ph, direct ? "direct window" : "pbuffer");
+    if (f->draws == 1 || f->draws % 60 == 0)
+        mg_info("webview: draw functor %d drawn %u times, %u us each (setup %u, Chromium %u, %s %u) (the last %dx%d of a %dx%d %s)", (int)f->id, (unsigned)f->draws,
+                (unsigned)(f->draw_ns / f->draws / 1000), (unsigned)(f->setup_ns / f->draws / 1000), (unsigned)(f->chromium_ns / f->draws / 1000),
+                direct ? "swap" : "picture", (unsigned)(f->swap_ns / f->draws / 1000), w, h, pw, ph, direct ? "direct window" : "pbuffer");
     return (i64)(u32)(WV_PICTURES + f->id) | ((i64)pw << 32) | ((i64)ph << 48);
 }
 
@@ -1189,6 +1196,10 @@ static i64 wv_ask(i32 id, i32 l, i32 t, i32 w, i32 h)
                     (int)id, wait_ms);
     } else {
         answer = W.answer;
+        W.ask_ns += mg_time_monotonic_ns() - t0;
+        if (++W.asks % 60 == 0)
+            mg_info("webview: draw functor %d asked %u times, the UI thread waited %u us each", (int)id, (unsigned)W.asks,
+                    (unsigned)(W.ask_ns / W.asks / 1000));
     }
     mg_lock_release(&g_wv_lock);
     mg_lock_release(&g_wv_serial);

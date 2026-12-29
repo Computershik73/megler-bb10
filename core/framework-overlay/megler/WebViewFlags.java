@@ -104,6 +104,9 @@ public final class WebViewFlags {
             if (EGLNative.glesVersion() < 0x30000) s.put("disable-gl-extensions", "GL_ANGLE_depth_texture,GL_OES_depth_texture");
             // (With what flags() has the developer mode put there, whose own switch of that name would come after this one and stand alone.)
             if (guardless()) s.put("disable-features", (Native.flag("webview-hit-test-opaqueness") ? "" : "HitTestOpaqueness,") + "PartitionAllocBackupRefPtr");
+            /* The app's own switches, in its data folder's flags/webview-flags (one a line: name or name=value), for trying them without a build. */
+            final Map<String, String> own = webviewFlags();
+            if (own != null) s.putAll(own);
             sSwitches = s;
         }
         return sSwitches;
@@ -111,6 +114,32 @@ public final class WebViewFlags {
 
     private static Map<String, String> sSwitches;
     private static boolean guardless() { return !Abis.IS_64 && Native.flag("no-ref-guard"); }
+
+    /** The WebView's switches of the app's flags/webview-flags, one a line (name or name=value); null when there are none. */
+    private static Map<String, String> webviewFlags() {
+        try {
+            java.io.File f = new java.io.File(Native.dataDir(), "flags/webview-flags");
+            if (!f.isFile()) return null;
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"));
+            try {
+                LinkedHashMap<String, String> m = new LinkedHashMap<>();
+                for (String line; (line = r.readLine()) != null; ) {
+                    line = line.trim();
+                    if (line.isEmpty() || line.startsWith("#")) continue;
+                    if (line.startsWith("--")) line = line.substring(2);
+                    int eq = line.indexOf('=');
+                    if (eq < 0) m.put(line, "");
+                    else if (eq > 0) m.put(line.substring(0, eq), line.substring(eq + 1));
+                }
+                return m.isEmpty() ? null : m;
+            } finally {
+                r.close();
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("Megler", "the WebView's flags file could not be read: " + t);
+            return null;
+        }
+    }
 
     /** The V8 flags of the app's flags/webview-js-flags, one line; null when there are none. */
     private static String jsFlags() {
