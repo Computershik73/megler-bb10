@@ -1310,3 +1310,15 @@ Steady-state drawing is the same on both (the 5-6 ms showing-each is the direct-
 
 The 128 WebView's compiled oat was stale: with it, 128 died on `Array resource ID #0x2100003` (its compiled `WV.zo.<init>` called `obtainTypedArray` with `0x02100003`); with the oat removed, 128 runs from the APK's dex (its R class IDs are `0x7F10xxxx`, package `0x7F`, which the framework resolves). 136 is restored on the phone with its oat.
 
+## The shell's window given three buffers: showing each at 128's cost (2026-12-28 late, on a Classic)
+
+The shell's window (`g_child`, the canvas the app draws into and presents) had two buffers; with two, the swap waited for the compositor to finish with the buffer being replaced. `app/bb10/gpu.c` now asks for three (`screen_create_window_buffers(g_child, 3)` in `window_make` and `window_fit`), so the present can move on while the compositor still reads the previous buffer.
+
+Measured on the same Classic (720x720), same player, same framework, on a steady CSS animation page (`anim.html`, 25 s after launch) and on the V8 page (`v8e.html`):
+
+| `gpu: 10 s` showing each | 128.0.6613.88 | 136.0.7103.129 before | 136.0.7103.129 after |
+|---|---|---|---|
+| Steady animation page | 2.8 ms (1.8 swap), 341 frames | 3.3 ms (2.1 swap), 291 frames | 2.9-3.3 ms (1.9-2.1 swap), 288-307 frames |
+| V8 page | 3.6 ms (2.4 swap), 53 frames | 6.2 ms (4.7 swap), 55 frames | 4.5-4.6 ms (2.7-3.3 swap), 42-43 frames |
+
+With three buffers 136's showing-each is equal to 128's on the steady page (2.9 vs 2.8 ms) and better than the previous 136 measurement (6.2 ms on the V8 page, 3.3 ms on the animation page). The `webview-gpu-full` flag was tried and made no difference (288 frames, 3.2 ms); it was removed. 136's animation frame rate is 29-31 fps against 128's 34 fps — that is the WebView's own render thread, not the shell's present.

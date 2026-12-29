@@ -840,7 +840,7 @@ static bool window_fit(int w, int h)
         p_eglDestroySurface(g_dpy, g_surf);
         g_surf = EGL_NO_SURFACE;
         screen_destroy_window_buffers(g_child);
-        if (!player_window_shape(g_child, size) || screen_create_window_buffers(g_child, 2) != 0) {
+        if (!player_window_shape(g_child, size) || screen_create_window_buffers(g_child, 3) != 0) {
             player_log("gpu: the child window's buffers of %dx%d refused (errno %d)", w, h, errno);
             return false;
         }
@@ -908,7 +908,7 @@ static bool window_make(int w, int h)
     /* (Touches are its own where a video's window is seen through it too: Screen passes those of a transparent place on to the window under it.) */
     screen_set_window_property_iv(g_child, SCREEN_PROPERTY_SENSITIVITY, &touched);
     screen_set_window_property_iv(g_child, SCREEN_PROPERTY_VISIBLE, &visible);
-    if (screen_create_window_buffers(g_child, 2) != 0) {
+    if (screen_create_window_buffers(g_child, 3) != 0) {
         player_log("gpu: the child window's buffers refused (errno %d)", errno);
         return false;
     }
