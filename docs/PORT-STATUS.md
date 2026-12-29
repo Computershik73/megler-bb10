@@ -1319,6 +1319,19 @@ Three archives of one BlackBerry Z10 (768x1280, two processors), 0.1.0.52 update
   the return from that) and the `svc` itself, a trap. The call from outside has to be one, as the library sums its own code. The other three do not: an indirect branch could look its place up in a table of the blocks there are, and the `svc` could go to the
   layer as a patched library's does.
 
+## A file that seemed to end (0.1.0.82's fault; mended in 0.1.0.83; 2026-12-29)
+
+The next 256 KB of a file read from one end to the other are read by a thread while the reader works on what it has (`core/src/host/mg_file_ahead.h`, for Google's check of the phone, above). A piece is known by its place and size, and one that is shorter than
+was asked for ends with the file. The next piece was put in the place of the one before with everything but the size it had been asked for by. Behind a piece of 256 KB that was right by itself. But a read elsewhere has the reader begin again with pieces of 64 KB, and
+the next piece asked for before may still be there: where one of those ended just where it began, 256 KB were taken for a piece of 64, "shorter than was asked for", and each read behind it was answered with nothing, as at the file's end, for the half second that a piece is good.
+
+- **Whom it hits.** A database: a table from page to page, and now and then a page somewhere else. `core/src/sqlite/mg_sqlite.c` answers a read past the end as SQLite asks, with a page of zeros; SQLite says the database is damaged, and Android's own way with that
+  (DefaultDatabaseErrorHandler) is to delete the file. In a model of such reads, a page elsewhere after every 50 to 200, more than half of the scans of a 20 MB table came to an empty page, and one in ten of a table of 4 MB; none where the reader takes less than 2 MB a second. No user has reported it.
+- **And a file that is written between its reads** was brought in anew by 256 KB, and the next 256 asked for, at each read of 8: the count of pieces one behind the other went up by a piece that was not read to its end.
+- **How it was found.** By a second reader of the code, an hour after the release; the test had this very row of reads, but with a write between them, which has the piece refused. `tools/test-ahead.c` has it without now (back), a table with pages elsewhere (table),
+  and how much of the disk is read for a file written between its reads (between): 3,683 of its checks failed, and 86 MB were read for 2, on 0.1.0.82's code.
+- 0.1.0.83 is 0.1.0.82 with another `megler-player` and nothing else: the Android root, its images and the library are the same files, and no app's code is prepared anew.
+
 ## The screen went dark during a video (every version up to 0.1.0.78; mended in 0.1.0.82; 2026-12-29)
 
 On a Passport the phone locked a minute into YouTube's videos, its own time (issue 7, whose author found it in the source). The core tells a shell of the screen twice: by `window_awake`, for as long as a window of the app's asks for it, and by `keep_awake`, which counts the last
