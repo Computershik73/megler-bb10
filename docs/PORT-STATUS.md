@@ -1340,3 +1340,20 @@ Switch tests on 136 (Brochure, animation page): `enable-gpu-rasterization ignore
 WV Bench 2 (package `wvbench.test`, launched by the navigator, fullscreen 720x720 WebView, anim.html, 136): `gpu: 10 s: 292 frames, 3.3 ms showing each (2.1 of it the swap)` (29.2 fps); steady 5 s `gfx: the render thread: 160 frames, 0.6 ms drawing the lists, 2.9 ms showing each` (32 fps); `java: frames 5.0 s: 161 drawn, 28.8 ms each (draw traversal 25.1)`; `draw functor 1 drawn 780 times, 25821 us each (setup 1156, Chromium 23076, swap 1588)`, the UI thread waited 26000 us each. With nothing but the WebView, 136 is 29-32 fps and the whole cost is Chromium's own draw (23 ms); the shell's part is 0.6 ms of lists and 2.9 ms showing. The slight drop against Brochure's 34 fps is the larger surface (720x720 fullscreen against 720x636).
 
 The first WV Bench app id (`megler.megler.test.wvbench.testDev_est_wvbenchc8199cd5`) was blocked by the navigator's permission dialog: it appeared on the first launch, timed out after 30 s, and later launches failed with `unable to send windowState message ... not connected`; the dialog did not reappear after uninstall and reinstall. The fresh app id (`megler.wvbench.test.testDev_vbench_testa4f7af33`) launched with no dialog. The 128 WebView crashed on page load when swapped in for comparison: `Chromium ran out of memory asking for 335593472 bytes (320 MB)` (its OOM trap, breakpoint at pc 5afba358 in `libwebviewchromium.so`); 136 was restored afterwards.
+
+## The WebView updated to 140.0.7339.15, and a view of a file sees descriptor writes (2026-12-29, on a Classic)
+
+140.0.7339.15 (Android 16 QPR1) runs on the same framework with no additions (the APIs it adds are not hit by the test pages). Its APK is 90,862,891 bytes; its dex is compiled with `mg_tests --dex2oat` (`$M/bin/wv-compile.sh`, exit 0, 11.9 s, `webview.odex` 6,623,656, `webview.vdex` 31,070 -- the vdex is small because 140's `classes.dex` is stored uncompressed in the APK). The oat is loaded: the memory census shows `ART's compiled code 15 MB in 4 views of its files` against 9 MB in 3 without it (the mmap line is not logged for the WebView's oat).
+
+Measured on the Classic, same state, back to back (Chromium draw / render-thread frames per 5 s / `gpu: 10 s` frames / Java frame work with draw traversal):
+
+| Metric | 128 dex/JIT | 136 + oat | 140 + oat |
+|---|---|---|---|
+| Chromium draw | 18.2-18.4 ms | 19.4-19.9 ms | 19.1-19.4 ms |
+| Render-thread frames / 5 s | 196-198 | 177-190 | 187-194 |
+| `gpu: 10 s` frames | 392 | 367-373 | 381-382 |
+| Java frame work (traversal) | 23.9-24.2 ms (20.8-21.0) | 24.8-26.9 ms (21.3-23.5) | 24.3-25.0 ms (21.2-22.1) |
+
+140 + oat beats 136 by about 1.5-2% on Chromium draw and 2-4% on the Java side, and is about 5% behind 128's dex/JIT. 140 with its oat is the WebView the phones run now; 136 is outdated. 133.0.6943.137 measured 31.3 ms (an outlier, not a midpoint), so the 128-to-140 difference is not a monotonic renderer/GPU regression a version bisect can isolate; no Chromium switch (~25 tested) closes it.
+
+On QNX a page already faulted into a `MAP_SHARED` mapping does not see a write made through a descriptor (`msync(MS_INVALIDATE)` gives it back to the file's). Megler's read-only views of files are host `mmap`s and were not in the copies mechanism that keeps shared mappings in step with descriptor writes; `mg_tests`' `t_mremap_file` returned -12. Fixed in `core/src/bionic/mg_libc_mem.c`/`mg_libc_io.c`/`mg_fd.h` and `core/src/host/mg_host*.c`: views are registered with the file's copies, a write through a descriptor invalidates the written pages of each view, and `file_remap` names the host-opened descriptor with the guest path. The `mg_tests` suite on a Classic is 22,771 checks, 0 failed (run one at a time: two share `$M/scratch-mg`).
