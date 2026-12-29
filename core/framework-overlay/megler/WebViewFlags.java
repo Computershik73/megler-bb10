@@ -198,9 +198,9 @@ public final class WebViewFlags {
 
     /**
      * The WebView's command line (org.chromium.base.CommandLine), which its code obfuscates: in 140.0.7339.15 it is WV.su --
-     * the instance in its static field d, a(String, String) appendSwitchWithValue, b(String) getSwitchValue -- in
-     * 136.0.7103.129 it was WV.Yd (the same names), and in 128.0.6613.88 it was WV.id -- c() its instance, b(String,
-     * String) appendSwitchWithValue, d(String) getSwitchValue. Nothing is put on another version's. The switches go on when
+     * the instance in its static field d, a(String, String) appendSwitchWithValue, b(String) getSwitchValue -- and in
+     * 128.0.6613.88 it was WV.id -- c() its instance, b(String, String) appendSwitchWithValue, d(String) getSwitchValue.
+     * Nothing is put on another version's. The switches go on when
      * the WebView asks for its developer mode's flags (the provider's query, below): its command line is made by then
      * (CommandLineUtil.initCommandLine, in WebViewChromiumFactoryProvider's constructor) and Chromium is not started yet,
      * which copies it to its native side; the developer mode's flags are put on it at that moment too (FlagOverrideHelper).
@@ -208,7 +208,6 @@ public final class WebViewFlags {
     private static final String[][] COMMAND_LINE = {
         /* version, class, instance field (null: a static method), instance method, appendSwitchWithValue, getSwitchValue */
         { "140.0.7339.15", "WV.su", "d", null, "a", "b" },
-        { "136.0.7103.129", "WV.Yd", "d", null, "a", "b" },
         { "128.0.6613.88", "WV.id", null, "c", "b", "d" },
     };
 
@@ -278,7 +277,7 @@ public final class WebViewFlags {
 
     /**
      * The WebView's flags Megler sets, by name, in the order given; empty when there are none. Only for the WebView these names
-     * were checked against (128, the Android root's: tools/webview-fetch.sh): one that left a name out of its list would end
+     * were checked against (128 and 140: tools/webview-fetch.sh): one that left a name out of its list would end
      * its start on it.
      */
     public static synchronized Map<String, Boolean> flags() {
@@ -286,7 +285,7 @@ public final class WebViewFlags {
             LinkedHashMap<String, Boolean> f = new LinkedHashMap<>();
             android.content.pm.PackageInfo p = android.webkit.WebView.getCurrentWebViewPackage();
             String version = p != null && p.versionName != null ? p.versionName : "";
-            if (version.startsWith("140.") || version.startsWith("136.")) {
+            if (version.startsWith("140.")) {
                 if (Native.flag("webview-layer-borders")) f.put("show-composited-layer-borders", true);
                 if (Native.flag("webview-verbose-logging")) f.put("webview-verbose-logging", true);
                 if (!f.isEmpty()) android.util.Log.i("Megler", "the WebView's developer-mode flags: " + f);
@@ -296,7 +295,7 @@ public final class WebViewFlags {
                 if (Native.flag("webview-verbose-logging")) f.put("webview-verbose-logging", true);
                 if (!f.isEmpty()) android.util.Log.i("Megler", "the WebView's developer-mode flags: " + f);
             } else {
-                android.util.Log.w("Megler", "the WebView's developer-mode flags are not set: they were checked against its versions 128 and 136, and it is " + version);
+                android.util.Log.w("Megler", "the WebView's developer-mode flags are not set: they were checked against its versions 128 and 140, and it is " + version);
             }
             sFlags = f;
         }

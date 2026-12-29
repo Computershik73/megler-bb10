@@ -7,17 +7,17 @@
 #   the same Chromium release's prebuilt for that processor, from the same commit's folder of its name, into
 #   build/webview/<abi>/webview.apk.
 #
-#   build/webview/webview.apk         AOSP's prebuilt WebView for 32-bit ARM, Chromium 136.0.7103.129: the APK Android 16
-#                                     QPR1 (android16-qpr1-release) builds into its image as /system/app/webview/webview.apk.
-#                                     platform/external/chromium-webview at commit 9037cdbb9b19 (android16-qpr1-release),
-#                                     folder 136.0.7103.129/arm: 90,519,040 bytes, SHA-1 f1a1dcf3c9259dfaa5504db3e6131896a8f2150c
-#                                     (git blob 5b91211ceb4fb87097ed6ee448a9ffe3899649e1). com.android.webview, versionCode
-#                                     710312900, minSdkVersion 26, targetSdkVersion 35; lib/armeabi-v7a/libwebviewchromium.so
-#                                     (77.2 MB) stored in it, its classes.dex, its resources a shared library's.
-#                                     (128.0.6613.88, Android 15's, was the one before: 86,760,206 bytes, SHA-1
-#                                     7698153247712ffb3fbc230db993b7dc67759428, blob 54e5b6f82a2c5677264c2d10b496fd90c2afb923; 133.0.6943.137,
-#                                     Android 16's first, is the fallback: 89,518,935 bytes, SHA-1
-#                                     01742984f2260b6d8b9ae347822b7ccaf2416aec, blob 484fe29b3eaabf646716fb52d586d3f481d5d506.)
+#   build/webview/webview.apk         AOSP's prebuilt WebView for 32-bit ARM, Chromium 140.0.7339.15: the APK Android 16
+#                                     (android-16.0.0_r4) builds into its image as /system/app/webview/webview.apk.
+#                                     platform/external/chromium-webview at commit 27d78d3db63b (android-16.0.0_r4),
+#                                     folder 140.0.7339.15/arm: 90,862,891 bytes, SHA-1 f898c8c95a3cd64119e135802c5fd85f1e388e3a
+#                                     (git blob 47f7baac42e40925e84f859d200e713c6329354c). com.android.webview, versionCode
+#                                     733901500, minSdkVersion 29, targetSdkVersion 36; lib/armeabi-v7a/libwebviewchromium.so
+#                                     stored in it, its classes.dex, its resources a shared library's.
+#                                     (128.0.6613.88, Android 15's, is the one the root had before: 86,760,206 bytes, SHA-1
+#                                     7698153247712ffb3fbc230db993b7dc67759428, blob 54e5b6f82a2c5677264c2d10b496fd90c2afb923; 136.0.7103.129,
+#                                     Android 16 QPR1: 90,519,040 bytes, SHA-1 f1a1dcf3c9259dfaa5504db3e6131896a8f2150c, blob
+#                                     5b91211ceb4fb87097ed6ee448a9ffe3899649e1.)
 #   build/webview/aosp/webkit/        frameworks/base/core/java/android/webkit at android-16.0.0_r1, the release that ships
 #                                     that WebView: what core/framework-overlay/android/webkit was taken from, to compare.
 #
@@ -30,10 +30,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/build/webview"
 BASE="https://android.googlesource.com/platform"
-COMMIT=9037cdbb9b19590479b79e27c6693110381ce7ff
-VERSION=136.0.7103.129
-SHA1=f1a1dcf3c9259dfaa5504db3e6131896a8f2150c
-TAG=android-16.0.0_r1
+COMMIT=27d78d3db63b2dbe56d1136b7cefc502ca50548d
+VERSION=140.0.7339.15
+SHA1=f898c8c95a3cd64119e135802c5fd85f1e388e3a
+TAG=android-16.0.0_r4
 mkdir -p "$OUT"
 
 fetch() { # url, file
@@ -52,9 +52,9 @@ if [ "$ABI" != armeabi-v7a ]; then
   # The same release built for the desktop's processors (docs/DESKTOP.md), each the one file of its folder there, into
   # build/webview/<abi>/webview.apk: checked against its git blob in that commit.
   case "$ABI" in
-    arm64-v8a) FOLDER=arm64; BLOB=258dc814a9dc02ce953889440255d6787fca7b57 ;;
-    x86) FOLDER=x86; BLOB=dd8fd435da6dcfd3964db8761155958a478a0de1 ;;
-    x86_64) FOLDER=x86_64; BLOB=fcd919744aaba4ff5f9d30701e0f1e135cbf0ad6 ;;
+    arm64-v8a) FOLDER=arm64; BLOB=5d466d668c505ae2dbbf7b3a36ca0f57833b5506 ;;
+    x86) FOLDER=x86; BLOB=9a4e1e886ae34ecb51aae58573d21b3a1714b406 ;;
+    x86_64) FOLDER=x86_64; BLOB=0b8ea7c8f0961d1d84392830021673ec037f5215 ;;
     *) echo "usage: tools/webview-fetch.sh [armeabi-v7a|arm64-v8a|x86|x86_64]" >&2; exit 2 ;;
   esac
   DEST="$OUT/$ABI/webview.apk"
