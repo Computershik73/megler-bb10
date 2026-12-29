@@ -3766,6 +3766,13 @@ char *mg_fd_file_path(int fd, u32 *ino)
     return path;
 }
 
+void mg_fd_name(int fd, const char *path)
+{
+    gobj *o = fd_get(fd);
+    if (o && o->type == OBJ_FILE && !o->path && path) o->path = mg_strdup(path);
+    if (o) fd_put(o);
+}
+
 i32 mg_fd_pread(int fd, void *buf, u32 n, u64 offset)
 {
     i32 r;

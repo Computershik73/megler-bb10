@@ -33,7 +33,7 @@ export -f compile_one
 export QCC CF OBJ LOG
 results=$(xargs -P "$JOBS" -I{} bash -c "compile_one {}" < build/tests-qnx/srcs.txt)
 fails=$(printf "%s\n" "$results" | grep -c "^FAIL" || true)
-printf "%s\n" "$results" | grep "^FAIL" | sed -n 1,60p
+printf "%s\n" "$results" | grep "^FAIL" | sed -n 1,60p || true
 echo "compiled_ok=$(printf "%s\n" "$results" | grep -c "^built" || true) compile_fails=$fails"
 if [ "$fails" -eq 0 ]; then
   { echo "INPUT("; ls "$PWD/$OBJ"/*.o; echo ")"; } > build/tests-qnx/objects.ld
