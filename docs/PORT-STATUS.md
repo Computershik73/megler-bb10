@@ -1706,3 +1706,26 @@ What a page costs (`probe/coldways.c`, as an app's user, the phone at rest): 0.2
 So there are 15,000 pages at a quarter of a millisecond, and fewer pages is what helps. To be tried on the phone, in this order, each by a flag that is there: the code file not brought in whole (files-ahead-image, no-files-ahead); the
 image compressed (art-image-lz4: 7.7 MB in place of 20.8, read by one and unpacked in some 0.1 s; Google Play services' 6.4 of 25). Then, not begun: the methods a start runs beside each other in the code file (dex2oat puts them so by the
 profile's word, which Megler's notes of what ran do not say of compiled methods), and the DEX files' tables and strings in a compressed file of Megler's own, 21 MB of Play Store's.
+
+## WebView presenter windows at the view's whole box, z-ordered by the views' draw order (2026-12-29, on a Classic)
+
+Brochure's chrome bar (in the old two-WebView build, a transparent WebView over the page) was drawn under the page: the bar's window showed only part of its picture and the page covered the rest. Two causes, both in `app/bb10/gpu.c`:
+
+- The presenters were z-ordered by creation (the shell's window is at 10, the presenters under it), so whichever view was created first was on top; the order the views are drawn in the frame was not used.
+- The hole and the presenter's window were clipped to the frame's damage part (`w_draw_texture` clipped `open` to `s->clip`, which `frame_draw` narrows to the part drawn again): a partial frame shrank the presenter window to the part, leaving a black strip where the picture kept its hole from the frames before (rows 690..720, the bar cut at 690).
+
+What changed (commit `4e36d2d04`):
+
+- `presenters_before()`: before the views' picture is shown, each shown window's zorder from the rank its view was drawn in the frame (2 + rank, under the shell's window at 10), and `g_wv_holes` is the number of windows shown (for `videos_after`).
+- `presenters_frame_start()`: the frame's notes (`holed`, `drawn`, `rank`, `g_presenter_z`) reset at the start of the views' window's frame (`w_save` at depth 0).
+- `gstate.aclip`: the clip the views asked for alone, without the part of the frame drawn again (`gpu_canvas.part` is the first clip rect the frame gives, right after the frame's `w_save` at depth 1 on `g_window`); `layer_open()` clips `aclip` to the layer's bounds. The window's box is the view's place clipped to `aclip` and the canvas (`place ∩ aclip ∩ canvas`), and the present pass's hole re-open uses `pr->box` with the picture's own alpha instead of `pr->open`.
+- `presenters_after()`: only the notes reset; a window is hidden when its view is drawn as a texture (`drawn`), not when the view drew nothing in the damaged part.
+- `presenters_shot()`: each shown window at its box, lowest zorder first, writing only where the picture's alpha is 0; `presenters_none()` hides shown windows. The windows are alpha-blended (`SCREEN_TRANSPARENCY_SOURCE_OVER`, `SCREEN_PRE_MULTIPLIED_ALPHA`), the shell's window at z 10.
+
+Verified on the Classic (976e) with Brochure, player built from this tree (kb36): the old two-WebView build draws the bar full 648..720 over the page before and after scrolling, no black strip; ANDR-1's native-chrome Brochure (one WebView 720x690, a native bar at 640..720) shows the expanded bar over the page before and after scrolling, with no near-black pixel in rows 600..719.
+
+Left as is: in occasional frames of the old two-WebView build the chrome's hole is drawn before the page's in the frame (ranks swap for that frame); not seen on screen. The native-chrome Brochure has one WebView, so it cannot happen there.
+
+## The framework dex and its oat brought back in line on the phones (2026-12-29)
+
+The 08:26 framework build (dex 8,521,572 and 4,117,324 bytes; sha256 `5b419ef3...` and `ac75755f...`) was compiled on 976e at 08:27 against the old dex still in `aot/fwroot/megler-art` (odex 9,376,168 / 6,521,256 = the old compile's sizes), while `android/framework` already had the new dex. Both 976e and c1a2 were brought in line: the new dex copied into `aot/fwroot/megler-art`, `fw-compile.sh` run as devuser (odex 9,372,072 / 6,623,656, `.art` 1,019,904 / 479,232; vdex 8,575,980 / 4,178,904 on 976e, 8,576,976 / 4,179,124 on c1a2), then `fw-deploy.sh` (oat copied to `android/framework/oat/arm`, `boot.id` rewritten by `bootid.py`, each app's `dalvik-cache` cleared, `android/.megler-stamp` touched). `boot.id` on both now lists the new dex's hashes with the new oat's. The kb36 player (built from the presenter fix) was deployed to all 14 Megler apps on c1a2 (they share one hardlinked inode) and Brochure launched and rendered there.
