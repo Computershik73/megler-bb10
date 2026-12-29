@@ -190,6 +190,7 @@ typedef struct gtarget {
 typedef struct gstate {
     float m[6];
     int clip[4];                             /* left, top, right, bottom, in pixels within the canvas */
+    int aclip[4];                            /* the clip the views asked for alone: without the part of the frame drawn again (gpu_canvas.part) */
     bool complex;                            /* the clip is more than that rectangle (a path, a cut, a turn): the stencil's */
     int nclips;                              /* the clip operations in force (g_clips[from, nclips)) */
     int from;                                /* ... those before are of what a blurred layer is put on, and cut that */
@@ -244,6 +245,8 @@ typedef struct gpu_canvas {
     glayer layers[MAX_LAYERS];
     int nlayers;
     int lost;                                /* saves past what is kept: only base draws until they are restored */
+    int part[4];                             /* the part of the window's frame drawn again (the rest of its picture stays as it was) */
+    bool part_any, part_next;                /* a part there is; its clip is the next clip the frame gives */
 } gpu_canvas;
 
 typedef struct gcan {
@@ -1584,6 +1587,8 @@ static bool to_gpu(gcan *c)
     g->st[0].m[0] = g->st[0].m[4] = 1;
     g->st[0].clip[2] = c->w;
     g->st[0].clip[3] = c->h;
+    g->st[0].aclip[2] = c->w;
+    g->st[0].aclip[3] = c->h;
     g->st[0].layer = -1;
     upload(c, g->pic.tex, all, 0, 0);
     px_forget(c);
@@ -2540,6 +2545,8 @@ static void MEGLER_CB w_touched(void *user, void *canvas)
     if (B.touched) B.touched(user, c->soft);
 }
 
+static void presenters_frame_start(void);
+
 static void MEGLER_CB w_save(void *user, void *canvas)
 {
     gcan *c = C;
@@ -2549,6 +2556,12 @@ static void MEGLER_CB w_save(void *user, void *canvas)
         if (g->lost || g->depth + 1 >= MAX_DEPTH) {
             g->lost++;
             return;
+        }
+        /* (A frame of the views' window begins: what the frame before drew in it, whether it was shown or not, is past.) */
+        if (c == g_window && g->depth == 0) {
+            g->part_any = false;
+            g->part_next = true;
+            presenters_frame_start();
         }
         g->st[g->depth + 1] = g->st[g->depth];
         g->depth++;
@@ -2579,6 +2592,10 @@ static void layer_open(void *user, gcan *c, const float *bounds, int alpha, int 
     g->st[g->depth + 1] = g->st[g->depth];
     g->depth++;
     s = &g->st[g->depth];
+    if (bounds) {
+        box_exact(s->m, bounds[0], bounds[1], bounds[2], bounds[3], box);
+        box_and(s->aclip, box);
+    }
     if (reach > 0) {
         if (s->clip[2] > s->clip[0] && s->clip[3] > s->clip[1]) {
             const int whole[4] = { 0, 0, c->w, c->h };
@@ -2947,10 +2964,21 @@ static void MEGLER_CB w_clip_rect(void *user, void *canvas, float l, float t, fl
     B.clip_rect(user, c->soft, l, t, r, b, op);
     if (c->g && !c->g->lost) {
         gstate *s = top(c);
+        bool part = false;
+        /* (The part of the window's frame drawn again: the frame's own clip, the first one it gives, not one the views ask for.) */
+        if (c->g->part_next) {
+            c->g->part_next = false;
+            if (c == g_window && c->g->depth == 1 && op == MEGLER_GFX_CLIP_INTERSECT && s->m[1] == 0 && s->m[3] == 0) {
+                box_exact(s->m, l, t, r, b, c->g->part);
+                c->g->part_any = true;
+                part = true;
+            }
+        }
         if (op == MEGLER_GFX_CLIP_INTERSECT && s->m[1] == 0 && s->m[3] == 0) {
             int box[4];
             box_exact(s->m, l, t, r, b, box);
             box_and(s->clip, box);
+            if (!part) box_and(s->aclip, box);
         } else {
             float rp[] = { MEGLER_GFX_PATH_MOVE, l, t, MEGLER_GFX_PATH_LINE, r, t, MEGLER_GFX_PATH_LINE, r, b, MEGLER_GFX_PATH_LINE, l, b, MEGLER_GFX_PATH_CLOSE };
             if (op == MEGLER_GFX_CLIP_INTERSECT) {
@@ -4014,16 +4042,27 @@ static pthread_mutex_t g_wv_lock = PTHREAD_MUTEX_INITIALIZER;
  * page): each presenter gets a zorder for the place its view is drawn in the frame (2 for the first, one more for each
  * after, all under the shell's window at 10), and its window is alpha-blended (SCREEN_TRANSPARENCY_SOURCE_OVER, the
  * premultiplied picture Chromium swaps), so the upper view's transparent pixels show the lower view's window through.
+ *
+ * The window is placed at the view's whole box, not at the hole the frame draws: a frame drawn in part (ViewRoot's
+ * damage) clips the hole to the part, and the picture keeps the hole of the frames before outside it, so a window cut to
+ * the part would leave the rest of the view showing the hole with nothing under it (black). The window stays shown while
+ * the picture keeps its hole, and is hidden where the view is drawn as a texture instead (a layer, a turned or rounded
+ * clip, alpha).
  */
 typedef struct gpresenter {
     int id;                                  /* the picture id (WV_PICTURES + the functor's) */
     screen_window_t win;
     int w, h;                                /* the window's buffer size */
-    int z, nz;                               /* its zorder: the one kept (2..9 by the views' order) and the one given this frame */
+    int z;                                   /* its zorder: 2..9 by the views' draw order, under the shell's window at 10 */
     bool ok;                                 /* the shell holed it last time: the render thread may draw directly */
     bool holed;                              /* holed by the drawing of the views going on */
-    int open[4];                             /* the hole's box in the canvas's pixels */
-    int vx, vy, vw, vh;                      /* the part of the buffer the hole shows (the view's own pixels) */
+    bool drawn;                              /* drawn as a texture by the drawing of the views going on */
+    bool shown;                              /* its window is on the screen */
+    int rank;                                /* its place among the views holed in the frame going on: 1 the first drawn */
+    int open[4];                             /* the hole the frame drew, in the canvas's pixels */
+    int box[4];                              /* the view's box in the canvas's pixels, where its window is */
+    int vx, vy, vw, vh;                      /* the part of the buffer the window shows (the view's own pixels) */
+    int at[4], from[2], src[2], size[2];     /* what its window is given now: its place on the screen, the part of its buffer shown, its size */
 } gpresenter;
 static gpresenter g_presenters[8];
 static int g_wv_holes;                       /* WebView holes drawn in the frame going on */
@@ -4044,6 +4083,19 @@ static gpresenter *presenter_of(int id, bool make)
     room->id = id;
     room->ok = true;
     return room;
+}
+
+/* The window given its place on the screen, the part of its buffer shown, its size and its zorder, and seen. */
+static void presenter_show(gpresenter *p)
+{
+    int seen = 1, z = p->z ? p->z : 2;
+    if (!p->win) return;
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_ZORDER, &z);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_SOURCE_POSITION, p->from);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_SOURCE_SIZE, p->src);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_POSITION, p->at);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_SIZE, p->size);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_VISIBLE, &seen);
 }
 
 /* megler_gfx_host.webview_window: the functor's direct window, made or resized to width x height; NULL: none (a texture). */
@@ -4118,21 +4170,45 @@ static void MEGLER_CB w_webview_window_gone(void *user, int id)
     pthread_mutex_unlock(&g_wv_lock);
 }
 
-/* After the frame is shown: the direct windows not holed by it are hidden, and the zorders of the views drawn in it kept. */
+/*
+ * Before the views' picture is shown: each direct window's zorder by the order its view was drawn in the frame (a frame with
+ * two or more views holed says which is under which; one alone keeps the zorder it had, or takes the first), and how many
+ * windows are under the views (for videos_after: the views' window stays see-through while one is).
+ */
+static void presenters_before(void)
+{
+    int i, shown = 0;
+    pthread_mutex_lock(&g_wv_lock);
+    for (i = 0; i < 8; i++) {
+        gpresenter *p = &g_presenters[i];
+        if (!p->id || !p->win || !p->shown) continue;
+        shown++;
+        if (p->holed && g_presenter_z >= 2) p->z = 2 + p->rank - 1;
+        else if (!p->z) p->z = 2;
+        screen_set_window_property_iv(p->win, SCREEN_PROPERTY_ZORDER, &p->z);
+    }
+    g_wv_holes = shown;
+    pthread_mutex_unlock(&g_wv_lock);
+}
+
+/* The views' window's frame begins: what the frame before drew of the WebViews, shown or not, is past. */
+static void presenters_frame_start(void)
+{
+    int i;
+    pthread_mutex_lock(&g_wv_lock);
+    for (i = 0; i < 8; i++) g_presenters[i].holed = g_presenters[i].drawn = false;
+    g_presenter_z = 0;
+    pthread_mutex_unlock(&g_wv_lock);
+}
+
+/* After the frame is shown: the frame's notes of what its drawing did, for the next one. */
 static void presenters_after(void)
 {
     int i;
     pthread_mutex_lock(&g_wv_lock);
     for (i = 0; i < 8; i++) {
-        gpresenter *p = &g_presenters[i];
-        if (!p->id) continue;
-        if (!p->holed && p->win) {
-            const int hidden = 0;
-            screen_set_window_property_iv(p->win, SCREEN_PROPERTY_VISIBLE, &hidden);
-        }
-        /* (A frame with two or more of them says which is under which; one alone keeps the zorder it had, or takes this one.) */
-        if (p->holed && (g_presenter_z >= 2 || !p->z)) p->z = p->nz;
-        p->holed = false;
+        g_presenters[i].holed = false;
+        g_presenters[i].drawn = false;
     }
     g_wv_holes = 0;
     g_presenter_z = 0;
@@ -4155,8 +4231,8 @@ static void presenters_shot(unsigned char *px, int w, int h, int cw, int ch)
         int stride = 0, bsize[2] = { 0, 0 }, x0, y0, x1, y1, x, y;
         for (i = 0; i < 8; i++) {
             gpresenter *q = &g_presenters[i];
-            if (!q->id || !q->holed || !q->win || (seen & (1 << i))) continue;
-            if (!p || (q->z ? q->z : q->nz) < (p->z ? p->z : p->nz)) p = q;
+            if (!q->id || !q->shown || !q->win || box_empty(q->box) || (seen & (1 << i))) continue;
+            if (!p || (q->z ? q->z : 2) < (p->z ? p->z : 2)) p = q;
         }
         if (!p) break;
         for (i = 0; i < 8; i++)
@@ -4166,8 +4242,8 @@ static void presenters_shot(unsigned char *px, int w, int h, int cw, int ch)
         screen_get_buffer_property_iv(buf, SCREEN_PROPERTY_STRIDE, &stride);
         screen_get_buffer_property_iv(buf, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
         if (bsize[0] <= 0 || bsize[1] <= 0 || stride <= 0) continue;
-        x0 = p->open[0] * w / cw; x1 = p->open[2] * w / cw;
-        y0 = p->open[1] * h / ch; y1 = p->open[3] * h / ch;
+        x0 = p->box[0] * w / cw; x1 = p->box[2] * w / cw;
+        y0 = p->box[1] * h / ch; y1 = p->box[3] * h / ch;
         if (x0 < 0) x0 = 0;
         if (y0 < 0) y0 = 0;
         if (x1 > w) x1 = w;
@@ -4180,6 +4256,8 @@ static void presenters_shot(unsigned char *px, int w, int h, int cw, int ch)
             for (x = x0; x < x1; x++) {
                 int bx = p->vx + (x - x0) * p->vw / (x1 - x0), a, k;
                 const unsigned char *s = row + (size_t)bx * 4;
+                /* (Where the views' picture is opaque it is what is on the screen: the window shows through its hole alone.) */
+                if (to[x * 4 + 3] != 0) continue;
                 a = s[3];
                 if (a >= 255) {
                     to[x * 4 + 0] = s[2];
@@ -4206,11 +4284,12 @@ static void presenters_none(void)
     pthread_mutex_lock(&g_wv_lock);
     for (i = 0; i < 8; i++) {
         gpresenter *p = &g_presenters[i];
-        if (p->win) {
+        if (p->win && p->shown) {
             const int hidden = 0;
+            p->shown = false;
             screen_set_window_property_iv(p->win, SCREEN_PROPERTY_VISIBLE, &hidden);
         }
-        p->holed = false;
+        p->holed = p->drawn = false;
     }
     g_wv_holes = 0;
     g_presenter_z = 0;
@@ -4303,50 +4382,53 @@ static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, 
         upright = m[1] == 0 && m[3] == 0 && m[0] > 0 && m[4] > 0;
         if (upright && alpha >= 255 && !s->complex && !s->rounded && s->target == 0 && c == g_window && !c->g->lost && gpu_ready(c) && native_ok(c)) {
             const float x0 = m[0] * l + m[2], y0 = m[4] * t + m[5], x1 = m[0] * r + m[2], y1 = m[4] * b + m[5];
-            int place[4] = { (int)lroundf(x0), (int)lroundf(y0), (int)lroundf(x1), (int)lroundf(y1) }, open[4], at[4], size[2], src[2],
-                from[2] = { 0, 0 }, seen = 1;
+            int place[4] = { (int)lroundf(x0), (int)lroundf(y0), (int)lroundf(x1), (int)lroundf(y1) }, open[4], box[4], at[4], size[2], src[2],
+                from[2] = { 0, 0 };
             memcpy(open, place, sizeof(open));
             box_and(open, s->clip);
-            if (!box_empty(open)) {
-                static const float none[4] = { 0, 0, 0, 0 };
-                float pos[8], uv[8] = { 0 }, *q;
-                int z;
-                /* (The hole in the views' picture: the direct window under it shows through.) */
-                g_kind = K_COLOR;
-                if ((q = room_box(c, g_prog_color, 0, 0, 6, false))) {
-                    to_gl(c, (float)open[0], (float)open[1], pos);
-                    to_gl(c, (float)open[2], (float)open[1], pos + 2);
-                    to_gl(c, (float)open[0], (float)open[3], pos + 4);
-                    to_gl(c, (float)open[2], (float)open[3], pos + 6);
-                    quad_vtx(q, pos, uv, none, NULL, 1);
+            /* (The view's box: what the views clip it to, without the part of the frame drawn again.) */
+            memcpy(box, place, sizeof(box));
+            box_and(box, s->aclip);
+            if (box[0] < 0) box[0] = 0;
+            if (box[1] < 0) box[1] = 0;
+            if (box[2] > c->w) box[2] = c->w;
+            if (box[3] > c->h) box[3] = c->h;
+            if (!box_empty(box) && place[2] > place[0] && place[3] > place[1]) {
+                if (!box_empty(open)) {
+                    static const float none[4] = { 0, 0, 0, 0 };
+                    float pos[8], uv[8] = { 0 }, *q;
+                    /* (The hole in the views' picture: the direct window under it shows through.) */
+                    g_kind = K_COLOR;
+                    if ((q = room_box(c, g_prog_color, 0, 0, 6, false))) {
+                        to_gl(c, (float)open[0], (float)open[1], pos);
+                        to_gl(c, (float)open[2], (float)open[1], pos + 2);
+                        to_gl(c, (float)open[0], (float)open[3], pos + 4);
+                        to_gl(c, (float)open[2], (float)open[3], pos + 6);
+                        quad_vtx(q, pos, uv, none, NULL, 1);
+                    }
                 }
-                /* (The window shows the part of the buffer under the hole: the view's own pixels, the hole's box on the screen.) */
-                in_window(c, open, at);
+                /* (The window shows the part of the buffer under the view's box: the view's own pixels, its box on the screen.) */
+                in_window(c, box, at);
                 size[0] = at[2] - at[0];
                 size[1] = at[3] - at[1];
-                from[0] = (open[0] - place[0]) * pr->w / (place[2] - place[0]);
-                from[1] = (open[1] - place[1]) * pr->h / (place[3] - place[1]);
-                src[0] = (open[2] - open[0]) * pr->w / (place[2] - place[0]);
-                src[1] = (open[3] - open[1]) * pr->h / (place[3] - place[1]);
-                /* (Its zorder: the order the views are drawn in the frame, under the shell's window at 10.) */
-                if (!pr->holed) {
-                    if (g_presenter_z < 8) g_presenter_z++;
-                    pr->nz = 2 + g_presenter_z - 1;
-                }
-                z = pr->z ? pr->z : pr->nz;
-                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_ZORDER, &z);
-                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_SOURCE_POSITION, from);
-                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_SOURCE_SIZE, src);
-                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_POSITION, at);
-                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_SIZE, size);
-                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_VISIBLE, &seen);
+                from[0] = (box[0] - place[0]) * pr->w / (place[2] - place[0]);
+                from[1] = (box[1] - place[1]) * pr->h / (place[3] - place[1]);
+                src[0] = (box[2] - box[0]) * pr->w / (place[2] - place[0]);
+                src[1] = (box[3] - box[1]) * pr->h / (place[3] - place[1]);
+                if (!pr->holed) pr->rank = ++g_presenter_z;
+                memcpy(pr->from, from, sizeof(from));
+                memcpy(pr->src, src, sizeof(src));
+                memcpy(pr->at, at, sizeof(at));
+                memcpy(pr->size, size, sizeof(size));
+                presenter_show(pr);
                 memcpy(pr->open, open, sizeof(open));
+                memcpy(pr->box, box, sizeof(box));
                 pr->vx = from[0];
                 pr->vy = from[1];
                 pr->vw = src[0];
                 pr->vh = src[1];
                 pr->holed = true;
-                g_wv_holes++;
+                pr->shown = true;
                 if (!g_see_through) {
                     const int over = SCREEN_TRANSPARENCY_SOURCE_OVER;
                     screen_set_window_property_iv(g_child, SCREEN_PROPERTY_TRANSPARENCY, &over);
@@ -4358,8 +4440,10 @@ static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, 
         }
         /* (Not a hole this time: the window is hidden, and the view is drawn from its texture in this frame; the render thread draws into a texture from its next draw.) */
         pr->ok = false;
-        {
+        pr->drawn = true;
+        if (pr->shown) {
             const int hidden = 0;
+            pr->shown = false;
             screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_VISIBLE, &hidden);
         }
     }
@@ -4656,6 +4740,7 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
         if (width <= 0 || height <= 0) part[0] = part[1] = 0, part[2] = c->w, part[3] = c->h;
         batch_flush();
         tiling_end();
+        presenters_before();
         holes = videos_before(c, part);
         g_frame_new = true;
         if (g_timing < 0) {
@@ -4691,12 +4776,12 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
             p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
         for (i = 0; i < 8; i++) {
-            /* (The WebView's direct windows under the views: the hole in the views' picture shows them through.) */
+            /* (The WebView's direct windows under the views: the hole in the views' picture shows them through -- the whole view's box, where the picture's own alpha says which pixels are the hole.) */
             const gpresenter *pr = &g_presenters[i];
             int in[4];
-            if (!pr->id || !pr->holed) continue;
-            in[0] = pr->open[0] * g_cw / c->w, in[2] = pr->open[2] * g_cw / c->w;
-            in[1] = g_ch - pr->open[3] * g_ch / c->h, in[3] = g_ch - pr->open[1] * g_ch / c->h;
+            if (!pr->id || !pr->shown || box_empty(pr->box)) continue;
+            in[0] = pr->box[0] * g_cw / c->w, in[2] = pr->box[2] * g_cw / c->w;
+            in[1] = g_ch - pr->box[3] * g_ch / c->h, in[3] = g_ch - pr->box[1] * g_ch / c->h;
             st_prog(g_prog_present_holes);
             st_box(in);
             p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
