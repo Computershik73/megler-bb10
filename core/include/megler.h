@@ -1835,6 +1835,17 @@ typedef struct megler_gfx_host {
     void *(MEGLER_CB *gl_share_context)(void *user);
     /* Optional: a font out of bytes that stay (see TEXT above). */
     void *(MEGLER_CB *typeface_from_kept)(void *user, const void *data, size_t size);
+    /*
+     * Optional: the WebView's direct drawing (mg_java_webview.c, wv_draw). Where the shell has a window of its own to show a
+     * functor's page in -- a Screen child window under the shell's, which the shell leaves open as a hole in its own window
+     * (draw_texture's id is then drawn as that hole, not as a texture) -- webview_window makes it (or resizes it) to width x
+     * height and returns its native window handle (an EGLNativeWindowType), and the render thread draws the page straight
+     * into it and swaps it: no texture, no fence, no picture handed over (texture_frame is not called for it). NULL: no such
+     * window, and the functor is drawn into a texture as before. Called on the WebView's render thread. webview_window_gone:
+     * the functor is released; the window may go. Called on the WebView's render thread.
+     */
+    void *(MEGLER_CB *webview_window)(void *user, int id, int width, int height);
+    void (MEGLER_CB *webview_window_gone)(void *user, int id);
 } megler_gfx_host;
 
 /*

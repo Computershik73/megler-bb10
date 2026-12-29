@@ -1275,3 +1275,38 @@ What changed for it:
 - On the phone: the 136 APK is at `$M/android/app/webview/webview.apk`; the old 128 APK and its oat are kept as `$M/webview-128.apk.bak` and `$M/webview-128-oat.bak`. Brochure with the 136 WebView and the old framework loaded it (`libwebviewchromium.so at 41d4e000 (76928 KB)`, 12,018 ms to load before its constructors, three weak imports nobody provides: `OPENSSL_memory_alloc`/`free`/`get_size`), the GPU path worked, but the log said the switches were not put on its command line (the class was known for 128 alone) and the developer-mode flags were checked against 128 — hence the WebViewFlags change.
 
 The framework from the merged tree (0.1.0.78 + the WebView 136 update) is 8,564,608 and 4,043,176 bytes (7,562 classes, 3,508 sources; left out: `megler/IntegrityProfile.java`, `megler/KeyboxAttestation.java`, `megler/Monkey.java`); compiled on the phone: `megler-framework.odex` 9,376,168, `.vdex` 8,618,936, `.art` 1,028,096; `megler-framework-classes2.odex` 6,521,256, `.vdex` 4,104,804, `.art` 471,040; `boot.id` rewritten with the new SHA-256s.
+
+## The WebView's pages drawn straight into the window (item 2, 2026-12-28 night, on a Classic)
+
+The WebView's render thread used to draw Chromium's functor into a pbuffer texture and hand the texture's name to the shell, which drew it as a quad (the shared-context handoff of PR #5). Now the render thread draws straight into a Screen child window of its own (a "presenter", z-order 1, under the shell's window, RGBA8888, SCREEN_USAGE_OPENGL_ES2|WRITE, sensitivity never, 3 buffers, the view's size) and swaps it; the shell's window cuts a transparent hole where the view is drawn (an alpha-0 quad, as the video hole is) and positions the presenter at the view's place. No texture, no fence, no texture_frame handoff.
+
+What changed:
+
+- `core/include/megler.h`: `megler_gfx_host` gains `webview_window(user, id, width, height)` and `webview_window_gone(user, id)`.
+- `core/src/drivers/mg_java_webview.c`: `wv_functor` gains `dsurf`, `dw`, `dh`; `wv_egl` resolves `create_window_surface` through `mg_egl_host_native("eglCreateWindowSurface")` (the host's own EGL function, not the core's override that takes an `mg_nwindow *`) and `swap` through `mg_egl_host("eglSwapBuffers")`; `wv_prepare` binds FBO 0 when direct; `wv_draw` creates the window surface on the presenter's Screen window, makes it current, draws, and swaps, skipping the fence/texture_frame path; `wv_releases` destroys the surface and tells the host the window is gone. The flag `no-webview-direct` turns it off.
+- `core/src/ndk/mg_egl.c`/`mg_egl.h`: `mg_egl_host_native(name)` returns the host's own EGL function (bypassing the core's overrides).
+- `app/bb10/gpu.c`: `gpresenter` table (`g_presenters[8]`), `w_webview_window`/`w_webview_window_gone`, `presenters_after`/`presenters_none`, `presenters_shot` (composites the presenter's buffer into the shot), and in `w_draw_texture` the hole cut plus the presenter's position/size/visibility; when the view cannot be drawn direct (not upright, transparent, complex, rounded, clipped, or the window is lost) it falls back to the texture path in the same frame.
+
+Verified on the phone (Brochure, Classic): `gpu: the WebView's direct window made, 768x768` / `768x704`; `webview: slow frame 1: setup 104.7 ms, Chromium 28.2 ms, swap 5.0 ms`; `webview: draw functor 1 drawn 1 times, 137984 us each (the last 720x720 of a 768x768 direct window)`; steady state `gpu: 10 s: 33 frames, 5.1 ms showing each (3.2 of it the swap)` and `gfx: the render thread, 5.5 s: 21 frames ... 0.7 ms drawing the lists and 5.3 ms showing each` (the texture path was 13-18 ms showing each); the composited shot shows the Brochure start page and the whatismybrowser page with the right colours and upright.
+
+## 128.0.6613.88 against 136.0.7103.129 (2026-12-28 night, on a Classic)
+
+Same phone (720x720), same player (direct rendering), same framework, same page (`v8e.html`), warm launches:
+
+| Metric | 128.0.6613.88 | 136.0.7103.129 | Better |
+|---|---|---|---|
+| `libwebviewchromium.so` load (warm) | 188 ms | 137 ms | lower |
+| Startup to first frame (warm) | 2.54 s | 2.32 s | lower |
+| First draw, functor 1 (720x720) | 79.6 ms | 73.5 ms | lower |
+| First draw, functor 2 (720x690) | 33.2 ms | 33.2 ms | lower |
+| `gpu: 10 s` showing each | 5.8 ms (4.1 swap), 65 frames | 6.2 ms (4.7 swap), 55 frames | lower |
+| Render thread: drawing lists / showing each | 0.8 ms / 10.9 ms | 0.6 ms / 5.8 ms | lower |
+| Java frame work (draw traversal) | 78.5 ms avg (24.5 ms traversal) | 35.3 ms avg (23.7 ms traversal) | lower |
+| V8 `shaHoisted` best | 31,250/s | 41,322/s | higher |
+| V8 `shaPerCall` best | 888/s | 1,134/s | higher |
+| Tile-memory warnings | 0 | 0 | lower |
+
+Steady-state drawing is the same on both (the 5-6 ms showing-each is the direct-window swap, not the WebView version); startup and first draw are within noise; 136 is the faster JS engine here (about 30% on the hoisted benchmark, 28% on the per-call one). The earlier 136 load-time regression (16 s) was the missing compiled oat, not the version: with its oat 136 loads in 137 ms warm.
+
+The 128 WebView's compiled oat was stale: with it, 128 died on `Array resource ID #0x2100003` (its compiled `WV.zo.<init>` called `obtainTypedArray` with `0x02100003`); with the oat removed, 128 runs from the APK's dex (its R class IDs are `0x7F10xxxx`, package `0x7F`, which the framework resolves). 136 is restored on the phone with its oat.
+

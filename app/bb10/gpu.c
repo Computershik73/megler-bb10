@@ -3739,6 +3739,190 @@ static gwebview g_webviews[8];
    frame (w_present holds g_lock through the swap), and it must not wait for that. */
 static pthread_mutex_t g_wv_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * The WebView's direct drawing (megler_gfx_host.webview_window): a Screen child window under the shell's for each functor,
+ * which the WebView's render thread draws the page into and swaps, and which the shell leaves open as a hole in its own
+ * window where the view is drawn (w_draw_texture) -- the views' window see-through there, as it is for a video under them
+ * (videos_before). No texture, no fence, no picture handed over: the page goes straight to the screen.
+ */
+typedef struct gpresenter {
+    int id;                                  /* the picture id (WV_PICTURES + the functor's) */
+    screen_window_t win;
+    int w, h;                                /* the window's buffer size */
+    bool ok;                                 /* the shell holed it last time: the render thread may draw directly */
+    bool holed;                              /* holed by the drawing of the views going on */
+    int open[4];                             /* the hole's box in the canvas's pixels */
+    int vx, vy, vw, vh;                      /* the part of the buffer the hole shows (the view's own pixels) */
+} gpresenter;
+static gpresenter g_presenters[8];
+static int g_wv_holes;                       /* WebView holes drawn in the frame going on */
+
+static void in_window(const gcan *c, const int *box, int *out);
+
+static gpresenter *presenter_of(int id, bool make)
+{
+    gpresenter *room = NULL;
+    int i;
+    for (i = 0; i < 8; i++) {
+        if (g_presenters[i].id == id) return &g_presenters[i];
+        if (!g_presenters[i].id && !room) room = &g_presenters[i];
+    }
+    if (!make || !room) return NULL;
+    memset(room, 0, sizeof(*room));
+    room->id = id;
+    room->ok = true;
+    return room;
+}
+
+/* megler_gfx_host.webview_window: the functor's direct window, made or resized to width x height; NULL: none (a texture). */
+static void *MEGLER_CB w_webview_window(void *user, int id, int width, int height)
+{
+    gpresenter *p;
+    char group[64];
+    int usage = SCREEN_USAGE_OPENGL_ES2 | SCREEN_USAGE_WRITE, format = SCREEN_FORMAT_RGBA8888, size[2], z = 1, hidden = 0, untouched = SCREEN_SENSITIVITY_NEVER,
+        opaque = SCREEN_TRANSPARENCY_NONE;
+    (void)user;
+    if (!g_ctx || !g_prog_present_holes || width <= 0 || height <= 0 || width > 4096 || height > 4096) return NULL;
+    pthread_mutex_lock(&g_wv_lock);
+    p = presenter_of(id, true);
+    if (!p || !p->ok) {
+        pthread_mutex_unlock(&g_wv_lock);
+        return NULL;
+    }
+    if (p->win && p->w == width && p->h == height) {
+        void *w = p->win;
+        pthread_mutex_unlock(&g_wv_lock);
+        return w;
+    }
+    if (p->win) {
+        screen_destroy_window(p->win);
+        p->win = NULL;
+    }
+    size[0] = width;
+    size[1] = height;
+    snprintf(group, sizeof(group), "megler-%d", (int)getpid());
+    if (screen_create_window_type(&p->win, g_player.ctx, SCREEN_CHILD_WINDOW) != 0) {
+        player_log("gpu: no direct window for the WebView (errno %d)", errno);
+        pthread_mutex_unlock(&g_wv_lock);
+        return NULL;
+    }
+    screen_join_window_group(p->win, group);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_USAGE, &usage);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_FORMAT, &format);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_BUFFER_SIZE, size);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_SIZE, size);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_ZORDER, &z);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_TRANSPARENCY, &opaque);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_SENSITIVITY, &untouched);
+    screen_set_window_property_iv(p->win, SCREEN_PROPERTY_VISIBLE, &hidden);
+    if (screen_create_window_buffers(p->win, 3) != 0) {
+        player_log("gpu: the WebView's direct window's buffers refused (errno %d)", errno);
+        screen_destroy_window(p->win);
+        p->win = NULL;
+        pthread_mutex_unlock(&g_wv_lock);
+        return NULL;
+    }
+    p->w = width;
+    p->h = height;
+    p->ok = true;
+    p->holed = false;
+    player_log("gpu: the WebView's direct window made, %dx%d", width, height);
+    pthread_mutex_unlock(&g_wv_lock);
+    return p->win;
+}
+
+/* megler_gfx_host.webview_window_gone: the functor is released; its direct window goes. */
+static void MEGLER_CB w_webview_window_gone(void *user, int id)
+{
+    gpresenter *p;
+    (void)user;
+    pthread_mutex_lock(&g_wv_lock);
+    p = presenter_of(id, false);
+    if (p) {
+        if (p->win) screen_destroy_window(p->win);
+        memset(p, 0, sizeof(*p));
+    }
+    pthread_mutex_unlock(&g_wv_lock);
+}
+
+/* After the frame is shown: the direct windows not holed by it are hidden. */
+static void presenters_after(void)
+{
+    int i;
+    pthread_mutex_lock(&g_wv_lock);
+    for (i = 0; i < 8; i++) {
+        gpresenter *p = &g_presenters[i];
+        if (!p->id) continue;
+        if (!p->holed && p->win) {
+            const int hidden = 0;
+            screen_set_window_property_iv(p->win, SCREEN_PROPERTY_VISIBLE, &hidden);
+        }
+        p->holed = false;
+    }
+    g_wv_holes = 0;
+    pthread_mutex_unlock(&g_wv_lock);
+}
+
+/*
+ * The direct windows' pictures in a shot of the canvas: the hole in it shows them through, so the shot reads each window's
+ * buffer (the page's last frame) into the hole's place. px is the canvas as glReadPixels gives it: RGBA, bottom-up.
+ */
+static void presenters_shot(unsigned char *px, int w, int h, int cw, int ch)
+{
+    int i;
+    pthread_mutex_lock(&g_wv_lock);
+    for (i = 0; i < 8; i++) {
+        gpresenter *p = &g_presenters[i];
+        screen_buffer_t buf;
+        void *ptr = NULL;
+        int stride = 0, bsize[2] = { 0, 0 }, x0, y0, x1, y1, x, y;
+        if (!p->id || !p->holed || !p->win) continue;
+        if (screen_get_window_property_pv(p->win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)&buf) != 0 || !buf) continue;
+        if (screen_get_buffer_property_pv(buf, SCREEN_PROPERTY_POINTER, &ptr) != 0 || !ptr) continue;
+        screen_get_buffer_property_iv(buf, SCREEN_PROPERTY_STRIDE, &stride);
+        screen_get_buffer_property_iv(buf, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
+        if (bsize[0] <= 0 || bsize[1] <= 0 || stride <= 0) continue;
+        x0 = p->open[0] * w / cw; x1 = p->open[2] * w / cw;
+        y0 = p->open[1] * h / ch; y1 = p->open[3] * h / ch;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > w) x1 = w;
+        if (y1 > h) y1 = h;
+        if (x1 <= x0 || y1 <= y0 || p->vw <= 0 || p->vh <= 0) continue;
+        for (y = y0; y < y1; y++) {
+            int by = p->vy + (y - y0) * p->vh / (y1 - y0);
+            const unsigned char *row = (const unsigned char *)ptr + (size_t)by * (size_t)stride;
+            unsigned char *to = px + (size_t)(h - 1 - y) * (size_t)w * 4;
+            for (x = x0; x < x1; x++) {
+                int bx = p->vx + (x - x0) * p->vw / (x1 - x0);
+                const unsigned char *s = row + (size_t)bx * 4;
+                to[x * 4 + 0] = s[2];
+                to[x * 4 + 1] = s[1];
+                to[x * 4 + 2] = s[0];
+                to[x * 4 + 3] = 255;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_wv_lock);
+}
+
+/* The views' window goes: no direct window is seen. */
+static void presenters_none(void)
+{
+    int i;
+    pthread_mutex_lock(&g_wv_lock);
+    for (i = 0; i < 8; i++) {
+        gpresenter *p = &g_presenters[i];
+        if (p->win) {
+            const int hidden = 0;
+            screen_set_window_property_iv(p->win, SCREEN_PROPERTY_VISIBLE, &hidden);
+        }
+        p->holed = false;
+    }
+    g_wv_holes = 0;
+    pthread_mutex_unlock(&g_wv_lock);
+}
+
 static gwebview *webview_of(int id, bool make)
 {
     gwebview *room = NULL;
@@ -3808,10 +3992,88 @@ static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, 
     gcan *c = C;
     player_vframe *f;
     gwebview wv;
+    gpresenter *pr;
     pthread_mutex_lock(&g_wv_lock);
+    pr = presenter_of(id, false);
+    if (pr && pr->win && pr->ok) {
+        gstate *s;
+        const float *m;
+        bool upright;
+        if (!c->g) {
+            pthread_mutex_unlock(&g_wv_lock);
+            return;
+        }
+        s = top(c);
+        m = s->m;
+        upright = m[1] == 0 && m[3] == 0 && m[0] > 0 && m[4] > 0;
+        if (upright && alpha >= 255 && !s->complex && !s->rounded && s->target == 0 && c == g_window && !c->g->lost && gpu_ready(c) && native_ok(c)) {
+            const float x0 = m[0] * l + m[2], y0 = m[4] * t + m[5], x1 = m[0] * r + m[2], y1 = m[4] * b + m[5];
+            int place[4] = { (int)lroundf(x0), (int)lroundf(y0), (int)lroundf(x1), (int)lroundf(y1) }, open[4], at[4], size[2], src[2],
+                from[2] = { 0, 0 }, seen = 1;
+            memcpy(open, place, sizeof(open));
+            box_and(open, s->clip);
+            if (!box_empty(open)) {
+                static const float none[4] = { 0, 0, 0, 0 };
+                float pos[8], uv[8] = { 0 }, *q;
+                /* (The hole in the views' picture: the direct window under it shows through.) */
+                g_kind = K_COLOR;
+                if ((q = room_box(c, g_prog_color, 0, 0, 6, false))) {
+                    to_gl(c, (float)open[0], (float)open[1], pos);
+                    to_gl(c, (float)open[2], (float)open[1], pos + 2);
+                    to_gl(c, (float)open[0], (float)open[3], pos + 4);
+                    to_gl(c, (float)open[2], (float)open[3], pos + 6);
+                    quad_vtx(q, pos, uv, none, NULL, 1);
+                }
+                /* (The window shows the part of the buffer under the hole: the view's own pixels, the hole's box on the screen.) */
+                in_window(c, open, at);
+                size[0] = at[2] - at[0];
+                size[1] = at[3] - at[1];
+                from[0] = (open[0] - place[0]) * pr->w / (place[2] - place[0]);
+                from[1] = (open[1] - place[1]) * pr->h / (place[3] - place[1]);
+                src[0] = (open[2] - open[0]) * pr->w / (place[2] - place[0]);
+                src[1] = (open[3] - open[1]) * pr->h / (place[3] - place[1]);
+                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_SOURCE_POSITION, from);
+                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_SOURCE_SIZE, src);
+                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_POSITION, at);
+                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_SIZE, size);
+                screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_VISIBLE, &seen);
+                memcpy(pr->open, open, sizeof(open));
+                pr->vx = from[0];
+                pr->vy = from[1];
+                pr->vw = src[0];
+                pr->vh = src[1];
+                pr->holed = true;
+                g_wv_holes++;
+                if (!g_see_through) {
+                    const int over = SCREEN_TRANSPARENCY_SOURCE_OVER;
+                    screen_set_window_property_iv(g_child, SCREEN_PROPERTY_TRANSPARENCY, &over);
+                    g_see_through = true;
+                }
+                pthread_mutex_unlock(&g_wv_lock);
+                return;
+            }
+        }
+        /* (Not a hole this time: the window is hidden, and the view is drawn from its texture in this frame; the render thread draws into a texture from its next draw.) */
+        pr->ok = false;
+        {
+            const int hidden = 0;
+            screen_set_window_property_iv(pr->win, SCREEN_PROPERTY_VISIBLE, &hidden);
+        }
+    }
     if (webview_get(id, &wv)) {
         pthread_mutex_unlock(&g_wv_lock);
-        if (c->g && !c->g->lost && gpu_ready(c) && native_ok(c)) webview_draw(c, &wv, l, t, r, b, alpha);
+        if (c->g && !c->g->lost && gpu_ready(c) && native_ok(c)) {
+            webview_draw(c, &wv, l, t, r, b, alpha);
+            /* (A presenter that was not holed last time: the next draw may go direct again where the view is drawn as a hole.) */
+            pthread_mutex_lock(&g_wv_lock);
+            pr = presenter_of(id, false);
+            if (pr && pr->win && !pr->ok) {
+                gstate *s = top(c);
+                const float *m = s->m;
+                if (m[1] == 0 && m[3] == 0 && m[0] > 0 && m[4] > 0 && alpha >= 255 && !s->complex && !s->rounded && s->target == 0 && c == g_window) pr->ok = true;
+            }
+            pthread_mutex_unlock(&g_wv_lock);
+        }
         return;
     }
     pthread_mutex_unlock(&g_wv_lock);
@@ -4015,6 +4277,7 @@ static void videos_none(void)
         if (g_videos[i].under) player_video_not_under(g_videos[i].id, false);
         memset(&g_videos[i], 0, sizeof(g_videos[i]));
     }
+    presenters_none();
 }
 
 bool player_gpu_videos(void) { return g_window != NULL && g_prog_video != 0; }
@@ -4121,6 +4384,17 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
             st_box(in);
             p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
+        for (i = 0; i < 8; i++) {
+            /* (The WebView's direct windows under the views: the hole in the views' picture shows them through.) */
+            const gpresenter *pr = &g_presenters[i];
+            int in[4];
+            if (!pr->id || !pr->holed) continue;
+            in[0] = pr->open[0] * g_cw / c->w, in[2] = pr->open[2] * g_cw / c->w;
+            in[1] = g_ch - pr->open[3] * g_ch / c->h, in[3] = g_ch - pr->open[1] * g_ch / c->h;
+            st_prog(g_prog_present_holes);
+            st_box(in);
+            p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
         if (g_timing) {
             long long f0 = now_us();
             p_glFinish();
@@ -4131,6 +4405,7 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
             void *px = malloc((size_t)g_cw * (size_t)g_ch * 4);
             if (px) {
                 p_glReadPixels(0, 0, g_cw, g_ch, GL_RGBA, GL_UNSIGNED_BYTE, px);
+                presenters_shot((unsigned char *)px, g_cw, g_ch, c->w, c->h);
                 player_shot_pixels(px, g_cw, g_ch, g_cw * 4, true, true);
                 free(px);
             }
@@ -4141,7 +4416,8 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
         g_said.swap_ms += (double)(now_us() - t1) / 1000.0;
         g_said.show_ms += (double)(now_us() - t0) / 1000.0;
         g_said.frames++;
-        videos_after(holes);
+        videos_after(holes + g_wv_holes);
+        presenters_after();
         gone_settle();
         said_maybe();
         player_turn_shown();
@@ -4202,6 +4478,8 @@ megler_gfx_host player_gpu_host(megler_gfx_host base)
     h.texture_frame = w_texture_frame;
     h.draw_texture = w_draw_texture;
     h.gl_share_context = !soft_wanted() && pages_on_gpu() ? w_gl_share_context : NULL;
+    h.webview_window = !soft_wanted() && pages_on_gpu() ? w_webview_window : NULL;
+    h.webview_window_gone = !soft_wanted() && pages_on_gpu() ? w_webview_window_gone : NULL;
     h.draw_canvas = w_draw_canvas;
     /* (The GPU's picture is never read back by it, and base's canvases draw into the memory.) */
     h.canvas_discard = w_canvas_free;
