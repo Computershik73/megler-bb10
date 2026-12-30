@@ -7,6 +7,8 @@ NavigationPane {
     id: nav
 
     property int shown: -1
+    // (The Update action asked for a check: what it answers is shown as a toast, or as the offer dialog.)
+    property bool updating: false
 
     // (Asked after every step of the library's and every compile: the list is made anew, and goes to its top, only where an app of it is another.)
     function showApps() {
@@ -155,6 +157,19 @@ NavigationPane {
                 }
             },
             ActionItem {
+                title: megler.t("app.update")
+                ActionBar.placement: ActionBarPlacement.OnBar
+                onTriggered: {
+                    nav.updating = true;
+                    megler.checkOta();
+                }
+            },
+            ActionItem {
+                title: megler.t("settings.about")
+                ActionBar.placement: ActionBarPlacement.OnBar
+                onTriggered: nav.push(aboutPageDef.createObject())
+            },
+            ActionItem {
                 title: megler.t("bb10.refresh")
                 onTriggered: megler.refresh()
             },
@@ -221,6 +236,10 @@ NavigationPane {
             source: "LogPage.qml"
         },
         ComponentDefinition {
+            id: aboutPageDef
+            source: "AboutPage.qml"
+        },
+        ComponentDefinition {
             id: freeSpacePageDef
             source: "FreeSpacePage.qml"
         },
@@ -283,7 +302,14 @@ NavigationPane {
             toast.body = megler.tf(done ? "app.clearCache.done" : "app.clearCache.asked", { "app": megler.app(pkg).label || pkg });
             toast.show();
         });
+        megler.otaChanged.connect(function () {
+            if (!nav.updating || megler.otaRuns) return;
+            nav.updating = false;
+            toast.body = megler.otaState;
+            toast.show();
+        });
         megler.otaOffer.connect(function (version, size, notes) {
+            nav.updating = false;
             otaOffer.version = version;
             otaOffer.body = megler.tf("bb10.ota.offer", { "version": version, "current": megler.version, "size": size })
                 + (notes ? "\n\n" + megler.t("ota.offer.news") + "\n" + notes : "");
@@ -292,6 +318,7 @@ NavigationPane {
         megler.appsChanged.connect(showApps);
         megler.finished.connect(function (what, pkg, ok, message) {
             if (what == "inbox" || what == "android-root" || what == "root-check" || what == "ota") {
+                if (what == "ota") nav.updating = false;
                 if (!ok) {
                     failed.title = megler.t("bb10.failed.title");
                     failed.body = message;
