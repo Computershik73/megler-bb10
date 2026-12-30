@@ -10,6 +10,23 @@ NavigationPane {
     // (The Update action asked for a check: what it answers is shown as a toast, or as the offer dialog.)
     property bool updating: false
 
+    // (The swipe down from the top edge: Update and About, the app's own, in BB10's application menu.)
+    Menu.definition: MenuDefinition {
+        actions: [
+            ActionItem {
+                title: megler.t("app.update")
+                onTriggered: {
+                    nav.updating = true;
+                    megler.checkOta();
+                }
+            },
+            ActionItem {
+                title: megler.t("settings.about")
+                onTriggered: nav.push(aboutPageDef.createObject())
+            }
+        ]
+    }
+
     // (Asked after every step of the library's and every compile: the list is made anew, and goes to its top, only where an app of it is another.)
     function showApps() {
         if (shown == megler.appsRevision) return;
@@ -137,7 +154,7 @@ NavigationPane {
             ActionItem {
                 title: megler.t("library.installApk")
                 imageSource: "asset:///images/add.png"
-                ActionBar.placement: ActionBarPlacement.OnBar
+                ActionBar.placement: ActionBarPlacement.Signature
                 onTriggered: picker.open()
             },
             ActionItem {
@@ -155,19 +172,6 @@ NavigationPane {
                     p.nav = nav;
                     nav.push(p);
                 }
-            },
-            ActionItem {
-                title: megler.t("app.update")
-                ActionBar.placement: ActionBarPlacement.OnBar
-                onTriggered: {
-                    nav.updating = true;
-                    megler.checkOta();
-                }
-            },
-            ActionItem {
-                title: megler.t("settings.about")
-                ActionBar.placement: ActionBarPlacement.OnBar
-                onTriggered: nav.push(aboutPageDef.createObject())
             },
             ActionItem {
                 title: megler.t("bb10.refresh")
