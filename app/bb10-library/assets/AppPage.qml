@@ -107,24 +107,39 @@ Page {
                 multiline: true
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
-            Button {
-                text: megler.t("app.clearCache")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    ask.what = "cache";
-                    ask.title = megler.tf("app.clearCache.title", { "app": a.label });
-                    ask.body = megler.tf("app.clearCache.message", { "package": pkg });
-                    ask.show();
+            Container {
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
                 }
-            }
-            Button {
-                text: megler.t("app.clearData")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    ask.what = "data";
-                    ask.title = megler.tf("app.clearData.title", { "app": a.label });
-                    ask.body = megler.t("app.clearData.message");
-                    ask.show();
+                Button {
+                    text: megler.t("app.clearCache")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: {
+                        ask.what = "cache";
+                        ask.title = megler.tf("app.clearCache.title", { "app": a.label });
+                        ask.body = megler.tf("app.clearCache.message", { "package": pkg });
+                        ask.show();
+                    }
+                }
+                Container {
+                    preferredWidth: 16
+                    preferredHeight: 1
+                }
+                Button {
+                    text: megler.t("app.clearData")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: {
+                        ask.what = "data";
+                        ask.title = megler.tf("app.clearData.title", { "app": a.label });
+                        ask.body = megler.t("app.clearData.message");
+                        ask.show();
+                    }
                 }
             }
             Button {

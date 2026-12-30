@@ -335,7 +335,7 @@
   "app.clearData.asked": "{app} 的数据将在其下次启动时被清除。",
   "app.clearData.failed": "无法清除数据",
   "app.clear.notWritten": "Megler 无法将该请求写入其存储。",
-  "app.dataZip": "从 ZIP 安装数据",
+  "app.dataZip": "从 ZIP 恢复数据",
   "app.dataZip.title": "为 {app} 安装数据？",
   "app.dataZip.message": "请选择一个包含该应用数据的 ZIP 文件。其中的 .obb 文件会放入 Android/obb/{package}，其余文件放入 Android/data/{package}/files（如果 ZIP 中包含 Android/obb 或 Android/data 文件夹，或该应用自己的文件夹，则保持原有结构）。已有的同名文件会被覆盖。如果该应用正在运行，请先将其关闭。",
   "app.pickZip": "选择 ZIP",

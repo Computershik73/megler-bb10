@@ -351,7 +351,7 @@
   "app.clearData.asked": "Die Daten von {app} werden beim nächsten Start gelöscht.",
   "app.clearData.failed": "Daten konnten nicht gelöscht werden",
   "app.clear.notWritten": "Megler konnte die Anforderung nicht in seinen Speicher schreiben.",
-  "app.dataZip": "Daten aus ZIP installieren",
+  "app.dataZip": "Daten aus ZIP wiederherstellen",
   "app.dataZip.title": "Daten für {app} installieren?",
   "app.dataZip.message": "Wählen Sie eine ZIP-Datei mit den Daten der App. Ihre .obb-Dateien kommen nach Android/obb/{package}, der Rest nach Android/data/{package}/files (eine ZIP-Datei, die die Ordner Android/obb oder Android/data oder den eigenen Ordner der App enthält, behält diese bei). Bereits vorhandene Dateien werden überschrieben. Wenn die App gerade geöffnet ist, schließen Sie sie zuerst.",
   "app.pickZip": "ZIP wählen",

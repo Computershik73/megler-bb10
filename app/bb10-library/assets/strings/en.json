@@ -351,7 +351,7 @@
   "app.clearData.asked": "{app}'s data goes the next time it starts.",
   "app.clearData.failed": "Couldn't Clear the Data",
   "app.clear.notWritten": "Megler couldn't write the request in its storage.",
-  "app.dataZip": "Install Data from ZIP",
+  "app.dataZip": "Restore Data from ZIP",
   "app.dataZip.title": "Install data for {app}?",
   "app.dataZip.message": "Pick a ZIP file of the app's data. Its .obb files go to Android/obb/{package}, the rest to Android/data/{package}/files (a ZIP that has the Android/obb or Android/data folders, or the app's own folder, in it keeps them). Files already there are written over. If the app is open now, close it first.",
   "app.pickZip": "Pick ZIP",
