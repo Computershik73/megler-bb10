@@ -1977,3 +1977,28 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   `msg::terminateDname` to navigator is answered `res: err` and the transaction ends `failure 500 /pps/system/navigator/control`.
   It needs a reboot before 0.1.0.85 can be installed there.
 
+
+## 0.1.0.85: the modem's firmware as Build.RADIO, WebView 140 in the root (2026-12-30, kb81, on a Classic)
+
+- The 0.1.0.85 BAR on vietsman/megler-bb10 (483,275,583 bytes, sha256 3652a6ee...) carries the radio fix (Build.getRadioVersion /
+  gsm.version.baseband from the modem's firmware, megler_set_radio_version, megler.Native.radioVersion), kb81, library build 85
+  (whose update settings name vietsman/megler-bb10), and the Android root rebuilt from 0.1.0.84's with the new framework dex
+  (ca567179..., classes2 e1026d55...), the boot image and framework odex compiled on 976e with fw-compile.sh (boot.oat 1b9780c6...,
+  boot.vdex 7361322a..., boot.id), and WebView 140.0.7339.15 (AOSP's prebuilt APK, sha1 f898c8c9..., and its odex compiled on 976e
+  with wv-compile.sh: webview.odex 6,623,656, webview.vdex 31,070). 976e's own OTA check at 23:00 logged `library: updates:
+  Megler 0.1.0.85 is on GitHub, 460.9 MB for BB10`.
+- **The root a fork BAR carries matters.** 0.1.0.84's BAR was built from upstream 0.1.0.83's BAR, whose root still had WebView 128;
+  when 0.1.0.84 was installed on 976e the library unpacked that bundled root over the phone's own (the stamp differed) and put
+  128 back. 0.1.0.85 as first published had the same root and was rebuilt before installing: the root now carries 140's APK
+  (90,862,891 bytes, tools/webview-fetch.sh) and its oat, and the release asset was replaced. A fork BAR's root must be built with
+  the fork's own WebView and framework, not inherited from an upstream BAR.
+- **c1a2's wedged library 0.1.0.49.** The process (309010609) was stuck in the kernel: `/proc/309010609/as` answered `Server fault
+  on msg pass`, kill -9 and `/bin/slay -s 9 megler-library` (which finds it by name) both failed, and navigator logged
+  `rejecting launch (application is currently closing)` and never answered the installer's terminateDname, so installs ended
+  `failure 500 /pps/system/navigator/control` and the Megler icon stayed greyed. A warm reboot (`/bin/shutdown -w`) cleared it
+  (ssh back after 156 s), though the owner notes -w is known to hang a phone at the boot logo: do not use it; plain
+  `/bin/shutdown` or the power button are the ways, and ask the owner first. The reboot also reset the navigator state.
+- **Leftover test flags in `flags/` make the library act at every start**: `open-ca.brewberry.brochure` (with `home-*`,
+  `root-check`, `tap`, `keep-awake`) left on 976e made Megler open Brochure every time it started (`library: open
+  ca.brewberry.brochure (asked)`). Removed on both phones.
+
