@@ -120,9 +120,11 @@ bool player_shader_bitmap(const void *shader, player_bitmap_shader *out);
 bool player_shader_image(const void *shader, megler_gfx_image *out);
 /* drawbench.c: --tool drawbench, the stand-in's costliest calls in TikTok's feed timed. */
 int player_drawbench(void);
-/* omx.c: H.264 by the phone's own decoder (BB10's OpenMAX IL), codec.c's before FFmpeg; NULL from open where not had. */
+/* omx.c: H.264 by the phone's own decoder (BB10's OpenMAX IL), codec.c's before FFmpeg. It is asked for, and comes in its own time, or not at all: whoever asks waits for a moment at the most. */
 bool player_omx_available(void);
-void *player_omx_open(const megler_codec_format *fmt);
+void *player_omx_ask(const megler_codec_format *fmt, bool first);
+bool player_omx_answered(void *ask, bool wait, void **dec);   /* false: still to come. Else *dec, NULL where it was not had; and `ask` is no more */
+void player_omx_unask(void *ask);
 bool player_omx_push(void *dec, const uint8_t *data, size_t size, int64_t time_us, bool config);
 bool player_omx_drain(void *dec);        /* the end of the stream: every picture is there. False: they did not come */
 void *player_omx_pull(void *dec, megler_codec_picture *out);

@@ -79,9 +79,11 @@ bool player_omx_available(void)
     return g_core;
 }
 
+static bool service_stands(void);
+
 OMX_ERRORTYPE player_omx_component(OMX_HANDLETYPE *h, const char *name, void *app, OMX_CALLBACKTYPE *cb)
 {
-    return player_omx_available() ? p_get(h, (OMX_STRING)(uintptr_t)name, app, cb) : OMX_ErrorInsufficientResources;
+    return player_omx_available() && !service_stands() ? p_get(h, (OMX_STRING)(uintptr_t)name, app, cb) : OMX_ErrorInsufficientResources;
 }
 void player_omx_component_free(OMX_HANDLETYPE h) { p_free(h); }
 
@@ -269,6 +271,7 @@ typedef struct omx_decoder {
     pthread_cond_t cond;
     pthread_t worker;
     bool worker_up, quit;
+    volatile bool up;                          /* it has been opened */
     OMX_BUFFERHEADERTYPE *in[MAX_BUFFERS], *out[MAX_BUFFERS];
     int nin, nout;
     int in_free[MAX_BUFFERS], nin_free;
@@ -300,7 +303,6 @@ static omx_decoder *g_all;
  */
 static volatile int g_bad;                     /* such failures in a row */
 static volatile long g_bad_until, g_refused_until;     /* now_s: not opened before; not asked for again at a key frame before */
-static int g_leaving;                          /* let go of by player_omx_abandon, and not closed yet. Under g_all_lock */
 static volatile bool g_ending;                 /* the process ends: what is open is given back (player_omx_end) */
 
 static long now_s(void)
@@ -601,17 +603,13 @@ static void *worker_main(void *arg)
 
 static void close_decoder(omx_decoder *d);
 
-void *player_omx_open(const megler_codec_format *fmt)
+/* (By a thread of its own, player_omx_ask.) */
+static omx_decoder *open_decoder(const megler_codec_format *fmt)
 {
     OMX_CALLBACKTYPE cb = { on_event, on_empty, on_fill };
     OMX_PARAM_PORTDEFINITIONTYPE in, out;
     omx_decoder *d;
     int i;
-    if (!player_omx_available() || g_ending || g_unread) return NULL;
-    if (now_s() < g_bad_until) {
-        player_log("omx: the phone's H.264 decoder failed %d times in a row, and is not asked for %ld s: FFmpeg decodes", g_bad ? g_bad : 1, g_bad_until - now_s());
-        return NULL;
-    }
     d = (omx_decoder *)calloc(1, sizeof(*d));
     if (!d) return NULL;
     pthread_mutex_init(&d->lock, NULL);
@@ -850,10 +848,180 @@ void player_omx_flush(void *dec)
 
 bool player_omx_failed(void *dec) { return ((omx_decoder *)dec)->failed; }
 
+/* ------------------------------------------------------------------------------------------ the phone asked beside the app */
+
+/*
+ * The phone's video service may stand for as long as it likes. On a Passport a decoder that had failed was closed after 38 s; the next one's OMX_GetHandle waited for that, and the decoder it gave
+ * then never came up. The app's codec thread stood in it, and so did that of each later video, until YouTube was closed (0.1.0.83, a tester's log of 2026-12-29, both of its runs). So a decoder is
+ * opened, and closed, by a thread of its own, and whoever plays a video waits for that no longer than a moment, if at all. While such a thread stands nothing more is asked of the service, nor for ten
+ * minutes after one that stood for long: FFmpeg decodes.
+ */
+#define MOMENT_MS 1500
+#define COMES_MS 3000                          /* for one that is just being opened: a Passport took 1.6 to 2.2 s for 3 of 11 of YouTube's videos, and they played */
+#define STANDS_S 3                             /* one that takes longer is not waited for by the next */
+#define STOOD_LONG_S 8
+#define STOOD_REST_S 600
+
+typedef struct asked {
+    megler_codec_format fmt;                   /* (its configuration a copy) */
+    omx_decoder *d;                            /* what came of it, or what is to be closed */
+    bool over, left;                           /* it is done; nobody waits for it: its thread lets go of all this */
+} asked;
+static struct { pthread_mutex_t lock; pthread_cond_t cond; } g_ask = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER };
+static volatile int g_asking;                  /* such threads now. Under g_ask.lock */
+static volatile long g_asking_since;           /* now_s, as the first of them began */
+static volatile long g_stood_until;            /* now_s, until when nothing is asked */
+
+static bool service_stands(void) { return now_s() < g_stood_until || (g_asking > 0 && now_s() - g_asking_since >= STANDS_S); }
+
+static void asked_free(asked *a)
+{
+    free((void *)(uintptr_t)a->fmt.config);
+    free(a);
+}
+
+/* It took so long. (Said before the thread counts as done, so that nobody asks in between.) */
+static void took_long(long took, const char *what)
+{
+    if (took < STOOD_LONG_S) return;
+    g_stood_until = now_s() + STOOD_REST_S;
+    player_log("omx: the phone's video service took %ld s to %s a decoder: it is not asked for %d minutes, FFmpeg decodes", took, what, STOOD_REST_S / 60);
+}
+
+/* The thread's work is done, `d` what came of it. Under g_ask.lock, still held as this returns. True: nobody waits for it, nor will ask: the thread lets go of `a`. */
+static bool asked_over(asked *a, omx_decoder *d)
+{
+    a->d = d;
+    a->over = true;
+    g_asking--;
+    pthread_cond_broadcast(&g_ask.cond);
+    return a->left;
+}
+
+static bool asks(asked *a, void *(*run)(void *))
+{
+    pthread_attr_t attr;
+    pthread_t t;
+    bool runs;
+    pthread_mutex_lock(&g_ask.lock);
+    /* (First the time, then that there is one: service_stands looks without the lock.) */
+    if (!g_asking) g_asking_since = now_s();
+    g_asking++;
+    pthread_mutex_unlock(&g_ask.lock);
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 512 * 1024);  /* (the core opens the component's library on it) */
+    runs = pthread_create(&t, &attr, run, a) == 0;
+    pthread_attr_destroy(&attr);
+    if (runs) {
+        pthread_setname_np(t, "omx asks");
+        pthread_detach(t);
+        return true;
+    }
+    pthread_mutex_lock(&g_ask.lock);
+    g_asking--;
+    pthread_mutex_unlock(&g_ask.lock);
+    return false;
+}
+
+static void *ask_main(void *arg)
+{
+    asked *a = (asked *)arg;
+    const long from = now_s();
+    omx_decoder *d = open_decoder(&a->fmt);
+    const long took = now_s() - from;
+    bool left;
+    if (d) d->up = true;
+    took_long(took, "open");
+    pthread_mutex_lock(&g_ask.lock);
+    if (d && (a->left || took >= STOOD_LONG_S)) {
+        /* (Nobody's: closed before this thread counts as done.) */
+        pthread_mutex_unlock(&g_ask.lock);
+        player_log("omx: the decoder came up after %ld s, wanted no more", took);
+        close_decoder(d);
+        d = NULL;
+        took_long(now_s() - from - took, "close");
+        pthread_mutex_lock(&g_ask.lock);
+    }
+    left = asked_over(a, d);
+    pthread_mutex_unlock(&g_ask.lock);
+    if (left) asked_free(a);
+    return NULL;
+}
+
+/* A decoder of the phone's for this stream, to be there in its own time (player_omx_answered). NULL: it is not to be asked for now. `first`: one that is just being closed, the last video's, is waited for. */
+void *player_omx_ask(const megler_codec_format *fmt, bool first)
+{
+    asked *a;
+    if (!player_omx_available() || g_ending || g_unread || now_s() < g_stood_until) return NULL;
+    if (now_s() < g_bad_until) {
+        if (first) player_log("omx: the phone's H.264 decoder failed %d times in a row, and is not asked for %ld s: FFmpeg decodes", g_bad ? g_bad : 1, g_bad_until - now_s());
+        return NULL;
+    }
+    if (g_asking > 0) {
+        bool idle = false;
+        if (first && !service_stands()) {
+            pthread_mutex_lock(&g_ask.lock);
+            idle = WAIT_FOR(&g_ask, g_asking <= 0, MOMENT_MS);
+            pthread_mutex_unlock(&g_ask.lock);
+        }
+        if (!idle) {
+            if (first) player_log("omx: the phone's video service has another decoder in hand, for %ld s now: FFmpeg decodes", now_s() - g_asking_since);
+            return NULL;
+        }
+    }
+    a = (asked *)calloc(1, sizeof(*a));
+    if (!a) return NULL;
+    a->fmt = *fmt;
+    a->fmt.config = NULL;
+    if (fmt->config && fmt->config_size) {
+        uint8_t *copy = (uint8_t *)malloc(fmt->config_size);
+        if (copy) memcpy(copy, fmt->config, fmt->config_size);
+        a->fmt.config = copy;
+        if (!copy) a->fmt.config_size = 0;
+    }
+    if (asks(a, ask_main)) return a;
+    asked_free(a);
+    return NULL;
+}
+
+/* Whether it has been answered, within a moment (`wait`) or already: true, and the decoder, or NULL where it was not had. False: it is still to come. */
+bool player_omx_answered(void *ask, bool wait, void **dec)
+{
+    asked *a = (asked *)ask;
+    bool over;
+    pthread_mutex_lock(&g_ask.lock);
+    over = a->over;
+    if (!over && wait) over = WAIT_FOR(&g_ask, a->over, COMES_MS);
+    pthread_mutex_unlock(&g_ask.lock);
+    if (!over) {
+        if (wait) player_log("omx: the phone's H.264 decoder is not up in %d s: FFmpeg decodes until it is", COMES_MS / 1000);
+        return false;
+    }
+    *dec = a->d;
+    asked_free(a);
+    return true;
+}
+
+static void leave(omx_decoder *d, bool wait);
+
+/* It is not wanted any more. */
+void player_omx_unask(void *ask)
+{
+    asked *a = (asked *)ask;
+    bool over;
+    pthread_mutex_lock(&g_ask.lock);
+    over = a->over;
+    a->left = true;
+    pthread_mutex_unlock(&g_ask.lock);
+    if (!over) return;                         /* (its thread closes what comes) */
+    if (a->d) leave(a->d, false);
+    asked_free(a);
+}
+
 bool player_omx_well(void)
 {
     const long now = now_s();
-    return now >= g_bad_until && now >= g_refused_until && !g_ending && !g_unread && player_omx_available();
+    return now >= g_bad_until && now >= g_refused_until && now >= g_stood_until && !g_ending && !g_unread && g_asking <= 0 && player_omx_available();
 }
 
 /*
@@ -867,6 +1035,7 @@ static void *end_main(void *over)
     pthread_mutex_lock(&g_all_lock);
     for (d = g_all; d; d = d->other) {
         int i;
+        if (!d->up) continue;                  /* (its thread stands in the core with it: player_omx_end waited for one that does not) */
         pthread_mutex_lock(&d->lock);
         pthread_cond_broadcast(&d->cond);
         pthread_mutex_unlock(&d->lock);
@@ -897,8 +1066,8 @@ void player_omx_end(void)
     struct timespec t;
     pthread_t thread;
     int i;
-    /* (One that is being closed after it had failed is no more among them, and is the phone's to have back too.) */
-    for (i = 0; i < 20 && g_leaving > 0; i++) usleep(50000);
+    /* (One that is being closed is no more among them, and is the phone's to have back too.) */
+    for (i = 0; i < 20 && g_asking > 0 && !service_stands(); i++) usleep(50000);
     if ((!g_all && !player_omxenc_any()) || __sync_lock_test_and_set(&g_ending, true)) return;
     sem_init(&over, 0, 0);
     if (pthread_create(&thread, NULL, end_main, &over) != 0) return;
@@ -943,29 +1112,56 @@ static void close_decoder(omx_decoder *d)
     free(d);
 }
 
+static void *leave_main(void *arg)
+{
+    asked *a = (asked *)arg;
+    const long from = now_s();
+    long took;
+    bool left;
+    close_decoder(a->d);
+    took = now_s() - from;
+    if (took > 1) player_log("omx: the decoder took %ld s to be closed", took);
+    took_long(took, "close");
+    pthread_mutex_lock(&g_ask.lock);
+    left = asked_over(a, NULL);
+    pthread_mutex_unlock(&g_ask.lock);
+    if (left) asked_free(a);
+    return NULL;
+}
+
+/* It is closed by a thread of its own; `wait`: that is waited for, a moment at the most. */
+static void leave(omx_decoder *d, bool wait)
+{
+    asked *a = (asked *)calloc(1, sizeof(*a));
+    bool over;
+    if (a) {
+        a->d = d;
+        a->left = !wait;
+    }
+    if (!a || !asks(a, leave_main)) {
+        free(a);
+        close_decoder(d);
+        return;
+    }
+    if (!wait) return;
+    pthread_mutex_lock(&g_ask.lock);
+    over = WAIT_FOR(&g_ask, a->over, MOMENT_MS);
+    a->left = true;
+    pthread_mutex_unlock(&g_ask.lock);
+    if (over) asked_free(a);
+}
+
 void player_omx_close(void *dec)
 {
     omx_decoder *d = (omx_decoder *)dec;
     player_log("omx: the decoder closed after %d access units, %d pictures", d->fed, d->gave);
-    close_decoder(d);
-}
-
-static void *leave_main(void *arg)
-{
-    const long from = now_s();
-    close_decoder((omx_decoder *)arg);
-    pthread_mutex_lock(&g_all_lock);
-    g_leaving--;
-    pthread_mutex_unlock(&g_all_lock);
-    if (now_s() - from > 1) player_log("omx: the decoder that failed took %ld s to be closed", now_s() - from);
-    return NULL;
+    leave(d, !d->failed);
 }
 
 /* It has failed, or takes nothing more. (Its pictures were taken out before. One that answers no more is waited for by its closing, three times for seconds.) */
 void player_omx_abandon(void *dec)
 {
     omx_decoder *d = (omx_decoder *)dec;
-    pthread_t t;
     int wait = 0;
     pthread_mutex_lock(&d->lock);
     d->failed = true;
@@ -979,9 +1175,5 @@ void player_omx_abandon(void *dec)
     g_refused_until = now_s() + 5;
     player_log("omx: the decoder given up after %d access units, %d pictures; another in %d s at the soonest", d->fed, d->gave, wait);
     player_video_pool_done(&d->pool);
-    pthread_mutex_lock(&g_all_lock);
-    g_leaving++;
-    pthread_mutex_unlock(&g_all_lock);
-    if (pthread_create(&t, NULL, leave_main, d) == 0) pthread_detach(t);
-    else leave_main(d);
+    leave(d, false);
 }

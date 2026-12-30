@@ -49,6 +49,7 @@
 #include "../adb/mg_adbd.h"
 #include "../adb/mg_sh.h"
 #include "../apk/mg_arsc.h"
+#include "../apk/mg_manifest_reads.h"
 #include "mg_java.h"
 #include "mg_java_gfx.h"
 #include "mg_java_gl.h"
@@ -331,6 +332,17 @@ static mg_jobj *apk_file(int apk, const char *path)
     mg_lock_release(&g_kept_lock);
     data = mg_zip_read(&J.apk[apk], e, 256u << 20, &size);
     if (!data) return NULL;
+    if (!apk && !strcmp(path, "AndroidManifest.xml")) {
+        /* (An app that asks to write the storage may read it as well: mg_manifest_reads.h.) */
+        size_t more = 0;
+        u8 *const both = manifest_reads(data, size, &more);
+        if (both) {
+            mg_info("permissions: the app asks to write the storage alone: it asks to read it too, as on Android");
+            free(data);
+            data = both;
+            size = more;
+        }
+    }
     a = bytes_of(data, size);
     if (size > KEPT_ONE) {
         free(data);

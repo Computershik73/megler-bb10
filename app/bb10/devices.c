@@ -136,7 +136,6 @@ void player_location_place(double latitude, double longitude)
 static bool MEGLER_CB l_start(void *user, int interval_ms)
 {
     (void)user;
-    if (g_place_set) return true;
     g_loc_want_ms = interval_ms < 1000 ? 1000 : interval_ms;
     return true;
 }
@@ -155,7 +154,11 @@ static bool MEGLER_CB l_last(void *user, megler_location *fix)
     has = g_has_fix;
     if (has) *fix = g_fix;
     pthread_mutex_unlock(&g_lock);
-    if (has && g_place_set) fix->time_ms = now_ms();
+    if (has && g_place_set) {
+        /* (A new fix as often as one is asked for, once a minute for whoever only looks: with the time of the asking each call had one, and what is told of every fix was told four times a second.) */
+        const long long every = g_loc_want_ms > 0 ? g_loc_want_ms : 60000, now = now_ms();
+        fix->time_ms = now - now % every;
+    }
     return has;
 }
 
@@ -223,7 +226,7 @@ void player_devices_apply(void)
         }
         g_have_ms[i] = want;
     }
-    loc = g_loc_want_ms;
+    loc = g_place_set ? -1 : g_loc_want_ms;
     if (loc != g_loc_have_ms) {
         if (loc < 0) {
             geolocation_stop_events(0);

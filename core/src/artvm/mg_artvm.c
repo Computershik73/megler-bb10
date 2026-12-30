@@ -1478,6 +1478,65 @@ void mg_artvm_stubs_say(void)
     free(text);
 }
 
+/*
+ * A method of java.lang.Object's called through an interface: `future.toString()` where only the future's interface is known, which Java's compilers since 18 and R8 write as a call of the
+ * interface's (invoke-interface). ART 9 looks for what runs in the receiver's class' table of interface methods, in the place the method's name falls on, and what it has found it keeps in
+ * that place's record. Of a place that none of the class' interfaces has a method for, the record is one for all classes: after the first such call every other class with nothing in that
+ * place was given the first one's method. Play Store ended so on a BlackBerry Leap (2026-12-30): the toString() of one future's class, its fields and method table not the other's,
+ * "executing at pc 50057e40", as it wrote down what had not come with no network there.
+ *
+ * So nothing is kept of Object's methods: ClassLinker::AddMethodToConflictTable is left at once for them, and each such call finds the method by the receiver's own class. By code put before
+ * that function here, not in libart itself: a new one is a new Android on every phone. The next version's ART makes ordinary calls of them (tools/android9-art/patch-art.py), and
+ * then this goes. The flag art-object-calls-kept: as ART 9 has it.
+ */
+static void object_calls_not_kept(mg_lib *art)
+{
+#if MG_ARCH_ARM32
+    /* push.w {r4-r11, lr}; sub sp, #36; str r3, [sp, #16]: what the function begins with, eight bytes that name no place. */
+    static const u8 begins[8] = { 0x2D, 0xE9, 0xF0, 0x4F, 0x89, 0xB0, 0x04, 0x93 };
+    static const u16 code[16] = {
+        0xF8D3, 0xC000,         /* ldr.w ip, [r3]        the interface's method's class (ArtMethod::declaring_class_) */
+        0xF8DC, 0xC020,         /* ldr.w ip, [ip, #32]   ... whose superclass (Class::super_class_) is none: java.lang.Object */
+        0xF1BC, 0x0F00,         /* cmp.w ip, #0 */
+        0xD101,                 /* bne.n 1f */
+        0x4610,                 /* mov   r0, r2          the record as it is */
+        0x4770,                 /* bx    lr */
+        0xE92D, 0x4FF0,         /* 1: what the function begins with */
+        0xB089,
+        0x9304,
+        0xBF00,
+        0xF8DF, 0xF000,         /* ldr.w pc, [pc]        on in the function, whose address follows */
+    };
+    const mg_addr entry = (mg_addr)mg_ld_sym(art, "_ZN3art11ClassLinker24AddMethodToConflictTableENS_6ObjPtrINS_6mirror5ClassEEEPNS_9ArtMethodES6_S6_b") & ~(mg_addr)1;
+    int (*const protect)(void *, size_t, int) = (int (*)(void *, size_t, int))mg_bionic_find("mprotect");
+    u8 *const page = (u8 *)(entry & ~(mg_addr)(MG_PAGE - 1)), *stub;
+    if (mg_flag("art-object-calls-kept")) return;
+    if (!entry || (entry & 3) || (entry & (MG_PAGE - 1)) > MG_PAGE - 8 || !protect || memcmp((const void *)entry, begins, sizeof(begins))) {
+        mg_warn("art: ClassLinker::AddMethodToConflictTable is not as this Megler knows it: a call of Object's through an interface may run another class' method");
+        return;
+    }
+    stub = (u8 *)mg_mem_alloc(MG_PAGE);
+    if (!stub) return;
+    memcpy(stub, code, sizeof(code));
+    mg_wr32(stub + sizeof(code), (u32)(entry + 8) | 1u);
+    /* (To be read and run before anything leads there; the function's page written as an app's inline hook writes one.) */
+    if (!mg_mem_protect(stub, MG_PAGE, MG_PROT_RX) || protect(page, MG_PAGE, 7) != 0) {
+        mg_mem_release(stub, MG_PAGE);
+        mg_warn("art: no code can be put before ClassLinker::AddMethodToConflictTable");
+        return;
+    }
+    mg_icache_flush(stub, MG_PAGE);
+    mg_wr16((u8 *)entry, 0xF8DF);
+    mg_wr16((u8 *)entry + 2, 0xF000);
+    mg_wr32((u8 *)entry + 4, (u32)(mg_addr)stub | 1u);
+    protect(page, MG_PAGE, 5);
+    mg_icache_flush((void *)entry, 8);
+    mg_info("art: what runs of java.lang.Object's called through an interface is looked for at each call, by the object's own class (the 8 bytes of libart.so changed above are Megler's, for this)");
+#else
+    (void)art;
+#endif
+}
+
 /* Which they are (tools/framework-stub-bits.py), given to ART before it is made; ART changes the bytes, which stay. */
 static void stubs_set(mg_lib *art)
 {
@@ -5715,6 +5774,7 @@ static bool create_vm(void)
             if (refused) *refused = (void *)call_refused;
         }
         stubs_set(art);
+        object_calls_not_kept(art);
         {
             void **find = (void **)mg_ld_sym(art, "MeglerFindNative");
             if (find) *find = (void *)find_native;

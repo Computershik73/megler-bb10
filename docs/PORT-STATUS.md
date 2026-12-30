@@ -1319,6 +1319,39 @@ Three archives of one BlackBerry Z10 (768x1280, two processors), 0.1.0.52 update
   the return from that) and the `svc` itself, a trap. The call from outside has to be one, as the library sums its own code. The other three do not: an indirect branch could look its place up in a table of the blocks there are, and the `svc` could go to the
   layer as a patched library's does.
 
+## A video that stood with the phone's decoder (mended in 0.1.0.84; 2026-12-29, not on a Passport yet)
+
+YouTube on a Passport played one or two videos with 0.1.0.83, and none after that until it was closed (vycandy1995-lgtm, issue 8, with the log's lines and the cause). The phone's H.264 decoder failed right after a flush, a next video or a seek, and FFmpeg went on
+in its place as it should. At a key frame some seconds later the phone's own was opened again, on the app's codec thread. The one that had failed was still being closed then, which took 38 s and 42 s; `OMX_GetHandle` waited for that, and the decoder it gave then never came
+up. So the thread that shows the video stood, and that of each later video stood behind it.
+
+- **Nobody who plays a video opens or closes a decoder of the phone's himself any more** (`app/bb10/omx.c`, "the phone asked beside the app"): each has a thread of its own. A video's beginning waits for the last one's closing for a second and a half at the most, and for
+  its own decoder for three seconds: on the Passports 3 of 11 of YouTube's took 1.6 to 2.2 s, and played. While such a thread stands nothing more is opened, by the encoder neither; nor for ten minutes after one that stood for eight seconds. (Another Passport's opening took
+  16.5 s and failed; the next, ten seconds later, was up in 0.3 s.) Units, a drain and a flush are still given to a decoder in use on the app's thread, each waited for by its own time.
+- **FFmpeg goes on until the phone's decoder is there** (`codec.c`, phone_again): it is asked for at one key frame and takes over at a later one. One that is not up as a video begins is taken so too. One that has failed as it waited is not taken: 7 of the 9 failures in the
+  testers' logs came within 0.13 s of its being up, fed with nothing but the stream's configuration.
+- **At the app's end** a decoder in use is given back as before; one that is still being opened then stays the phone's to clean up, as one whose app was killed.
+- Tried on the PC: `tools/test-codec.c` (a decoder that comes late, or never, or broken, at every place of three films: each picture once, in order, as before) and `tools/test-omx.c`, new, with a core that answers at once, late, or not at all, asked by one thread and by two. Read by a
+  second reader, who also ran random rounds of both. Why the Passport's decoder fails at a flush is not known.
+
+## An app that stood still until it was closed (0.1.0.49 to 0.1.0.83; mended in 0.1.0.84; 2026-12-30)
+
+TikTok Lite on the Leap, its first start after an update, no code compiled yet: a swipe, and nothing more, for a minute, until it was closed.
+
+- **What its log had.** From one moment on two threads with 92 and 85 % of a core, thousands of wakes a second between them, 1.9 % for the next, and no word of Java's any more: no frame, no sound, not even
+  of the watch of a main thread that stands. The phone itself did not answer SSH.
+- **Why.** What waits lends its priority to whom it waits for (above: a monitor's holder, who runs a FutureTask, every thread of a pool whose queue it is in), and what is lent had no end, unlike an app's
+  own high priorities. So where the UI thread waits for a task in the queue of a pool, and two threads of that pool look again and again for what a third thread is to bring, both processors are
+  theirs for good: the third never runs, and all four wait. The test app `lending` (core/tests/app/lending) makes just that: five times of five it stood until its watchdog, on a PC it takes 10 ms.
+  Which threads TikTok Lite's were its log does not say, and it did not stand so again in eight starts more.
+- **Now** a watch looks at what is lent, four times a second while there is anything (`lend_watch`, core/src/host/mg_host_posix.c). A priority that a thread has had from others for a second is taken back
+  for 60 ms, 125 after three seconds, and given again. The test's four steps take 1.3 s at the most now. The log says which threads they were: "threads: 2 of them have been waited for by one above them
+  for 1 s: the others come in between now (30 (pool-2-thread-2), ...)". The flag `no-lend-rests`: as before.
+- **What did not do.** A budget of the scheduler's own (SCHED_SPORADIC) for what is lent, as an app's own high priorities have it. It mends the standstill, and TikTok Lite's first frame, 7.2 s after its
+  start on average of eleven, came after 8.0 s with 70 ms of each 100, 8.4 with 900 of 1000, 8.4 with 9 of 10, and its first video 3 to 6 s later: threads with a budget are not taken in turns, and the UI
+  thread waits behind them. With the watch 7.0 s, of four.
+- To catch such a one: `probe/spinwatch.c` beside the app, at a priority above all (`on -p 25`): it says who has had both processors for some seconds, with their stacks; `probe/busyof.c` does it once.
+
 ## A file that seemed to end (0.1.0.82's fault; mended in 0.1.0.83; 2026-12-29)
 
 The next 256 KB of a file read from one end to the other are read by a thread while the reader works on what it has (`core/src/host/mg_file_ahead.h`, for Google's check of the phone, above). A piece is known by its place and size, and one that is shorter than
@@ -1583,6 +1616,57 @@ stood on the stacks before. It runs before the app's threads now.
 - **A page of a file that is mapped and read** may not show what is written to the file later through a descriptor, until `msync` with MS_INVALIDATE: seen on a Classic by Alex Nguyen (pull request 6), whose change has the core do so. `probe/mapview.c`
   asks it of each kind of place an app's files are in; on Linux each shows it at once.
 - **Whether `msync` says ENOMEM of memory that is not there**, as Linux does: megler-w10m's core is to ask it so (`mg_mem_there`). The same probe.
+
+## The storage an app could write and not read (2026-12-30; a Q10's user, 0.1.0.83)
+
+"Error or no permission listing files in this folder" in My Boy!, the paid edition and the free one, though its user had let it have the storage. Its log: "permissions: answered READ_EXTERNAL_STORAGE denied, WRITE_EXTERNAL_STORAGE
+granted". Its manifest asks to write the storage alone, and Android's package parser adds the permission to read to such a one; Megler did not. Now the player hands the framework such a manifest with both in it
+(`core/src/apk/mg_manifest_reads.h`): in the player, since a change of the framework has every app's code compiled anew. Of 275 APKs at hand 65 ask so. Under qemu-arm My Boy! Free shows the user's screen with 0.1.0.83's program and lists
+the storage's folders with this one, on the same framework. The rest of what Android adds (the media permissions, Bluetooth's, the notifications' for apps made for older Androids) comes with the next version's framework.
+
+## Emulators: a console's memory shown at several addresses (2026-12-30; found in the same Q10's logs)
+
+PPSSPP began no game: "mmap(MAP_FIXED) at 527a4000, 16384 bytes, prot 3, flags 0x11, fd 15: an address the layer does not own", "[BOOT] Failed initializing CPU/Memory". DraStic ended as its game screen opened: "guest: exit(-1)", and its Chinese
+edition with no word. Both show the memory of the console they are in shared memory (ashmem) at each of the addresses the console has it at. PPSSPP reserves 256 MB, unmaps them and maps the PSP's memories into that range with MAP_FIXED. DraStic
+maps the DS' memory whole, then unmaps it 16 KB at a time and maps some of it in each place with the address alone, which Linux follows where nothing is mapped, and ends where it is given another. The core placed shared memory wherever it
+liked and made a copy of it at a fixed address.
+
+Now it is put where the app says (`shm_placed` in `core/src/bionic/mg_libc_mem.c`, `mg_section_map_fixed` in the hosts): over a part of another view of shared memory, into a reservation or anonymous memory of the app's, which is cut around it,
+or where nothing is. What is mapped over such pages later comes in their place and not into them, where every other view of the memory would have had it. Not on Windows, whose views begin on 64 KB and in free addresses alone.
+
+The C tests' group `shm_places`. Under qemu-arm DraStic r2.6.0.4a and a DS program of my own: exit(-1) with 0.1.0.83's core, its screens and buttons with this one; PPSSPP 2.0.2 boots a PSP program of my own (there it did with the old core too:
+the range stays the app's on Linux). Both from APKPure.
+
+On a BlackBerry Leap PPSSPP 2.0.2 boots that program and runs it ("[Boot] Booted …", no "does not own"). The C tests of shared memory and mappings pass there (144 checks); a piece of 16 KB unmapped and placed again takes 90 µs.
+
+**DraStic cannot run on BlackBerry 10 so.** Its game screen, its OpenGL and its sound start, and about a second later the process is gone by signal 11, with no word in the log. The core dump: the code its translator makes uses r13 as one register
+more (sp = 0 there), and leaves it to sigaltstack and SA_ONSTACK that a fault's handler has a stack. QNX's signals have no stack of their own (SA_ONSTACK: "not supported yet"), so the kernel has nowhere to put one and ends the process. What
+could do it is another process that attends to the faults of such a thread, as a debugger does (/proc/<pid>/as).
+
+## toString() of another class: Android 9's own fault (2026-12-30; Play Store on the Leap)
+
+Play Store closed 98 seconds after its start, with no network: "access violation executing at pc 50057e40", in five threads. The crash dump, its compiled code and its image taken apart: `bytj.toString()` calls `future.toString()` with
+`invoke-interface` on ListenableFuture, which does not declare it. Java's compilers since 18 write such calls so, and R8 leaves them for newer Androids. ART 9 finds what runs through the class' table of interface methods (43 places). The place of
+toString() is empty in most classes, and an empty place's record is one for all of them: what was found for the first class was given to the next.
+
+Now nothing is kept of java.lang.Object's methods (`object_calls_not_kept` in `core/src/artvm/mg_artvm.c`): a few instructions the player puts before `ClassLinker::AddMethodToConflictTable`, so that libart.so stays and no app is compiled anew.
+The data test app's step `later-objects`: 974 of 16000 calls were another class' without it, none with it.
+
+**What is left for the next version's ART:** a place that a method of another interface's has. `Map.toString()` falls on the place of `Map.containsValue()`, `Runnable.hashCode()` on `AutoCloseable.close()`'s, and there the interpreter and the
+compiled code run that method without looking. Of the 157 such calls in Play Store and the classes they can meet, 25764 pairs of a class and a method have an empty place, 964 one that several share, 3785 one with another's method
+(counted in its DEX files). Google's later Androids make ordinary calls of them in the compiler; so will tools/android9-art/patch-art.py, and that has every app compiled anew.
+
+## The place asked for every second (2026-12-30; found in the same Q10's logs)
+
+Two logs of Play Store on one phone with one version, 0.1.0.83, out of sight: in one the process takes 0.35 to 0.63 of the two processors, minute after minute, in the other 0.00 to 0.03. The first has "location: a fix every 1 s". Google
+Play services' network location, which they start in every app they run in, asks the passive provider: to be told of what is found for others. Megler counted that as a request for a place every second. So the satellites were on for as long as
+such an app was open, and with each place Google Play services asked for the account's activity controls and their trusted time anew: 968 failed operations and 73,000 lines of log in twelve minutes. The same request is in other
+users' logs of Telegram, Google Photos, Facebook Lite, Zalo and Play Store.
+
+Now a passive request has nothing found for it, as on Android; and an app out of sight with none of its services in the foreground has a place found every ten minutes at most, which is Android's "a few times each hour". In the core, `mg_java_location.c`, from the framework's own list of requests: a change of the framework has every app's code compiled anew. The next version's framework does it itself (`megler.LocationService`), and then this goes.
+A place set by hand in Megler's settings was "found" anew at each look, four times a second; it is found as often as it is asked for.
+
+The data app's step `location-for-others`: a passive request alone hears nothing new in three seconds, beside a request for a place a second each of those; out of sight nothing; seen again, each. Not measured on a phone yet.
 
 ## Cold starts (2026-12-29, night): what they are made of
 
