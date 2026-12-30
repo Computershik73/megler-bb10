@@ -27,7 +27,7 @@ typedef struct keytext {
     unsigned last;                               /* the small letter just typed, with nothing since: its capital, if its key stays down */
 } keytext;
 
-#define KX_TWICE 500                             /* ms within which a second touch of Shift is for all letters; after them it takes the first back */
+#define KX_TWICE 500                             /* ms within which a second touch of the row's Shift is for all letters; after them it takes the first back */
 #define KX_LONG 600                              /* a touch of the row's Shift that is as long is for all letters */
 #define KX_ALIVE 2500                            /* Shift is held no longer when nothing was typed with it for so long: its end was not told */
 #define KX_JUST 1500                             /* Shift touched so shortly before a field is there is for the field */
@@ -104,7 +104,11 @@ static void keytext_shift(keytext *k, bool down, bool repeat, bool row, long now
     k->down = true;
     k->used = false;
     k->row = row;
-    k->next = k->next == KX_SMALL ? KX_ONCE : k->next == KX_ONCE && now - k->at <= KX_TWICE ? KX_ALL : KX_SMALL;
+    /* (A key's Shift: one touch for the next letter, a second while that is still due for all of them, a third for none. The row's on the
+       screen: only a second touch within KX_TWICE is for all of them; a later one takes the first back.) */
+    if (k->next == KX_SMALL) k->next = KX_ONCE;
+    else if (k->next == KX_ONCE && (!row || now - k->at <= KX_TWICE)) k->next = KX_ALL;
+    else k->next = KX_SMALL;
     k->at = now;
 }
 

@@ -93,9 +93,10 @@ static void cases(void)
     ON_KEYS("^v you", " You");
     ON_KEYS("^v5you", "5you");
     ON_KEYS("^v<you", "You");
-    /* Twice: all, until it is pressed again. */
+    /* Twice: all, until it is pressed again; however long after the first the second comes. */
     ON_KEYS("^v,^v,hello you^v.you", "HELLO YOUyou");
-    ON_KEYS("^v..^v.hello", "hello");
+    ON_KEYS("^v..^v.hello", "HELLO");
+    ON_KEYS("^v....^v.hello^v.you", "HELLOyou");
     ON_KEYS("^v,^v,^v,hello", "hello");
     ON_KEYS("^v,^v,hi^+tv.you", "HITyou");
     /* A thumb left on the key is no lock; on the row of a Passport it is. */

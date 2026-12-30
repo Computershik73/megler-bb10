@@ -1,8 +1,10 @@
 /*
  * The capsule BlackBerry 10 shows while a keyboard's Shift or Alt is in use: the system's own pictures of it (sys.dialogservice's
- * images/keyboard/shift.png, shift_locked.png and alt_locked.png, as dialogservice draws them for input_service's KeyboardIndicator), in a
- * child window of the player's over the app's. The system shows its own only for an app that types through input_service's input method
- * (an IMF session, as a Cascades app does); a Java app here types through the player (keyboard.c), so the player shows it.
+ * images/keyboard/shift.png, shift_locked.png, alt.png and alt_locked.png, as dialogservice draws them for input_service's KeyboardIndicator),
+ * in the top right corner of the app's picture. The system shows its own only for an app that types through input_service's input method
+ * (an IMF session, as a Cascades app does); a Java app here types through the player (keyboard.c), so the player shows it: the GPU's window
+ * draws it in its own frame (gpu.c), where no other window of the app's can cover it; and where the app is drawn in pixels (the flag
+ * gfx-soft, window.c) it is a child window of the player's over the app's.
  */
 #include "player.h"
 #include "capsule_png.h"
@@ -16,9 +18,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define CAP_W 74
-#define CAP_H 84
-
 static long now_ms(void)
 {
     struct timespec t;
@@ -28,10 +27,12 @@ static long now_ms(void)
 
 static pthread_mutex_t g_cap_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_cap_want;                    /* what keyboard.c asked for (PLAYER_CAPSULE_*), under g_cap_lock */
-static int g_cap_shown;                   /* what the window shows, the main loop's alone */
+static bool g_cap_gpu;                    /* the GPU's window draws it in its own frame: no window of its own, under g_cap_lock */
+static int g_cap_shown;                   /* what is shown, the main loop's alone */
 static bool g_cap_failed;                 /* no window, or no picture: nothing more is tried */
 static screen_window_t g_cap_win;
-static unsigned char g_cap_px[CAP_W * CAP_H * 4];
+static bool g_cap_win_gone;               /* the child window was hidden for the GPU's own frame */
+static unsigned char g_cap_px[PLAYER_CAPSULE_W * PLAYER_CAPSULE_H * 4];
 static int g_cap_decoded = -1;            /* the picture in g_cap_px */
 
 void player_capsule_state(int state)
@@ -46,19 +47,48 @@ void player_capsule_state(int state)
     player_wake();
 }
 
+int player_capsule_want(void)
+{
+    int want;
+    pthread_mutex_lock(&g_cap_lock);
+    want = g_cap_want;
+    pthread_mutex_unlock(&g_cap_lock);
+    return want;
+}
+
+void player_capsule_gpu(void)
+{
+    pthread_mutex_lock(&g_cap_lock);
+    g_cap_gpu = true;
+    pthread_mutex_unlock(&g_cap_lock);
+}
+
 static const struct { const unsigned char *png; int n; } k_pics[] = {
     [PLAYER_CAPSULE_SHIFT] = { cap_shift_png, (int)sizeof(cap_shift_png) },
     [PLAYER_CAPSULE_SHIFT_LOCKED] = { cap_shift_locked_png, (int)sizeof(cap_shift_locked_png) },
-    [PLAYER_CAPSULE_ALT] = { cap_alt_locked_png, (int)sizeof(cap_alt_locked_png) },
+    [PLAYER_CAPSULE_ALT] = { cap_alt_png, (int)sizeof(cap_alt_png) },
+    [PLAYER_CAPSULE_ALT_LOCKED] = { cap_alt_locked_png, (int)sizeof(cap_alt_locked_png) },
 };
+
+const unsigned char *player_capsule_png(int state, int *n)
+{
+    if (state <= PLAYER_CAPSULE_NONE || state >= (int)(sizeof(k_pics) / sizeof(k_pics[0]))) return NULL;
+    if (n) *n = k_pics[state].n;
+    return k_pics[state].png;
+}
+
+static const char *cap_name(int state)
+{
+    return state == PLAYER_CAPSULE_SHIFT ? "shift" : state == PLAYER_CAPSULE_SHIFT_LOCKED ? "shift locked" : state == PLAYER_CAPSULE_ALT ? "alt" : "alt locked";
+}
 
 static bool cap_make(void)
 {
-    int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE, format = SCREEN_FORMAT_RGBA8888, size[2] = { CAP_W, CAP_H }, at[2], z = 20;
+    int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE, format = SCREEN_FORMAT_RGBA8888, size[2] = { PLAYER_CAPSULE_W, PLAYER_CAPSULE_H }, at[2], z = 20;
     int over = SCREEN_TRANSPARENCY_SOURCE_OVER, premultiplied = SCREEN_PRE_MULTIPLIED_ALPHA, untouched = SCREEN_SENSITIVITY_NEVER, hidden = 0;
     char group[64];
     /* (The screen's top right corner: the place the system's own window for it has -- 646, 0 of a Classic's 720x720.) */
-    at[0] = g_player.screen_w > CAP_W ? g_player.screen_w - CAP_W : 0;
+    at[0] = g_player.screen_w > PLAYER_CAPSULE_W ? g_player.screen_w - PLAYER_CAPSULE_W : 0;
     at[1] = 0;
     snprintf(group, sizeof(group), "megler-%d", (int)getpid());
     if (screen_create_window_type(&g_cap_win, g_player.ctx, SCREEN_CHILD_WINDOW) != 0) {
@@ -83,7 +113,7 @@ static bool cap_make(void)
         g_cap_win = NULL;
         return false;
     }
-    player_log("capsule: the window at %d,%d, %dx%d", at[0], at[1], CAP_W, CAP_H);
+    player_log("capsule: the window at %d,%d, %dx%d", at[0], at[1], PLAYER_CAPSULE_W, PLAYER_CAPSULE_H);
     return true;
 }
 
@@ -92,11 +122,11 @@ static bool cap_post(int state)
 {
     screen_buffer_t buf = NULL;
     unsigned char *to = NULL;
-    int stride = 0, rect[4] = { 0, 0, CAP_W, CAP_H }, visible = 1, y;
+    int stride = 0, rect[4] = { 0, 0, PLAYER_CAPSULE_W, PLAYER_CAPSULE_H }, visible = 1, y;
     if (!g_cap_win && !cap_make()) return false;
     if (g_cap_decoded != state) {
         memset(g_cap_px, 0, sizeof(g_cap_px));
-        if (!player_png_decode(k_pics[state].png, (size_t)k_pics[state].n, g_cap_px, CAP_W, CAP_H, CAP_W * 4)) {
+        if (!player_png_decode(k_pics[state].png, (size_t)k_pics[state].n, g_cap_px, PLAYER_CAPSULE_W, PLAYER_CAPSULE_H, PLAYER_CAPSULE_W * 4)) {
             player_log("capsule: the picture of %d was not read", state);
             return false;
         }
@@ -109,7 +139,7 @@ static bool cap_post(int state)
         return false;
     }
     /* (Screen's RGBA8888 is B, G, R, A in memory: the decoder's 0xAARRGGBB, premultiplied, as it is.) */
-    for (y = 0; y < CAP_H; y++) memcpy(to + (size_t)y * (size_t)stride, g_cap_px + (size_t)y * CAP_W * 4, CAP_W * 4);
+    for (y = 0; y < PLAYER_CAPSULE_H; y++) memcpy(to + (size_t)y * (size_t)stride, g_cap_px + (size_t)y * PLAYER_CAPSULE_W * 4, PLAYER_CAPSULE_W * 4);
     if (screen_post_window(g_cap_win, buf, 1, rect, 0) != 0) {
         player_log("capsule: not posted (errno %d)", errno);
         return false;
@@ -121,43 +151,62 @@ static bool cap_post(int state)
 void player_capsule_apply(void)
 {
     int want;
+    bool gpu;
     if (g_cap_failed) return;
     {
-        /* (The flag flags/capsule-test: each capsule shown for two seconds as an app starts, for a look at them and the log.) */
-        static int asked, step = -1;
+        /* (The flag flags/capsule-test: each capsule shown for two seconds, again and again while the flag is there, for a look at them and the log.) */
+        static int on = -1;
         static long began;
-        if (!asked) {
-            struct stat st;
-            asked = 1;
-            if (stat("/accounts/1000/shared/misc/megler/flags/capsule-test", &st) == 0) {
-                step = 0;
+        static int said = -1;
+        struct stat st;
+        const bool there = stat("/accounts/1000/shared/misc/megler/flags/capsule-test", &st) == 0;
+        if (!there) {
+            if (on == 1) {
+                on = 0;
+                said = -1;
+                player_capsule_state(PLAYER_CAPSULE_NONE);
+            }
+        } else {
+            static const int states[5] = { PLAYER_CAPSULE_SHIFT, PLAYER_CAPSULE_SHIFT_LOCKED, PLAYER_CAPSULE_ALT, PLAYER_CAPSULE_ALT_LOCKED, PLAYER_CAPSULE_NONE };
+            int i;
+            if (on != 1) {
+                on = 1;
                 began = now_ms();
+                said = -1;
             }
-        }
-        if (step >= 0) {
-            static const int states[4] = { PLAYER_CAPSULE_SHIFT, PLAYER_CAPSULE_SHIFT_LOCKED, PLAYER_CAPSULE_ALT, PLAYER_CAPSULE_NONE };
-            static int said = -1;
-            const int i = (int)((now_ms() - began) / 2000);
-            if (i >= 4) {
-                step = -1;
-            } else {
-                if (i != said) {
-                    said = i;
-                    player_log("capsule: the flag capsule-test shows %d", states[i]);
-                }
-                player_capsule_state(states[i]);
+            i = (int)((now_ms() - began) / 2000) % 5;
+            if (i != said) {
+                said = i;
+                player_log("capsule: the flag capsule-test shows %d", states[i]);
             }
+            player_capsule_state(states[i]);
         }
     }
     pthread_mutex_lock(&g_cap_lock);
     want = g_cap_want;
+    gpu = g_cap_gpu;
     pthread_mutex_unlock(&g_cap_lock);
+    if (gpu && g_cap_win && !g_cap_win_gone) {
+        /* (The GPU's window draws it in its own frame now: the window made before that goes.) */
+        int hidden = 0;
+        screen_set_window_property_iv(g_cap_win, SCREEN_PROPERTY_VISIBLE, &hidden);
+        g_cap_win_gone = true;
+    }
     if (want == g_cap_shown) return;
+    if (gpu) {
+        /* (Drawn in the GPU's own picture, gpu.c: the app is asked for the frame that shows it now.) */
+        if (want == PLAYER_CAPSULE_NONE) player_log("capsule: hidden");
+        else player_log("capsule: %s shown", cap_name(want));
+        g_cap_shown = want;
+        megler_redraw();
+        return;
+    }
     if (want == PLAYER_CAPSULE_NONE) {
         if (g_cap_win) {
             int hidden = 0;
             screen_set_window_property_iv(g_cap_win, SCREEN_PROPERTY_VISIBLE, &hidden);
         }
+        player_log("capsule: hidden");
         g_cap_shown = PLAYER_CAPSULE_NONE;
         return;
     }
@@ -165,5 +214,6 @@ void player_capsule_apply(void)
         g_cap_failed = true;
         return;
     }
+    player_log("capsule: %s shown", cap_name(want));
     g_cap_shown = want;
 }

@@ -1795,9 +1795,40 @@ The Shift and Alt presses themselves are the user's to see; the log lines to loo
 
 What changed between the builds on the phone before and after 2026-12-29 07:51 CST, and what did not: the fork merged upstream 0.1.0.82
 (`04de20eca`, merge `cc9b160fc`), whose keyboard.c rewrite is the only change to key handling since 0.1.0.78 (`b0ab8e0c6`; the fork's own
-commits between them touched no keyboard file). The old code committed the character the keypad driver sent, as it came: holding Shift
-worked (the driver sends the shifted character), a Shift tap did nothing, Alt+key typed the key's plain letter (the driver sends the base
-letter with Alt in the modifiers; the input method does the other character for stock apps), Sym did nothing, and no capsule was ever drawn
-(no Megler version has ever been an IMF client: `libinput_client`/`ictrl_` appear nowhere in the tree's code, only in these notes). 0.1.0.82
-added Shift touched once for the next letter, twice for all of them, and Caps Lock, and made a letter's key held give its capital once
-instead of repeating the letter (BlackBerry 10's own long press); Alt, Sym and the capsule were untouched because they were never there.
+commits between them touched no keyboard file). The old code committed the character the keypad driver sent, as it came (0.1.0.49 through
+0.1.0.78 alike): the Classic's keypad driver already translates Shift and Alt through its keymap layers (Shift+W arrives as `W`, Alt+W as
+sym `1` with cap `W`; a Shift tap leaves the next key small with no modifiers), so in a text field Shift and Alt came out as the driver sent
+them; with no field focused the old code sent Android the key by its cap with the event's modifiers as meta, which is why Alt+W went as
+`W` there. Sym did nothing, and no capsule was ever drawn (no Megler version has ever been an IMF client: `libinput_client`/`ictrl_` appear
+nowhere in the tree's code, only in these notes). 0.1.0.82 added Shift touched once for the next letter, twice for all of them, and Caps
+Lock, and made a letter's key held give its capital once instead of repeating the letter (BlackBerry 10's own long press); its keytext took
+the small letter the driver sends and made the capital itself, which hid the driver's Alt translation until the player sent Alt's character
+itself. Alt, Sym and the capsule were untouched because they were never there.
+
+## The capsule in the app's own frame, Alt's character and Shift's second tap (2026-12-29, kb76-kb78, on a Classic)
+
+- Alt: the Classic's keypad driver sends Alt+W as sym `1` (its keymap's alt layer) with cap still `W`; `keyboard.c`'s old Alt path looked
+  the key up by its base letter and sent Android `KEYCODE_W`. `alt_char(sym)` (`keyboard.c`) now takes the driver's character when it is
+  printable (`sym` itself) or falls back to `keytext.h`'s `kx_alt` table for a keyboard that sends the base letter; in a text field it is
+  committed, with no field it goes to Android as that character's key without Alt's meta (hwtest: Alt+C -> key 16, `KEYCODE_9`; log
+  `keys: a key came with Alt, and goes as Android's key 16 of its other character`).
+- The capsule: the child window `capsule.c` made (z 20 over the GPU window at 10, at 646,0, 74x84) was created and posted with no Screen
+  error, but the user never saw it on the Classic. It is now drawn in the GPU window's own frame: `gpu.c`'s `capsule_draw` draws the
+  state's picture (`player_capsule_png`, decoded by `png.c`, uploaded as a texture) as a quad at the picture's top right after the app's
+  present quad and the presenters, so nothing of the app's can cover it; `capsule.c` only tracks the state and asks the app for a frame
+  (`megler_redraw`) when it changes. Where the app is drawn in pixels (`gfx-soft`, window.c) the child window is still the fallback, and it
+  is hidden as soon as the GPU window takes over. The size is scaled by the window buffer's width over the screen's upright width (renderCap,
+  rotation). The capsule-test flag `flags/capsule-test` is now read on every pass of the main loop (it cycles shift, shift_locked, alt,
+  alt_locked, none every 2 s while the flag exists) and logs `capsule: shift shown`, `capsule: shift locked shown`, `capsule: alt shown`,
+  `capsule: alt locked shown`, `capsule: hidden`.
+- Shift: a second press of the key while the first touch is still due (one-shot) now locks Shift for all letters however long after the first
+  (the 500 ms `KX_TWICE` window is the Passport's on-screen row's only); a third press turns it off (`keytext.h`, `tools/keytext-test.c`
+  updated: `2090 tried, 0 bad`). In the 19:22 hwtest log on 976e the user's slower double-tap (660 ms apart) cancelled Shift instead of
+  locking it; a 230 ms double-tap locked (`capsule: shift locked shown`).
+- Verified on 976e (Classic) with kb78 (`a94bb658...`): hwtest launched fresh, `flags/capsule-test` written after the app's first frame
+  (`gpu: the window drawn on the GPU, 720x720` at 1129 ms): no child window was made (`capsule: the window at 646,0` absent), the four
+  states logged at 7870, 10053, 11892, 14057 ms, hidden at 15906, and the player's own frame shots (`<data>/flags/shot` -> `<data>/shots/
+  shot-001..009.bmp`) show the capsule in the top-right 74x84 corner in each state (shift: blue arrow on the dark square; shift_locked:
+  white arrow on blue; alt: ALT on the dark square; alt_locked: ALT on blue; none: the app's background) -- the pixels came out of the
+  window's own frame buffer, so it is what the window shows on screen. The capsule-test and shot flags were removed afterwards; kb78 is
+  deployed to the six app dirs on 976e and the 14 on c1a2.

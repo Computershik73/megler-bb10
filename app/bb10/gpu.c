@@ -45,6 +45,7 @@
  * programs, by a thread at the app's start (player_gpu_ahead), and taken up at the first present.
  */
 #include "player.h"
+#include "png.h"
 #include "raster.h"
 #include "smooth.h"
 #include "video.h"
@@ -271,6 +272,7 @@ static bool g_shared;                        /* the window's context shares with
 /* Programs: a colour; a bitmap (the paint's alpha); a tinted bitmap; a glyph; a round shape; the window's present. */
 static GLuint g_prog_color, g_prog_tex, g_prog_tex_bgra, g_prog_pattern, g_prog_pattern_tint, g_prog_tint, g_prog_mask, g_prog_round, g_prog_ring, g_prog_present, g_prog_radial, g_prog_matrix, g_prog_filter;
 static GLuint g_prog_video, g_prog_present_holes;   /* 0: the driver has no such texture, and videos are bitmaps */
+static GLuint g_prog_capsule;                        /* the keyboard's capsule over the picture (capsule.c) */
 #define PATCHES 16
 static GLuint g_patch[PATCHES];              /* what base drew, uploaded: a ring, each upload a new texture of its size */
 static int g_patch_at;
@@ -619,6 +621,11 @@ static const char *k_fs_present_holes =
     "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex;\n"
     "void main() { gl_FragColor = texture2D(u_tex, v_uv).bgra; }\n";
 
+/* The keyboard's capsule (capsule.c): B, G, R, A in memory, premultiplied, over the picture. */
+static const char *k_fs_capsule =
+    "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex;\n"
+    "void main() { vec4 c = texture2D(u_tex, v_uv); gl_FragColor = vec4(c.b, c.g, c.r, c.a); }\n";
+
 /* A decoder's picture (NV12, unit 2) by the paint's alpha. The sampler takes its colours for BT.601's, always, as the display does: so they are (video.h). */
 static const char *k_fs_video =
     "#extension GL_OES_EGL_image_external : require\n"
@@ -722,6 +729,7 @@ static bool programs_make(void)
     g_prog_radial = program(k_fs_radial, true);
     g_prog_matrix = program(k_fs_matrix, true);
     g_prog_filter = program(k_fs_filter, true);
+    g_prog_capsule = program(k_fs_capsule, false);
     p_glEGLImageTargetTexture2DOES = (void (*)(GLenum, GLeglImageOES))player_egl_resolve("glEGLImageTargetTexture2DOES");
     if (p_glEGLImageTargetTexture2DOES && (g_prog_present_holes = program(k_fs_present_holes, false))) g_prog_video = program(k_fs_video, true);
     return g_prog_color && g_prog_tex && g_prog_tex_bgra && g_prog_pattern && g_prog_pattern_tint && g_prog_tint && g_prog_mask && g_prog_round && g_prog_ring && g_prog_present && g_prog_radial && g_prog_matrix && g_prog_filter;
@@ -4710,6 +4718,61 @@ static bool soft_wanted(void)
 
 static bool g_covers;                        /* the child window's next frame is the first over the app's window */
 
+/* The keyboard's capsule (capsule.c) at the picture's top right corner, in the window's own frame: no other window of the app's can cover it. */
+static void capsule_draw(void)
+{
+    static GLuint tex;
+    static int tex_state = -1;
+    static bool failed;
+    static unsigned char px[PLAYER_CAPSULE_W * PLAYER_CAPSULE_H * 4];
+    int state = player_capsule_want(), n = 0, whole[4] = { 0, 0, g_cw, g_ch };
+    const unsigned char *png;
+    float s, l, t, r, b, pos[8], uv[8] = { 0, 0, 1, 0, 0, 1, 1, 1 }, col[4] = { 1, 1, 1, 1 };
+    if (state <= PLAYER_CAPSULE_NONE || failed || !g_prog_capsule) return;
+    if (tex_state != state) {
+        png = player_capsule_png(state, &n);
+        memset(px, 0, sizeof(px));
+        if (!png || !player_png_decode(png, (size_t)n, px, PLAYER_CAPSULE_W, PLAYER_CAPSULE_H, PLAYER_CAPSULE_W * 4)) {
+            player_log("gpu: the capsule's picture of %d was not read", state);
+            failed = true;
+            return;
+        }
+        if (!tex) {
+            p_glGenTextures(1, &tex);
+            st_tex(tex);
+            p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        } else st_tex(tex);
+        p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, PLAYER_CAPSULE_W, PLAYER_CAPSULE_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        tex_state = state;
+    }
+    /* (The picture is the app's surface, turned with it: the capsule is as many pixels of it as the screen's own upright width gives it.) */
+    {
+        const int upright = (g_player.angle == 90 || g_player.angle == 270) ? g_player.screen_h : g_player.screen_w;
+        s = upright > 0 ? (float)g_cw / (float)upright : 1.0f;
+    }
+    l = (float)g_cw - (float)PLAYER_CAPSULE_W * s;
+    t = 0.0f;
+    r = (float)g_cw;
+    b = (float)PLAYER_CAPSULE_H * s;
+    pos[0] = 2.0f * l / (float)g_cw - 1.0f, pos[1] = 1.0f - 2.0f * t / (float)g_ch;
+    pos[2] = 2.0f * r / (float)g_cw - 1.0f, pos[3] = pos[1];
+    pos[4] = pos[0], pos[5] = 1.0f - 2.0f * b / (float)g_ch;
+    pos[6] = pos[2], pos[7] = pos[5];
+    st_fbo(0, g_cw, g_ch);
+    st_round(NULL);
+    st_box(whole);
+    st_stencil(0);
+    st_blend(1);
+    st_prog(g_prog_capsule);
+    st_tex(tex);
+    direct_attribs(pos, uv, col, K_BITMAP);
+    p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    g_said.draws++;
+}
+
 /* The window's picture shown: the canvas moved to the GPU at its first present (unless gfx-soft), then drawn into the child window. */
 static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int width, int height)
 {
@@ -4727,6 +4790,7 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
             if ((g_ctx != EGL_NO_CONTEXT ? window_fit(c->w, c->h) : window_make(c->w, c->h)) && current() && to_gpu(c)) {
                 g_window = c;
                 g_covers = true;
+                player_capsule_gpu();
             } else {
                 player_log("gpu: the window stays drawn by base");
                 g_failed = true;
@@ -4786,6 +4850,7 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
             st_box(in);
             p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
+        capsule_draw();
         if (g_timing) {
             long long f0 = now_us();
             p_glFinish();
