@@ -2047,3 +2047,14 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   unable to start application/viewer (47)`), so the library's first start (root unpack, kb82 into the apps) waits for the user
   to unlock it. Do not install the small no-root 0.1.0.86 BAR on a phone whose root is not yet 0.1.0.85's: it has no
   android-root.tar/android-large to unpack.
+
+- Doing the library's first-start steps on a locked phone from ssh: BB10's pathtrust refuses to execute anything under `/apps` or
+  from the shared folder as root (`Operation not permitted`), but `on -u devuser` runs a copy of the player from
+  `$M/bin/` (`on -u devuser $M/bin/player-085 --tool root-update $M/bin/android-root.tar /apps/megler.library.../native/android-large
+  /apps/megler.library.../native/android-large.txt $M/android`, then the stamp; `--tool players-put`). On c1a2 that brought the
+  root to 0.1.0.85 (`713 of 725 files are others: a new one is made`, `.megler-stamp` e9919d1b) and kb82 into all 17 apps
+  (`the players of 17 apps are this Megler's`), and the small no-root 0.1.0.86 library BAR was then installed as root through
+  the installer job file (version.txt 0.1.0.86). The library itself still has to be started once with the phone unlocked for its
+  after-update pass (`megler.afterUpdate.done`): `megler-player --tool swipe`/`tap` cannot inject touches from ssh
+  (`touch: no input provider context (errno 1)`: the input-provider ability belongs to an app navigator starts), so the library
+  is launched by sending `msg::launchApp` to `/pps/system/navigator/control` in a loop until the phone is unlocked.
