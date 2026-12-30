@@ -2019,3 +2019,14 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   (the typed character itself, up to ten times) and `keys: a key came with Alt, and goes as Android's key %d ...` (the key code,
   which names the character). They now say only `keys: Alt typed its other character (the key's modifiers 0x%x)` and `keys: a key
   came with Alt, and goes as Android's key of its other character`; `shift_said`'s lines never had a letter in them.
+
+## Upstream merged PR #6; notes on comparing WebView 128 and 140 (2026-12-30)
+
+- Upstream merged the fork's PR (keyboard Alt/Shift, BlackBerry 10's own name, the radio fix, the capsule's pictures from the
+  phone and no key characters in the log).
+- Upstream's note on the memory comparison: `java: memory: the process ... MB` is useless on BlackBerry 10 (about 10 MB for
+  every app; it is to be fixed upstream). What the phone really counts is what a process has reserved: for the same page open
+  for a minute, the line `anon_rsv` of `/proc/<pid of the app>/vmstat` as root, once with each WebView (hex, in 4 KB pages).
+  Upstream ran both through the WebView tests on a PC: by their files the two take the same memory.
+- WebView 140 differs on pages drawn by the processor (a Passport): check boxes and some labels are squeezed, because 140 no
+  longer lets `HitTestOpaqueness` be turned off (128 did). Pages drawn by the GPU are fine.
