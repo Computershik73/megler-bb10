@@ -134,6 +134,12 @@ static void cases(void)
     ON_SCREEN("+h#ello", "HEllo");
     ON_SCREEN("~hello", "hhhhhhello");
     ON_SCREEN("^v,hello", "hello");
+    /* A Classic's Alt: each key's other character, as the phone's own keymap (num_punc.xml) has them. */
+    IS(kx_alt('q') == '#' && kx_alt('w') == '1' && kx_alt('e') == '2' && kx_alt('r') == '3' && kx_alt('t') == '(' && kx_alt('y') == ')');
+    IS(kx_alt('u') == '_' && kx_alt('i') == '-' && kx_alt('o') == '+' && kx_alt('p') == '@' && kx_alt('a') == '*' && kx_alt('s') == '4');
+    IS(kx_alt('d') == '5' && kx_alt('f') == '6' && kx_alt('g') == '/' && kx_alt('h') == ':' && kx_alt('j') == ';' && kx_alt('k') == '\'' && kx_alt('l') == '"');
+    IS(kx_alt('z') == '7' && kx_alt('x') == '8' && kx_alt('c') == '9' && kx_alt('v') == '?' && kx_alt('b') == '!' && kx_alt('n') == ',' && kx_alt('m') == '.');
+    IS(kx_alt('0') == '0' && kx_alt('$') == '$' && kx_alt('W') == '1' && kx_alt(' ') == 0 && kx_alt('1') == 0);
 }
 
 static void held(void)

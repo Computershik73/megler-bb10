@@ -1741,3 +1741,54 @@ Fixed on 976e with `chown apps:dev0 /apps/megler.library.testDev_ler_library49e6
 ## The Alt/Shift capsule: not the player's window z-orders (2026-12-29)
 
 A test player (kb43, not committed) read `flags/gfx-zorder` (`<shell z> <presenter base z>`, default `10 2`) and ran Brochure on 976e with the old layering, shell 2 and presenters from 1 (`gpu: zorder from the flag: shell 2, presenters from 1` in the log). The user pressed Alt and Shift in Brochure's field: the capsule that BB10 draws in the top right corner still did not appear, so the shell window's zorder (2 or 10) is not what hides it. The flag and the test build were removed; Brochure is back on kb36. BB10 draws that capsule itself (the keyboard's toast, `sys.keyboard`'s Lua `view/keyboardtoast.lua`, positioned from the screen's right edge), and a full-screen app's window can cover it; the search goes on with a native app.
+
+## The Shift/Alt capsule, and what the phone's keys type with Alt (2026-12-29, on a Classic)
+
+The capsule the user sees in stock apps (and not in Megler's) is `input_service`'s, not `sys.keyboard`'s: `libinput_method.so`'s
+`bb::textinput::InputStateIndicator` (log tag `imf_event_processor InputStateIndicator.cpp:146: showing mod Normal/NumLock`,
+`InputStateIndicator.cpp:311: imf_InputStateListener: screen mods changed 0x...`) sends to `/pps/services/dialog/system-control`
+
+```
+msg::show id::ind-4 dat:json:{"className":"KeyboardIndicator","desc_obj":{"state":"alt_locked"}}
+```
+
+and `sys.dialogservice` makes a window of 74x84 at (646, 0) -- the top right corner of a 720x720 Classic (slog 17:27:40.907:
+`WindowControl::Scene: pos = [646, 0] size = [74, 84]`) -- with `asset:///images/keyboard/<state>.png`: `shift.png`, `shift_locked.png`,
+`alt_locked.png` (and `alt.png`). The pictures are 74x84 with a 40x40 rounded square (black 80 % alpha for shift/alt, blue `#0092CC` 80 %
+for the locked ones) and a shadow. Alt held was state `alt_locked`; the capsule was cancelled 125 ms after Alt was let go.
+
+It is shown only while `input_service` has an IMF input session (a Cascades app's text field): at 17:27:40.857 TextMeow's field had the
+VKB up and `showing mod NumLock` -> `Output to dialog: msg::show` came 1 ms later. In Megler's apps `input_service` logs
+`screen mods changed 0x1` (Shift) and `0x4` (Alt) but never `showing mod`: the player is a plain Screen app, not an IMF client, so it gets
+the phone's raw keys and translates them itself (`keytext.h`, `keyboard.c`). The earlier note that `sys.keyboard`'s Lua
+`view/keyboardtoast.lua` draws it was wrong; that Lua draws the touch keyboard's own toasts.
+
+What the player does now:
+
+- `app/bb10/capsule.c` (new): a 74x84 child window in the app's window group (`megler-<pid>`), RGBA8888 premultiplied, alpha-blended
+  (`SCREEN_TRANSPARENCY_SOURCE_OVER`), z 20 (over the GPU window at 10), at the screen's top right, taking no touches; its pixels are the
+  system's own four pictures, embedded (`app/bb10/capsule_png.h`) and decoded by `png.c`. The main loop shows it
+  (`player_capsule_apply`, beside `player_keyboard_apply`) when `keyboard.c` asks (`player_capsule_state`): Alt held or locked
+  (`alt_locked.png`), Caps Lock or Shift touched twice (`shift_locked.png`), Shift held or touched once for the next letter (`shift.png`);
+  hidden when Alt is let go, the letter comes, Shift is touched off, or the field goes (`k_hide`). `keytext.h`'s Shift was already right:
+  the 17:28 Brochure log has the user's Shift tap at 12583 ms, its release at 12771, and the letter at 22054 ms typed as its capital
+  (`keys: a small letter came after Shift, and is typed as its capital`).
+- Alt: `keytext_typed` never looked at Alt, so Alt+key typed the plain letter. The Classic's/Q10's other characters are BlackBerry 10's own
+  keymap for the physical keyboard, the IMF's data `keymaps/common/num_punc.xml`: q `#`, w `1`, e `2`, r `3`, t `(`, y `)`, u `_`, i `-`,
+  o `+`, p `@`, a `*`, s `4`, d `5`, f `6`, g `/`, h `:`, j `;`, k `'`, l `"`, z `7`, x `8`, c `9`, v `?`, b `!`, n `,`, m `.`, 0 `0`,
+  $ `$`. `keytext.h` has them (`kx_alt`); with a text field focused `keyboard.c` commits that character (Alt+Backspace stays Backspace, as
+  in the keymap), and where no field has the focus the key goes to Android as the key of that character without Alt's meta
+  (`player_android_key`, `player_input_android_key`), so hwtest shows `1` for Alt+W.
+- Shift touched once for the next letter, where no field has the focus (hwtest and Android apps that read key events): the letter's key
+  event goes to Android with Shift's meta (0x41) added (`player_input_key_meta`), once, and the capsule shows it meanwhile.
+- Still not the player's: Sym (`0xF0D3`). On a Classic the Sym key opens the touch keyboard's symbol layout, which `sys.keyboard` shows
+  only for the system: on a phone with a physical keyboard it ignores an app's show request (`Ignoring app requested show: keyboardHidden`
+  in `/base/usr/hmi/sys.keyboard/native/keyboard`, seen in slog at 17:28:20.643). An app gets it, and the system's own capsule and key
+  translation, by being an IMF client (`libinput_client.so` / `libimfclient.so`); the player is not one. Noted for later.
+
+Verified on 976e (Classic) with kb75 (`4bcf8ad2...`), deployed to Brochure, the library, TextNow, hwtest and the settings app on 976e (one hardlinked inode) and to the 12 shared apps, Brochure and wvbench on c1a2: `keytext-test` passes with the Alt table (`2089 tried, 0 bad`); Brochure started with the flag
+`flags/capsule-test` (each capsule shown for two seconds, then removed again) logs `capsule: the window at 646,0, 74x84`, then the four states
+at 506, 2684, 4688 and 6693 ms with no error from Screen or the player, and the app's frames went on (`gpu: the window drawn on the GPU, 720x720` at 1780 ms).
+The Shift and Alt presses themselves are the user's to see; the log lines to look for are `capsule: the flag` only with the flag, and with the keys
+`keys: Shift is pressed`/`Shift is let go of`, `keys: a key came with Alt, and types its other character` (in a field) or
+`input: the key 0x...` for the keys that are no text.

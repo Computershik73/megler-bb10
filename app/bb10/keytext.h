@@ -68,6 +68,23 @@ static unsigned kx_small(const keytext *k, unsigned c)
     return c;
 }
 
+/*
+ * The other character of a key of the phone's own with Alt: a Classic's and a Q10's keyboard, as BlackBerry 10's keymap for it has them
+ * (the IMF's data, keymaps/common/num_punc.xml: the numbers and symbols on the keys' legends). 0: the key has none.
+ */
+static unsigned kx_alt(unsigned c)
+{
+    if (c >= 'A' && c <= 'Z') c += 32;
+    switch (c) {
+    case 'q': return '#'; case 'w': return '1'; case 'e': return '2'; case 'r': return '3'; case 't': return '('; case 'y': return ')';
+    case 'u': return '_'; case 'i': return '-'; case 'o': return '+'; case 'p': return '@'; case 'a': return '*'; case 's': return '4';
+    case 'd': return '5'; case 'f': return '6'; case 'g': return '/'; case 'h': return ':'; case 'j': return ';'; case 'k': return '\''; case 'l': return '"';
+    case 'z': return '7'; case 'x': return '8'; case 'c': return '9'; case 'v': return '?'; case 'b': return '!'; case 'n': return ','; case 'm': return '.';
+    case '0': return '0'; case '$': return '$';
+    }
+    return 0;
+}
+
 /* Shift itself, pressed (again and again while it is held: `repeat`) or let go of; `row`: it is no key but the row's on the screen. */
 static void keytext_shift(keytext *k, bool down, bool repeat, bool row, long now)
 {
