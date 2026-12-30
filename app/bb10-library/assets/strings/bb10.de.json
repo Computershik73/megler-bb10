@@ -7,7 +7,7 @@
  "bb10.home.footer": "Eine eigenständige App auf dem Startbildschirm: Megler und dieses APK in einem BAR mit Namen und Symbol der App, hier erstellt und vom Installationsprogramm von BlackBerry als root installiert. Sie öffnet sich sofort, in einem eigenen Prozess mit eigenem Speicher und eigenen privaten Dateien; ihr /sdcard teilt sie mit den anderen Apps.",
  "bb10.installing": "{name} wird installiert…",
  "bb10.androidRoot": "Die Dateien von Android werden vorbereitet…",
- "bb10.findDownloads": "In Downloads suchen",
+ "bb10.findDownloads": "Downloads",
  "bb10.findDownloads.none": "Kein APK, .apks, .xapk oder .apkm in Downloads, Dokumenten oder auf der Speicherkarte.",
  "bb10.refresh": "Aktualisieren",
  "bb10.settings": "Einstellungen",
