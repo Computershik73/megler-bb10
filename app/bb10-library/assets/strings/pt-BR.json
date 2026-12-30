@@ -352,7 +352,7 @@
   "app.clearData.failed": "Não foi possível limpar os dados",
   "app.clear.notWritten": "O Megler não conseguiu gravar o pedido no armazenamento dele.",
   "app.restore.section": "Restaurar dados do app de um ZIP",
-  "app.restore.description": "Restaura os dados de um app a partir de um arquivo .zip com as pastas dentro dele, como o Windows ou o Android as criam. Os dados internos são o que o Android guarda em particular para o app em /data/data/{package} (shared_prefs, databases, files); eles entram quando o app for iniciado da próxima vez. Os dados externos são o que o app guarda no armazenamento compartilhado: Android/obb/{package} (os arquivos .obb) e Android/data/{package}.",
+  "app.restore.description": "Restaurar os dados de {app} a partir de um arquivo .zip.\nDados internos: /data/data/{package} (shared_prefs, databases, files); eles entram quando o app for iniciado da próxima vez. É necessário root para acessar isso no Android.\nDados externos: Android/obb/{package} (os arquivos .obb) e Android/data/{package}. Ficam no armazenamento interno ou no cartão microSD (se houver).",
   "app.restore": "Restaurar dados do app",
   "app.restore.title": "Restaurar os dados de {app}?",
   "app.restore.message": "Escolha um arquivo ZIP com os dados do app. Os arquivos particulares (data/data/{package}/ ou data/user/0/{package}/) são guardados até o app ser iniciado da próxima vez e então colocados na pasta particular do app; os arquivos .obb vão para Android/obb/{package} e o resto para Android/data/{package}/files. Arquivos que já estão lá são substituídos. Se o app estiver aberto agora, feche-o antes.",

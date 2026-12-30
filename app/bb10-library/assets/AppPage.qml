@@ -246,7 +246,7 @@ Page {
             }
             Label {
                 multiline: true
-                text: megler.tf("app.restore.description", { "package": pkg })
+                text: megler.tf("app.restore.description", { "app": a.label, "package": pkg })
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
             // The app's own data from a ZIP (the W10M shell's installDataZip): its private files under data/data (kept
