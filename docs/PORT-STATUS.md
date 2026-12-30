@@ -1832,3 +1832,15 @@ itself. Alt, Sym and the capsule were untouched because they were never there.
   white arrow on blue; alt: ALT on the dark square; alt_locked: ALT on blue; none: the app's background) -- the pixels came out of the
   window's own frame buffer, so it is what the window shows on screen. The capsule-test and shot flags were removed afterwards; kb78 is
   deployed to the six app dirs on 976e and the 14 on c1a2.
+
+## Alt touched once, twice, three times (2026-12-29, kb79, on a Classic)
+
+Alt held already typed the key's other character (`alt_char`), but the Classic's keypad driver keeps no sticky Alt across a release: an Alt
+tap came with `modifiers 0x4` on the press and `0x0` on the release and nothing on the next key. `keyboard.c` now remembers Alt itself, as
+`keytext.h` remembers Shift: touched once, the next key is its other character (capsule `alt` until that key, then hidden); touched a second
+time before that key, all following keys are until Alt is touched again (capsule `alt_locked`); a third touch is off. With no field the key
+goes to Android as that character's key and its release matches it (`alt_sym`/`alt_key`); the driver's own Alt lock (`KEYMOD_ALT_LOCK` /
+`KEYMOD_NUM_LOCK`) still shows `alt_locked`. `tools/test-keyboard.c`'s `classic` suite covers held Alt, the tap, the lock and the off
+(`13 checks, 0 failed`; the whole harness passes). The 19:56 Brochure log on 976e shows the user's Alt holds and taps
+(`capsule: alt shown`/`hidden`, `keys: a key came with Alt, and types its other character` at 351696 ms). kb79 (`d5f9c0d9...`) is deployed
+to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1a2.

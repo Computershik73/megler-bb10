@@ -48,6 +48,8 @@ void player_log(const char *fmt, ...)
 }
 
 void player_wake(void) { }
+static int g_capsule;
+void player_capsule_state(int state) { g_capsule = state; }
 bool player_nowplaying_has(void) { return false; }
 void megler_input_device(int id, int kind, bool there, const char *name, int vendor, int product) { (void)id; (void)kind; (void)there; (void)name; (void)vendor; (void)product; }
 
@@ -111,6 +113,8 @@ static void hold(int sym, int mods)
 }
 /* The row's Shift on the screen, as it may be told: without a scan code. */
 static void row_shift(int ms) { g_ms += 60; key(KEYCODE_LEFT_SHIFT, 0xC1, 0); g_ms += ms; key(KEYCODE_LEFT_SHIFT, 0xC0, 0); }
+/* A Classic's Alt, touched once and let go of (its release comes with no modifier). */
+static void alt_tap(void) { g_ms += 60; key(KEYCODE_LEFT_ALT, OWN | KEY_DOWN, KEYMOD_ALT); g_ms += 60; key(KEYCODE_LEFT_ALT, OWN, 0); }
 
 static megler_keyboard_host H;
 static void field(int kind, int flags) { g_ms += 5000; H.hide(NULL); H.show(NULL, kind, flags, MEGLER_ENTER_DONE); g_text[0] = g_got[0] = 0; g_backspaces = 0; }
@@ -168,6 +172,21 @@ static void classic(void)
     /* With no field to type in they are keys, Shift with them. */
     g_ms += 5000; H.hide(NULL); g_text[0] = g_got[0] = 0; key(KEYCODE_LEFT_SHIFT, OWN | KEY_DOWN, 1); press('w', KEYMOD_SHIFT); key(KEYCODE_LEFT_SHIFT, OWN, 0); press('w', KEYMOD_SHIFT_LOCK); IS("");
     CHECK(!strcmp(g_got, "+59/41 +51/41 -51/41 -59/0 +51/41 -51/41 "));
+    /* Alt: held, the key's other character, small or already the driver's; touched once, the next key's; touched again, off. */
+    field(MEGLER_KEYBOARD_TEXT, 0);
+    key(KEYCODE_LEFT_ALT, OWN | KEY_DOWN, KEYMOD_ALT); press('w', KEYMOD_ALT); press('1', KEYMOD_ALT); key(KEYCODE_LEFT_ALT, OWN, 0);
+    alt_tap(); CHECK(g_capsule == PLAYER_CAPSULE_ALT); press('e', 0); CHECK(g_capsule == PLAYER_CAPSULE_NONE);
+    alt_tap(); press('2', 0);
+    alt_tap(); alt_tap(); CHECK(g_capsule == PLAYER_CAPSULE_ALT_LOCKED); press('q', 0); press('w', 0); CHECK(g_capsule == PLAYER_CAPSULE_ALT_LOCKED);
+    alt_tap(); CHECK(g_capsule == PLAYER_CAPSULE_NONE); press('z', 0);
+    IS("1122#1z");
+    /* With no field: Alt's character as Android's key of it, once, pressed and let go of; touched twice, all of them. */
+    g_ms += 5000; H.hide(NULL); g_text[0] = g_got[0] = 0;
+    key(KEYCODE_LEFT_ALT, OWN | KEY_DOWN, KEYMOD_ALT); press('w', KEYMOD_ALT); key(KEYCODE_LEFT_ALT, OWN, 0);
+    alt_tap(); press('w', 0);
+    alt_tap(); alt_tap(); press('e', 0); press('w', 0);
+    alt_tap(); press('z', 0);
+    CHECK(!strcmp(g_got, "+57/12 +8/0 -8/0 -57/0 +57/12 -57/0 +8/0 -8/0 +57/12 -57/0 +57/12 -57/0 +9/0 -9/0 +8/0 -8/0 +57/12 -57/0 +54/0 -54/0 "));
 }
 
 /* A phone without keys: the keyboard on its screen, and a Bluetooth one. */
