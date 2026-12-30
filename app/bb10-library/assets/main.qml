@@ -139,7 +139,7 @@ NavigationPane {
                             description: ListItemData.state
                             // (Its number alone: "55.0.19-34 [0] [PR] 1042324153" left "Google Play Stor" of the name. The app's page has it whole.)
                             status: ("" + ListItemData.version).split(" ")[0]
-                            imageSource: ListItemData.icon
+                            imageSource: ListItemData.icon || "asset:///images/android.png"
                         }
                     }
                 ]
