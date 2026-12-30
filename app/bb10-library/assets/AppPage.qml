@@ -26,18 +26,18 @@ Page {
     }
     actions: [
         ActionItem {
-            title: megler.t("bb10.home")
-            imageSource: "asset:///images/home.png"
-            ActionBar.placement: ActionBarPlacement.OnBar
-            enabled: a.runnable == true
-            onTriggered: megler.installHome(pkg)
-        },
-        ActionItem {
             title: megler.t("bb10.open")
             imageSource: "asset:///images/open.png"
             ActionBar.placement: ActionBarPlacement.Signature
             enabled: a.runnable == true
             onTriggered: megler.open(pkg)
+        },
+        ActionItem {
+            title: megler.t("bb10.home")
+            imageSource: "asset:///images/home.png"
+            ActionBar.placement: ActionBarPlacement.OnBar
+            enabled: a.runnable == true
+            onTriggered: megler.installHome(pkg)
         },
         ActionItem {
             title: megler.t("bb10.settings")
@@ -48,6 +48,84 @@ Page {
                 p.pkg = pkg;
                 p.appLabel = a.label;
                 p.ready = true;
+                nav.push(p);
+            }
+        },
+        ActionItem {
+            title: megler.t("app.clearCache")
+            imageSource: "asset:///images/clear_cache.png"
+            onTriggered: {
+                ask.what = "cache";
+                ask.title = megler.tf("app.clearCache.title", { "app": a.label });
+                ask.body = megler.tf("app.clearCache.message", { "package": pkg });
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("app.clearData")
+            imageSource: "asset:///images/clear_data.png"
+            onTriggered: {
+                ask.what = "data";
+                ask.title = megler.tf("app.clearData.title", { "app": a.label });
+                ask.body = megler.t("app.clearData.message");
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("bb10.uninstallHome")
+            imageSource: "asset:///images/remove_home.png"
+            enabled: a.home == true
+            onTriggered: {
+                ask.what = "uninstall";
+                ask.title = megler.tf("uninstall.confirm.title", { "app": a.label });
+                ask.body = megler.t("app.uninstall.message");
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("app.removeFromLibrary")
+            imageSource: "asset:///images/remove_library.png"
+            onTriggered: {
+                ask.what = "remove";
+                ask.title = megler.tf("app.remove.title", { "app": a.label });
+                ask.body = megler.t("app.remove.message");
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("app.dataZip")
+            imageSource: "asset:///images/restore_zip.png"
+            onTriggered: {
+                ask.what = "data-zip";
+                ask.title = megler.tf("app.dataZip.title", { "app": a.label });
+                ask.body = megler.tf("app.dataZip.message", { "package": pkg });
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("app.sdcardZip")
+            imageSource: "asset:///images/sdcard_install.png"
+            onTriggered: {
+                zipPicker.zipMode = "sdcard";
+                zipPicker.open();
+            }
+        },
+        ActionItem {
+            title: megler.t("app.sdcardRemove")
+            imageSource: "asset:///images/sdcard_remove.png"
+            onTriggered: {
+                ask.what = "sdcard-remove";
+                ask.title = megler.tf("app.sdcard.remove.title", { "app": a.label });
+                ask.body = megler.tf("app.sdcard.remove", { "app": a.label, "list": "" });
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("bb10.log")
+            imageSource: "asset:///images/log.png"
+            onTriggered: {
+                var p = logDef.createObject();
+                p.pkg = pkg;
                 nav.push(p);
             }
         }
