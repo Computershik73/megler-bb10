@@ -93,12 +93,22 @@ Page {
             }
         },
         ActionItem {
-            title: megler.t("app.dataZip")
-            imageSource: "asset:///images/restore_zip.png"
+            title: megler.t("app.restoreInternal")
+            imageSource: "asset:///images/restore_internal.png"
             onTriggered: {
                 ask.what = "data-zip";
-                ask.title = megler.tf("app.dataZip.title", { "app": a.label });
-                ask.body = megler.tf("app.dataZip.message", { "package": pkg });
+                ask.title = megler.tf("app.restoreInternal.title", { "app": a.label });
+                ask.body = megler.tf("app.restoreInternal.message", { "package": pkg });
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("app.restoreExternal")
+            imageSource: "asset:///images/restore_external.png"
+            onTriggered: {
+                ask.what = "data-zip";
+                ask.title = megler.tf("app.restoreExternal.title", { "app": a.label });
+                ask.body = megler.tf("app.restoreExternal.message", { "package": pkg });
                 ask.show();
             }
         },
@@ -241,17 +251,52 @@ Page {
                     ask.show();
                 }
             }
-            // Data from a ZIP (the W10M shell's installDataZip): a game's OBB and Android/data, or a ZIP into /sdcard.
-            Button {
-                text: megler.t("app.dataZip")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    ask.what = "data-zip";
-                    ask.title = megler.tf("app.dataZip.title", { "app": a.label });
-                    ask.body = megler.tf("app.dataZip.message", { "package": pkg });
-                    ask.show();
+            Header {
+                title: megler.t("app.restore.section")
+            }
+            Label {
+                multiline: true
+                text: megler.tf("app.restore.description", { "package": pkg })
+                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+            }
+            // The app's own data from a ZIP (the W10M shell's installDataZip): its private files under data/data, or its
+            // Android/obb and Android/data on the shared storage; the ZIP says which, so both go through the same step.
+            Container {
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
+                Button {
+                    text: megler.t("app.restoreInternal")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: {
+                        ask.what = "data-zip";
+                        ask.title = megler.tf("app.restoreInternal.title", { "app": a.label });
+                        ask.body = megler.tf("app.restoreInternal.message", { "package": pkg });
+                        ask.show();
+                    }
+                }
+                Container {
+                    preferredWidth: 16
+                    preferredHeight: 1
+                }
+                Button {
+                    text: megler.t("app.restoreExternal")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: {
+                        ask.what = "data-zip";
+                        ask.title = megler.tf("app.restoreExternal.title", { "app": a.label });
+                        ask.body = megler.tf("app.restoreExternal.message", { "package": pkg });
+                        ask.show();
+                    }
                 }
             }
+            // A ZIP into /sdcard.
             Button {
                 text: megler.t("app.sdcardZip")
                 horizontalAlignment: HorizontalAlignment.Fill
