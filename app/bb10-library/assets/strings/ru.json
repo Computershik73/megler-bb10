@@ -367,7 +367,7 @@
   "app.clearData.asked": "Данные {app} будут удалены при следующем запуске.",
   "app.clearData.failed": "Не удалось стереть данные",
   "app.clear.notWritten": "Megler не смог записать запрос в своё хранилище.",
-  "app.dataZip": "Установить данные из ZIP",
+  "app.dataZip": "Восстановить данные из ZIP",
   "app.dataZip.title": "Установить данные для {app}?",
   "app.dataZip.message": "Выберите ZIP-файл с данными приложения. Его файлы .obb попадут в Android/obb/{package}, остальное — в Android/data/{package}/files (если в ZIP есть папки Android/obb или Android/data либо собственная папка приложения, они сохранятся). Уже имеющиеся там файлы будут перезаписаны. Если приложение сейчас открыто, сначала закройте его.",
   "app.pickZip": "Выбрать ZIP",

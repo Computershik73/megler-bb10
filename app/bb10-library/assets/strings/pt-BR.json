@@ -351,7 +351,7 @@
   "app.clearData.asked": "Os dados de {app} serão apagados na próxima vez que ele abrir.",
   "app.clearData.failed": "Não foi possível limpar os dados",
   "app.clear.notWritten": "O Megler não conseguiu gravar o pedido no armazenamento dele.",
-  "app.dataZip": "Instalar dados de um ZIP",
+  "app.dataZip": "Restaurar dados de um ZIP",
   "app.dataZip.title": "Instalar dados para {app}?",
   "app.dataZip.message": "Escolha um arquivo ZIP com os dados do app. Os arquivos .obb vão para Android/obb/{package} e o resto para Android/data/{package}/files (um ZIP que contém as pastas Android/obb ou Android/data, ou a própria pasta do app, as mantém). Arquivos que já estão lá são substituídos. Se o app estiver aberto agora, feche-o antes.",
   "app.pickZip": "Escolher ZIP",

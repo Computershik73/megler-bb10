@@ -335,7 +335,7 @@
   "app.clearData.asked": "Dữ liệu của {app} sẽ bị xóa vào lần khởi động tới.",
   "app.clearData.failed": "Không thể xóa dữ liệu",
   "app.clear.notWritten": "Megler không thể ghi yêu cầu vào bộ nhớ của nó.",
-  "app.dataZip": "Cài dữ liệu từ ZIP",
+  "app.dataZip": "Khôi phục dữ liệu từ ZIP",
   "app.dataZip.title": "Cài dữ liệu cho {app}?",
   "app.dataZip.message": "Chọn tệp ZIP chứa dữ liệu của ứng dụng. Các tệp .obb được đưa vào Android/obb/{package}, phần còn lại vào Android/data/{package}/files (ZIP có sẵn thư mục Android/obb hoặc Android/data, hoặc thư mục riêng của ứng dụng, sẽ giữ nguyên chúng). Các tệp đã có sẽ bị ghi đè. Nếu ứng dụng đang mở, hãy đóng nó trước.",
   "app.pickZip": "Chọn ZIP",
