@@ -51,7 +51,7 @@ public class Build {
      * WhatsApp's arm64-v8a split, which a 32-bit BlackBerry 10 cannot run. Its own log said so ("Active device spoof is
      * invalid, disabling it ... missing required key: Build.RADIO").
      */
-    public static String getRadioVersion() { return RADIO; }
+    public static String getRadioVersion() { return megler.Native.radioVersion(); }
     public static boolean is64BitAbi(String abi) { return abi != null && abi.contains("64"); }
     public static boolean isBuildConsistent() { return true; }
     public static final String FINGERPRINT = MIDRANGE ? "motorola/potter/potter:14/AP1A/1:user/release-keys"
