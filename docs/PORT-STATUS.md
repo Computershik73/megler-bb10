@@ -2030,3 +2030,20 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   Upstream ran both through the WebView tests on a PC: by their files the two take the same memory.
 - WebView 140 differs on pages drawn by the processor (a Passport): check boxes and some labels are squeezed, because 140 no
   longer lets `HitTestOpaqueness` be turned off (128 did). Pages drawn by the GPU are fine.
+
+## 0.1.0.85 on the phones (2026-12-30, early morning)
+
+- 976e: the Cascades side thread installed a small no-root 0.1.0.86 library BAR (5,343,131 bytes, sha256 5bf9cc15...,
+  library.form 0f8f5b87..., android-root.stamp e9919d1b..., About/Update in the swipe-down menu) over the 0.1.0.85 root, after
+  setting `$M/android/.megler-stamp` to e9919d1b (976e's root was already 0.1.0.85's): `--tool install` result::success,
+  library.log clean, after-update "5 apps have all of it with the new player". Its root has WebView 140 (90,862,891 bytes),
+  the radio framework dex (8,521,684), the new boot image; kb82 in every `/apps/megler.*/native/megler-player`; the capsule
+  pictures were copied to `$M/capsule/` by kb82's root helper and `wvbench.test.log` says `capsule: the phone's own pictures:
+  4 of 4 read`; Aurora's log has the modem firmware line and no `spoof is invalid`. The 0.1.0.85 BAR was removed from its ota/.
+- c1a2: the user had uninstalled Megler after the reboot (slog2 23:34:37 `navdelete (uninstall) success`), so its 483 MB
+  0.1.0.85 BAR was installed as root by writing the installer job file directly (`/var/rootdata/Megler_0.1.0.85_BB10.bar` +
+  `/pps/system/installer/upd/current/job.Megler_0.1.0.85_BB10.bar`, as `--tool install` does): `result::success`, version.txt
+  0.1.0.85. The phone was on its lock screen, and navigator will not start an app while locked (`setting window under lock ...
+  unable to start application/viewer (47)`), so the library's first start (root unpack, kb82 into the apps) waits for the user
+  to unlock it. Do not install the small no-root 0.1.0.86 BAR on a phone whose root is not yet 0.1.0.85's: it has no
+  android-root.tar/android-large to unpack.
