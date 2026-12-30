@@ -433,7 +433,8 @@ static void commit_codepoints(const unsigned *c, int n)
 }
 
 /*
- * Vietnamese by Telex (telex.h), where the setting megler.vietnamese says so and the field is one of plain text: the word before the cursor. The main loop's alone.
+ * Vietnamese by Telex (telex.h), where the setting megler.vietnamese says so and the field is one of plain text: the word before the cursor. The main loop's alone. Not said, it is on where the phone's language is
+ * Vietnamese: an app is given the letters of BlackBerry's keyboards as they are typed, and who writes to Android's Messenger in that language cannot know that Megler has a setting for it.
  */
 static telex g_telex;
 static bool telex_on(void)
@@ -442,7 +443,14 @@ static bool telex_on(void)
     bool plain;
     if (wanted < 0) {
         char v[16];
-        wanted = player_setting(NULL, "vietnamese", v, sizeof(v)) && !strcmp(v, "telex");
+        if (player_setting(NULL, "vietnamese", v, sizeof(v)) && v[0]) wanted = !strcmp(v, "telex");
+        else {
+            char *language = NULL, *country = NULL;
+            wanted = locale_get(&language, &country) == BPS_SUCCESS && language && !strcmp(language, "vi");
+            bps_free(language);
+            bps_free(country);
+        }
+        if (wanted) player_log("keyboard: Vietnamese is typed by Telex in fields of plain text");
     }
     if (!wanted) return false;
     pthread_mutex_lock(&g_lock);

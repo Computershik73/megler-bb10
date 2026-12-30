@@ -1302,7 +1302,60 @@ another Passport's log Instagram Lite had 116 pictures of 540x960 decoded in 4.1
   `tools/test-codec.sh` has `codec.c` itself do eight films, in plain memory and in a stand-in for the display's, after a flush, twice in a row, and one after another through one decoder as the size changes.
 - **On a phone** `megler-player --tool decode <film.ivf>` says how long a picture takes there, by libvpx and by FFmpeg in one, two and four threads. Not asked of one yet.
 
-## The version after 0.1.0.84 (2026-12-29; no package yet, never on a phone)
+## The version after 0.1.0.86 (begun 2026-12-30)
+
+- **An app that the phone ended out of sight comes back on the page it was on**, with what was typed into it, as on Android (`megler.KeptTask`, of the shared core). BlackBerry 10 ends such an app for its memory and tells
+  nobody; a note in the app's data folder, there from the moment it is out of sight until it is seen again, tells the next start (`app/bb10/ended.h`, `tools/ended-test.c`). An app that its user closed, or that was there as
+  the phone was started anew, begins at its first page. Not on a phone yet: whether BlackBerry 10 really says nothing as it ends one (a Passport's logs say so), and what it says as the user closes one from the active frames.
+- **Google Maps stood on its logo for good on a phone signed in to Google** (issue 10; a Passport's two logs of 0.1.0.84, 25 s in one wait until its user closed it). A thread of it asks Google Play services for the number of the user's account, and
+  binds a service for that; the answer comes on the main thread, where the check of Maps' first pages waits for that very thread. Since 2026-12-28 what Google Play services do on an app's main thread waits for the app's first frame ("Cold starts"), so
+  the answer was behind the wait. Where the main thread is found standing in a wait of its own with such answers behind it, a thread of theirs gives them now, as their own process would on Android (`megler.Later`, answer; `Stuck.mainStands`): after a
+  quarter of a second those that are waited for, then the others; and a connection that will be told on the main thread alone is told there after. Without an account Maps never asks, so it had opened in the emulator. The tests' gms-host has the very
+  sequence: 20 s and no answer before, 0.27 s now. (`no-later`: nothing waits for the first frame; `no-answers-elsewhere`.)
+- **YouTube's page of a video was laid out anew at every frame**, some 60 times a second for as long as it was open, a sixth to a third of a Passport's main thread beside the video (a user's log of 0.1.0.84). `View.isInLayout()` said yes from the
+  measuring of a window's views on, and on Android it does so only while they are laid out. YouTube's page asks so each time it is measured: no, and it asks for its layout at once, which the layout that follows settles; yes, and it asks by a task for
+  after it, for good (`megler.ViewRoot`). Seen before and after with YouTube 21.51.370 in the emulator; the data app's step asks-in-measure. The log's line "a window laid out at each of its last 300 frames" names who posts, too.
+- **An app's first seconds after its first frame are its own.** What Google Play services do on its main thread began then with their Application, a second and more of flags, of module configuration and of waiting: in sixty logs of a Passport's apps 15 s
+  of main threads together, the first of their services bound 1.1 to 5.5 s after the first frame, and touches heard after that; the Leap's logs say the same. A thread of theirs makes it now (`megler.Later`, `MicroG.prepare`; the flag no-gms-prepare).
+  To be seen on a phone: "their application made ready before the main thread needs it, in ... ms", and what each of their services takes there ("bound ..., in ... ms on main").
+- **Databases are read in larger pieces** (`core/src/sqlite/mg_sqlite.c`, "Read ahead"). SQLite asks for 4 KB at a time, and a phone's flash answers one question after another, in tens and hundreds of milliseconds each while an app starts. The Leap's
+  logs of 0.1.0.84 have it in one line: "1571 values read in 2632 ms", in others 1.3 to 11 s, for forty pages of Google's settings, which a Passport reads in 0.04 to 0.3; Play Store's own databases ask 500 to 1000 times in twenty seconds. A database of
+  up to 256 KB is read whole with its first page now, a larger one 32 to 128 KB at a time while that pays. Under qemu: 200 KB from end to end 54 questions and 1 now, 3 MB 756 and 29, an ended app's log 81 and 2. Never past a change: the tests' group
+  sqlite_ahead writes and reads by turns with two connections. To be seen on a phone: the log's line "the databases: ... read in ... s and ... pages that came with them", and "values read in".
+- **Three things the main thread stood for** in the phones' logs are done elsewhere or less often: the accounts' file is looked at once in 0.3 s and not at every question (Play Store's start on the Leap: 1.3 s of its main thread under that lock), the
+  collection as memory runs out is the runtime's own thread's (0.5 to 2 s at a time on a Passport), and Google Play services' Application is attached by the thread of theirs that answers bindings (`Accounts.java`, `AppRunner.memoryShort`,
+  `MicroG.attachFirst`). To be seen on a phone: `stuck-ms-300` in misc/megler/flags has the log name every wait of the main thread past 300 ms.
+- **TikTok Lite stood still 20 to 60 s after its start with 0.1.0.86**, for good: the sum of an app's string swaps, by which what its code looked up is kept apart, was a loop without an end in ART (`'\\0'` in a raw string of Python's,
+  tools/android9-art/patch-art.py of the W10M repository), its thread never let a collection end, and the heap filled. Only an app with such a swap, which is TikTok Lite. The flag art-no-kept-lookups goes round it in 0.1.0.86. The JIT's test app
+  goes through the circle of the compiled code with a swap now.
+- **WhatsApp's photos and voice notes**: it sends no file that is on the device /proc/self is on, and every file here said the same one (`mg_libc_io.c`, fill_stat; the data app's step proc-apart). To be seen on a phone.
+- **Vietnamese by Telex** is on by itself where the phone's language is Vietnamese (`keyboard.c`, telex_on). **A page that asks for BarcodeDetector** ended the app (Via): the WebView's code is told its own version of Google Play services.
+- **Chrome on a Z10** closed a few seconds after its start (issue 10, 0.1.0.86): it asked for a configuration of 565, its window is 8888 here, and BlackBerry's EGL makes a context current on surfaces of its own depth alone. Contexts, windows and
+  pbuffers are of one configuration there now (`mg_egl.c`, one_config). Three users' logs have it, with Chrome 101. Why Chrome wants 565 there is not known (such a phone tells it of 2048 MB). The log's first line says how much memory the phone has.
+- **Pages by the graphics chip on a Passport** (the flag webview-gpu there): its EGL lets no context of OpenGL ES 3 share with the window's of 2, so the pages' was refused (vycandy1995-lgtm, issue 8). It is of 2 then (`mg_java_webview.c`, wv_egl). To be seen:
+  "the render thread's context shares with the shell's" after "a context of OpenGL ES 3 does not share", and whether the pages are right.
+- **Files are made lasting every ten seconds at most** (`mg_host_posix.c`, g_sync_gap), as the file system does by itself; each of Megler's processes asked for it every three, and all calls about files wait meanwhile. The flag fsync-gap-3 is as it was.
+- **What the memory's calls take** is in the log on QNX too: "cpu: the memory's calls: ... taken in ... s", with those up to the first frame by themselves.
+- **The camera's picture does not depend on its rate**: BlackBerry's camera takes a viewfinder's settings all or none, and one with a rate it has not (each camera names its own) kept the size, the kind of picture and a window of its own from before, of
+  which an app saw nothing (`camera.c`, c_start). The nearest rate it has is asked for, and where it refuses all the same, each setting by itself. Not seen on a phone; WhatsApp's front camera on a Passport "fails to activate", its log is not here.
+- **How high the keyboard is, every window that fills the screen is told** (`WindowInsets.getInsets(Type.ime())`), as since Android 11, also one that is moved for it and not made smaller. There it is no part of the
+  system's window insets, by which older code lays out (`WindowInsets.meglerIme`, `ViewRoot.insetsWithIme`). Facebook's sign-in is such a window: with 0.1.0.86 one can type there, but its page goes down as the keyboard
+  comes and the window is moved up for the field.
+- **An app's own memory is counted as the phone counts it**: what the process has reserved, `anon_rsv` of /proc/self/vmstat (`mg_host_posix.c`, qnx_reserved). It was the sum of its private writable mappings without those
+  that take memory as they are touched, some 10 MB for every app: in each line of the logs ("the process 10 MB", "10 MB in use of 3072"), and in what an app asks of itself (Debug.getMemoryInfo, mallinfo, getrusage). To be seen
+  on a phone: that the file is an app's to read, and what the numbers are.
+- **Keva, the store of settings of ByteDance's apps, is asked for a name by the core** (`core/src/bionic/mg_keva.c`, `mg_keva_scan.h`): the names are compared where they lie in the store's file, and what the library does with one it does for the one that is
+  asked for alone. TikTok Lite's own store under qemu, by its own classes in an app of ours: a name that a shared store of 3000 has not took 2.5 to 2.7 ms and takes 0.32; those 3000 put there 4.6 to 5 s, and 0.64 to 0.72. Each of some 9,500 answers held
+  against the library's (the flag `keva-check`): none differed. Only that very libkeva.so is taken so, by the sums of five of its functions; another goes its own way, and the log says so. `no-keva-scan`: the library's own way. The tests' group keva has a
+  store of its own making. The log counts ("keva: 1000 times a store was gone through for a name, ... names in all"): so a phone's log says at last how much of it there is.
+- **Android's Settings name the phone's own modem firmware** (Alex Nguyen's 2bcbd1b6 of pull request 6), and so does Build.getRadioVersion.
+- **WebView 140** (`tools/webview-fetch.sh`) beside 128, in the emulator, each without code of its own compiled: 100 of the WebView test app's 103 checks. A page drawn by the processor has boxes that paint only a part of
+  their layer squeezed (18x18 with 36 of 196 pixels of its colour), as 128 has with HitTestOpaqueness on; 128 has a switch for that (`megler/WebViewFlags.java`), and 140 has none any more. A page drawn on the graphics
+  processor has whole boxes, so it is a Passport's pages that would suffer, which are drawn by the processor unless the flag webview-gpu is there. And a wheel's notch over a page in a list scrolls the page and not the
+  list. By their files the two take the same: 2.5 MB of pages
+  the loader writes in, 1.9 of data. Still to be known: what a page takes in each, on a phone.
+
+## 0.1.0.86 (published 2026-12-30, 10:45; not on a phone of ours before)
 
 The core is megler-w10m's branch bb10-next: what Megler for Windows 10 Mobile is to have after 0.1.0.1035 (its after-1031 as of d2075ec8b), merged with this port's. From there, of what a BlackBerry has something of:
 
@@ -1864,8 +1917,9 @@ The storage is one queue for all threads, and while an app starts it stands long
 
 - **The mappings' lock** (the same logs). Which mapping an address lies in was found by a walk along the list of them all, for each fault, mprotect, madvise, munmap and chunk of a write-back: 2.6 s of 35 with
   the lock held in its start, 1.2 s of 20 while a video ran, up to 84 ms at a stretch. They are kept by their addresses too now (`core/src/bionic/mg_libc_mem.c`, "by their addresses"); the flag `check-regions` compares each answer with the list's.
-- **Not understood: a thread of TikTok Lite's in libkeva** (its store of settings) takes 33 to 43 % of a core for as long as was looked, a quarter to a third of that in Megler's malloc. To be asked on the phone with the flag `cpu-profile`: what it does, and
-  whether it does so on Android too.
+- **A thread of TikTok Lite's in libkeva** (Keva, its store of settings) takes 25 to 60 % of a core for minutes in some of its starts (two of eight logs of the Leap's; 5 to 10 % in the others), a quarter to a third of that in Megler's malloc. Read out
+  of libkeva.so (TikTok Lite 48.2.2, by its exported names): a store shared by several processes answers a question after a name it has not by going through all of its names (`Keva::CheckUpdateOffset`, `KevaCheckOffsetVisitor`), and for each of them makes a
+  C++ string, compares and gives it back. So it is on Android too, nothing for eight fast processors and minutes for a Leap's two; what is stored under a new name asks so as well. See "Keva" in the version after 0.1.0.86.
 
 To be looked at on the phone: `cold.sh`'s first frames with 0.1.0.84 and with this one; in the log the line "the files' calls", and what "start: Megler's own part" says of the manifest.
 

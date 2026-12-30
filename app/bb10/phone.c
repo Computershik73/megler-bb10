@@ -19,7 +19,7 @@
 #include <string.h>
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static char g_battery_said[120], g_network_said[120], g_sim_said[200];
+static char g_battery_said[120], g_network_said[120], g_sim_said[200], g_firmware_said[96];
 static bool g_asked;
 
 /* Whether `line` is news to the log and the core, and kept as what they know. */
@@ -127,14 +127,19 @@ static void pps_json(const char *text, const char *attribute, const char *key, c
 
 static void tell_cellular(void)
 {
-    static const char card[] = "/pps/services/cellular/uicc/card0/", radio[] = "/pps/services/cellular/radioctrl/status_public";
-    char open_text[2048], own_text[2048], radio_text[2048], path[100], state[24], name[80], mcc[8], mnc[8], id[20], line[200];
+    static const char card[] = "/pps/services/cellular/uicc/card0/", radio[] = "/pps/services/cellular/radioctrl/status_public", modem[] = "/pps/services/radioctrl/modem0/status_public";
+    char open_text[2048], own_text[2048], radio_text[2048], modem_text[1024], firmware[96], path[100], state[24], name[80], mcc[8], mnc[8], id[20], line[200];
     megler_cellular now;
     snprintf(path, sizeof(path), "%sstatus_public", card);
     pps_read(path, open_text, sizeof(open_text));
     snprintf(path, sizeof(path), "%sstatus_private", card);
     pps_read(path, own_text, sizeof(own_text));
     pps_read(radio, radio_text, sizeof(radio_text));
+    /* The modem's firmware (by Alex Nguyen): "M8960A-AAAATCZM-6.1.02149  1  [Feb 04 2016 04:00:00]", of which its name is Android's baseband version, that of a phone of Google's having no spaces. */
+    pps_read(modem, modem_text, sizeof(modem_text));
+    pps_json(modem_text, "radio_device_info", "modem_fw_version", firmware, sizeof(firmware));
+    firmware[strcspn(firmware, " \t")] = 0;
+    megler_set_radio_version(firmware);
     pps_json(own_text, "uicc_state", "state", state, sizeof(state));
     pps_json(open_text, "home_carrier", "name_long", name, sizeof(name));
     if (!name[0]) pps_json(open_text, "home_carrier", "name_short", name, sizeof(name));
@@ -150,6 +155,7 @@ static void tell_cellular(void)
     if (now.sim_ready) snprintf(line, sizeof(line), "a SIM, %s%s%s, network type %d", name[0] ? name : "its operator not said", id[0] ? ", " : "", id, now.network_type);
     else snprintf(line, sizeof(line), "no SIM");
     if (news(g_sim_said, sizeof(g_sim_said), line)) player_log("phone: %s", line);
+    if (news(g_firmware_said, sizeof(g_firmware_said), firmware[0] ? firmware : "not said")) player_log("phone: the modem's firmware is %s", firmware[0] ? firmware : "not said");
 }
 
 /* megler_system_host.look_at_battery: an app asks what goes into the battery, once a second at the most. BPS is each thread's own. */

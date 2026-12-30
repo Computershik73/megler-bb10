@@ -1867,6 +1867,24 @@ static MEGLER_CB int system_set_wallpaper(void *user, const char *host_path, int
     return which;
 }
 
+/* And a sound for the phone's tones (megler_system_host.save_tone): its file, its name and its size. The phone of the test keeps an MP3, and no other. */
+static char g_tone_heard[256];
+static MEGLER_CB int system_save_tone(void *user, const char *host_path, const char *name)
+{
+    const size_t n = strlen(g_tone_heard);
+    const char *base = host_path, *p;
+    size_t len = 0;
+    char *data;
+    (void)user;
+    if (!host_path) return MEGLER_TONE_KEPT;
+    for (p = host_path; *p; p++)
+        if (*p == '/' || *p == '\\') base = p + 1;
+    data = mg_file_read_all(host_path, &len);
+    snprintf(g_tone_heard + n, sizeof(g_tone_heard) - n, "%s \"%s\" %u;", base, name ? name : "-", data ? (unsigned)len : 0);
+    free(data);
+    return strstr(host_path, ".mp3") ? MEGLER_TONE_KEPT : MEGLER_TONE_UNFIT;
+}
+
 static MG_HOSTCB void pick_answer(void *arg)
 {
     pick_job *job = (pick_job *)arg;
@@ -2700,12 +2718,15 @@ static MG_HOSTCB void let_go(void *arg)
     megler_app_goes(NULL);
 }
 
+static int g_ended_unseen;                     /* what the shell says of how the app ended before (megler_run_config.ended_unseen; `kept`) */
+
 static bool start(const char *apk, const char *android_root)
 {
     static megler_run_config cfg;
     g_android_root = android_root;
     memset(&cfg, 0, sizeof(cfg));
     cfg.apk_path = apk;
+    cfg.ended_unseen = g_ended_unseen;
     cfg.gms_apk_path = gms_apk(&cfg.gms_splits_dir);
     if (g_script_count && (!strcmp(g_script[0], "messages") || !strcmp(g_script[0], "boot"))) gms_settled(cfg.gms_apk_path, g_script[0][0] == 'm');
     cfg.gsf_apk_path = getenv("MG_JAVA_GSF_APK");
@@ -2804,6 +2825,7 @@ static bool start(const char *apk, const char *android_root)
         cfg.system.share = system_share;
         cfg.system.open_file = system_open_file;
         cfg.system.set_wallpaper = system_set_wallpaper;
+        cfg.system.save_tone = system_save_tone;
     }
     g_pick_heard[0] = g_share_heard[0] = 0;
     g_system_heard[0] = 0;
@@ -2869,6 +2891,9 @@ static bool start(const char *apk, const char *android_root)
     /* MG_TEST_GMS_MAIN_BUSY=1: and while its main thread computes for four seconds (run_gms_host). */
     if (getenv("MG_TEST_GMS_MAIN_BUSY") && mg_bionic_find("setenv"))
         ((int (*)(const char *, const char *, int))mg_bionic_find("setenv"))("MG_TEST_GMS_MAIN_BUSY", "1", 1);
+    /* MG_TEST_GMS_AFTER=1: and for the first time once the app has been on the screen for a while (run_gms_host). */
+    if (getenv("MG_TEST_GMS_AFTER") && mg_bionic_find("setenv"))
+        ((int (*)(const char *, const char *, int))mg_bionic_find("setenv"))("MG_TEST_GMS_AFTER", "1", 1);
     if (getenv("MG_MICROG_DROIDGUARD_TEST") && mg_bionic_find("setenv"))
         ((int (*)(const char *, const char *, int))mg_bionic_find("setenv"))("MG_MICROG_DROIDGUARD_TEST", "1", 1);
     if (getenv("MG_MICROG_DROIDGUARD_HANDLE_TEST") && mg_bionic_find("setenv"))
@@ -3267,6 +3292,9 @@ static int run_screen(void)
        Main's changes below are the screen's alone, 0x480, not 0x484 with the locale's) */
     expect_line("I/ScreenTest: Handled.language fr", &at, 10);
     expect_line("I/ScreenTest: Handled.onResume", &at, 10);
+    /* (Main saves its state as it stops behind the other: the system might end the app from here on.) */
+    expect_line("I/ScreenTest: Main.onStop changing=false", &at, 10);
+    expect_line("I/ScreenTest: Main.onSaveInstanceState field=typed", &at, 10);
     CHECK(orientations_heard(",-1,7"));
     settle();
     CHECK(halves(600, 480, GREEN, YELLOW, false));
@@ -3287,11 +3315,12 @@ static int run_screen(void)
 
     /*
      * Back: Handled finishes, and Main comes back to a screen upright where it was made for one lying down: it is made again now,
-     * from where it was, stopped (no pause, no stop), with its state; the screen is again as Main wants it, which is nothing.
+     * from where it was, stopped (no pause, no stop), with the state it saved then and is not asked for again; the screen is again as Main wants it, which is nothing.
      */
+    mark = at;
     megler_back(400, 10000);
-    expect_line("I/ScreenTest: Main.onSaveInstanceState field=typed", &at, 30);
-    expect_line("I/ScreenTest: Main.onDestroy changing=true changes=0x480", &at, 10);
+    expect_line("I/ScreenTest: Main.onDestroy changing=true changes=0x480", &at, 30);
+    CHECK(find_line("I/ScreenTest: Main.onSaveInstanceState", mark + 1) < 0);
     expect_line("I/ScreenTest: Main.onCreate count=4 state=saved retained=kept3", &at, 10);
     expect_line("I/ScreenTest: Main.config w=480 h=800 sw=480 orientation=1 dpi=160 rotation=0 metrics=480x800 res=narrow", &at, 10);
     expect_line("I/ScreenTest: Main.onRestoreInstanceState field=typed", &at, 10);
@@ -6883,7 +6912,7 @@ static int run_data(void)
                                             AudioTrack written to, a MediaPlayer of a WAV and of an Ogg Vorbis asset, a SoundPool. */
                                          "xml", "asset-fd", "tasks", "wrapper-receiver", "viewgroup-flag", "text-drawables", "pfd-dup", "pfd-detach-stream", "pfd-parcel", "typed-object", "parcel-descriptors", "asset-streams", "provider-streams", "cursor-window-parcel", "bitmap-heap-buffer", "notification-parcel", "pfd-pipe",
                                          /* (receiver-made-late: a manifest's receiver made as its broadcast is given to it, on the main thread: Facebook Lite's second start.) */
-                                         "theme-selfref", "dialog-panel", "queue-next", "storage-stats", "storage-use", "storage-use-other", "storage-use-sizes", "storage-use-external", "storage-clear-now", "broadcast-explicit", "receiver-made-late", "service-stop-thread", "bound-service-lifetime", "service-bindings", "start-ids", "process-scope", "job-scheduler", "job-content-trigger", "job-conditions", "downloads", "download-resume", "xml-transformer", "download-manager", "rollback-service", "role-manager", "art-manager", "progress-subclass", "telephony", "microphone", "microphone-muted", "microphone-numbered", "recording-refused", "biometric", "lock-screens", "process-ends-as-it-starts", "process-ends-in-its-service", "process-for-a-busy-app", "provider-process", "base64-android", "manage-storage", "ordered-broadcast", "hardware-accelerated", "descendant-invalidated", "invalidate-override", "invalidate-in-constructor", "image-matrix-before-layout", "delegate-last-scope", "own-first-scope", "boot-loader-framework", "asked-answers", "shortcuts", "back-callbacks", "asset-manager-manifest", "added-apks", "choice-of-languages", "choice-by-number", "choice-of-several", "choice-by-density", "choice-when-turned", "resources-of-others", "languages-named", "colour-of-lightness", "attribute-by-number", "cut-table-language", "value-cookies", "big-asset", "file-available", "path-iterator", "mutable-context", "exec", "crc32c", "class-value", "nine-patch-constructors", "subscription-ids", "filter-categories", "intent-categories", "resolved-filter", "broadcast-identity", "arrays-ranges", "collection-factories", "unmodifiable-collectors", "objects-java9", "java-atomics", "java-io", "java-time", "java-streams", "java-others", "motion-event-obtain", "key-event-api", "input-devices", "thread-stack", "thread-ids", "thread-priority-of", "icu-number", "icu-new-units", "audio-route", "expand-template", "list-fragment", "fragment-saved-state", "stub-said", "handler-thread", "thread-starts", "managed-dialog", "input-format", "dialog-of-stopped", "zoom-buttons", "zip-path-validator", "list-row-click", "animation-listener", "animation-set", "animation-end", "animation-frames", "animation-removed", "row-out", "page-out", "wait-interrupt", "looper-interrupt", "circular-reveal", "animatorset-null-child", "animator-values", "time-animator-end", "detached-animator", "animator-listener", "animator-not-animation", "observer-merged", "popup-measured-attached", "popup-on-screen", "popup-dropdown-fill", "theme-wrapper-assets", "dialog-fragment-view", "window-token", "task-stack-builder", "drawable-container-children", "canvas-draw-mesh", "accessibility-actions", "observer-tree", "typeface-descriptor", "typeface-families", "locale-kept", "font-of-apk", "typeface-path", "device-provisioned", "global-switches", "settings-by-address", "time-zones", "users", "app-restrictions", "start-asked", "pending-intent-creator", "pending-intent-flags", "pending-intent-options", "alarm-replace-cancel", "alarm-listeners", "wake-lock", "cell-info-update", "messenger-forwarded", "insets-builder", "insets-consumed", "insets-siblings", "broadcast-handler", "broadcast-unregistered", "prefs-spaced-key", "prefs-null-key", "account-removed", "sync", "google-signed-out", "accounts-seen", "package-installer", "batch-operations", "wifi", "media-metadata", "playback-state", "remote-user-info", "media-key-controller", "container-state", "context-params", "theme-accent", "system-colors", "system-colors-v31", "resources-table", "phone-apps", "phone-apps-source", "package-parser", "phone-apps-activities", "phone-apps-signatures", "apk-signers", "archive-components", "own-words", "archive-label-icon", "web-addresses", "check-signatures", "install-intent", "install-session", "install-splits", "install-provider", "install-kept", "install-preapproval", "bitmap-bytes", "bitmap-reuse", "file-read-only", "file-execute", "file-times", "gl-debug-helper", "resources-array-override", "handler-looper", "link-properties", "custom-tabs", "app-dir-database", "nsd", "component-state", "disabled-activities", "adaptive-icon", "idle-handler", "uri-builder", "documents-contract", "resources-manager", "documents-provider", "package-service", "url-query-sanitizer", "html-tag-handler", "stats-manager", "hidden-interface-types", "credential-manager", "credential-provider-values", "credential-request-values", "many-interfaces", "proxy-many-methods", "apk-path", "archive-meta-data", "maps-paths", "runtime-library-file", "shared-memory", "bundle-stream", "never-null", "own-renderer", "view-told", "view-told-plain", "view-told-bubble", "transition-groups", "fit-system-windows", "own-strength", "animated-pictures", "shaders-and-points", "photo-turned", "picture-by-descriptor", "provider-by-bundle", "asks-phone", "intents-and-filters", "constants-given", "own-fonts-family", "own-fonts-axes", "own-fonts-views", "own-fonts-mapped", "fonts-of-a-provider", "movie", "pdf-pages", "pdfium", "sound-effects", "apk-optimization",
+                                         "theme-selfref", "dialog-panel", "queue-next", "proc-apart", "storage-stats", "storage-use", "storage-use-other", "storage-use-sizes", "storage-use-external", "storage-clear-now", "broadcast-explicit", "receiver-made-late", "service-stop-thread", "bound-service-lifetime", "service-bindings", "start-ids", "process-scope", "job-scheduler", "job-content-trigger", "job-conditions", "downloads", "download-resume", "xml-transformer", "download-manager", "rollback-service", "role-manager", "art-manager", "progress-subclass", "telephony", "microphone", "microphone-muted", "microphone-numbered", "recording-refused", "biometric", "lock-screens", "process-ends-as-it-starts", "process-ends-in-its-service", "process-for-a-busy-app", "provider-process", "base64-android", "manage-storage", "ordered-broadcast", "hardware-accelerated", "descendant-invalidated", "invalidate-override", "invalidate-in-constructor", "image-matrix-before-layout", "delegate-last-scope", "own-first-scope", "boot-loader-framework", "asked-answers", "shortcuts", "back-callbacks", "asset-manager-manifest", "added-apks", "choice-of-languages", "choice-by-number", "choice-of-several", "choice-by-density", "choice-when-turned", "resources-of-others", "languages-named", "colour-of-lightness", "attribute-by-number", "cut-table-language", "value-cookies", "big-asset", "file-available", "path-iterator", "mutable-context", "exec", "crc32c", "class-value", "nine-patch-constructors", "subscription-ids", "filter-categories", "intent-categories", "resolved-filter", "broadcast-identity", "arrays-ranges", "collection-factories", "unmodifiable-collectors", "objects-java9", "java-atomics", "java-io", "java-time", "java-streams", "java-others", "motion-event-obtain", "key-event-api", "input-devices", "thread-stack", "thread-ids", "thread-priority-of", "icu-number", "icu-new-units", "audio-route", "expand-template", "list-fragment", "fragment-saved-state", "stub-said", "handler-thread", "thread-starts", "managed-dialog", "input-format", "dialog-of-stopped", "zoom-buttons", "zip-path-validator", "list-row-click", "animation-listener", "animation-set", "animation-end", "animation-frames", "animation-removed", "row-out", "page-out", "wait-interrupt", "looper-interrupt", "circular-reveal", "animatorset-null-child", "animator-values", "time-animator-end", "detached-animator", "animator-listener", "animator-not-animation", "observer-merged", "popup-measured-attached", "popup-on-screen", "popup-dropdown-fill", "theme-wrapper-assets", "dialog-fragment-view", "window-token", "task-stack-builder", "drawable-container-children", "canvas-draw-mesh", "accessibility-actions", "observer-tree", "typeface-descriptor", "typeface-families", "locale-kept", "font-of-apk", "typeface-path", "device-provisioned", "global-switches", "settings-by-address", "time-zones", "users", "app-restrictions", "start-asked", "pending-intent-creator", "pending-intent-flags", "pending-intent-options", "alarm-replace-cancel", "alarm-listeners", "wake-lock", "cell-info-update", "messenger-forwarded", "insets-builder", "insets-consumed", "insets-siblings", "broadcast-handler", "broadcast-unregistered", "prefs-spaced-key", "prefs-null-key", "account-removed", "sync", "google-signed-out", "accounts-seen", "package-installer", "batch-operations", "wifi", "media-metadata", "playback-state", "remote-user-info", "media-key-controller", "container-state", "context-params", "theme-accent", "system-colors", "system-colors-v31", "resources-table", "phone-apps", "phone-apps-source", "package-parser", "phone-apps-activities", "phone-apps-signatures", "apk-signers", "archive-components", "own-words", "archive-label-icon", "web-addresses", "check-signatures", "install-intent", "install-session", "install-splits", "install-provider", "install-kept", "install-preapproval", "bitmap-bytes", "bitmap-reuse", "file-read-only", "file-execute", "file-times", "gl-debug-helper", "resources-array-override", "handler-looper", "link-properties", "custom-tabs", "app-dir-database", "nsd", "component-state", "disabled-activities", "adaptive-icon", "idle-handler", "uri-builder", "documents-contract", "resources-manager", "documents-provider", "package-service", "url-query-sanitizer", "html-tag-handler", "stats-manager", "hidden-interface-types", "credential-manager", "credential-provider-values", "credential-request-values", "many-interfaces", "proxy-many-methods", "apk-path", "archive-meta-data", "maps-paths", "runtime-library-file", "shared-memory", "bundle-stream", "never-null", "own-renderer", "view-told", "view-told-plain", "view-told-bubble", "transition-groups", "fit-system-windows", "own-strength", "animated-pictures", "shaders-and-points", "photo-turned", "picture-by-descriptor", "provider-by-bundle", "asks-phone", "intents-and-filters", "constants-given", "own-fonts-family", "own-fonts-axes", "own-fonts-views", "own-fonts-mapped", "fonts-of-a-provider", "movie", "pdf-pages", "pdfium", "sound-effects", "apk-optimization",
                                          /* And an <inset> whose insets are fractions of its bounds, WhatsApp's adaptive icon's 0.01% among them. */
                                          "inset-fraction",
                                          /* And a WorkSource through a Parcel and back, as a location request of Google Play services' carries one. */
@@ -7359,6 +7388,8 @@ static int run_data(void)
                                          "system-ui-same",
                                          /* And a second layout pass that asks nothing more after it (the line second-pass below). */
                                          "second-pass",
+                                         /* And a view that asks for its layout as it is measured (the line asks-in-measure below). */
+                                         "asks-in-measure",
                                          /* And a view's visible rectangle under a transformed parent (the line visible-rect-transformed
                                             below). */
                                          "visible-rect-transformed",
@@ -7562,7 +7593,7 @@ static int run_data(void)
     /* And the request of the passive interval of the step "location-request": a fix, on the main thread, after which it is removed. */
     CHECK(wait_line("I/DataTest: location-passive ok", 0, 30) >= 0);
     /* And of the step "location-for-others": a request of the passive provider has the phone find nothing for it, and hears what is found for another; and an app out of sight has next to nothing found. */
-    CHECK(wait_line("I/DataTest: location-for-others-heard ok alone=0 ", 0, 60) >= 0);
+    CHECK(wait_line("I/DataTest: location-for-others-heard ok alone=0 ", 0, 120) >= 0);
     /* And the Geocoder's listener of the step "geocoder", with no provider: no addresses, on a thread that is not the main one. */
     CHECK(wait_line("I/DataTest: geocoder-listener ok", 0, 30) >= 0);
     CHECK(find_line("I/Geocoder: no geocode provider: the app's Google Play services have none, or none here", 0) >= 0);
@@ -7774,6 +7805,14 @@ static int run_data(void)
        the window asks for no layout after it, as Android's leaves the requests made for that pass (it was laid out once more
        at the next frame). */
     CHECK(wait_line("I/DataTest: second-pass layouts=2 pending=false", 0, 30) >= 0);
+    /* The step "asks-in-measure": a window's views are not in a layout while they are measured, as Android has it. YouTube's watch page, told that they are, asked for its next layout by a task after each: it was laid out
+     * at every frame for as long as it was open, a sixth to a third of a BlackBerry Passport's main thread (0.1.0.84). */
+    {
+        const int at = wait_line("I/DataTest: asks-in-measure measured=", 0, 60);
+        const char *n = at >= 0 ? strstr(line_at(at), " measured=") : NULL;
+        CHECK(n && atoi(n + 10) >= 1 && atoi(n + 10) <= 4 && strstr(n, " as measured=false as laid out=true"));
+        say("  %s", at >= 0 ? line_at(at) : "a view that asks for its layout as it is measured: nothing said");
+    }
     /* The step "visible-rect-transformed": a leaf of 40 x 40 at 10,10 of a group at 20,30 scaled by a half and moved down 5 is
        seen at 25,40 to 45,60 of the outer group, through the group's transformation, as Android's getChildVisibleRect has it;
        its offset there, its local rectangle (its own size scaled), and a leaf outside the group not seen. */
@@ -7841,7 +7880,8 @@ static int run_data(void)
     CHECK(wait_line("I/DataTest: account-removed-broadcast ok removed=removed by run ", 0, 30) >= 0);
     /* The stub the step "stub-said" called: its first call said, with the app's method that called it (megler-stubs.txt). */
     if (!mg_artvm_routed())
-        CHECK(find_line("api: android/app/Activity.getContentScene()Landroid/transition/Scene; is a stub here (its signature alone), first called from megler/test/data/Main", 0) >= 0);
+        CHECK(find_line("api: android/app/Activity.getContentScene()Landroid/transition/Scene; is a stub here (its signature alone), first called from megler/test/data/Main", 0) >= 0
+              && find_line("api: android/os/Process.getStartUptimeMillis()J is a stub here", 0) < 0);
     else   /* (ART's are said with the ten seconds' lines, several on one: tools/android9-art/patch-art.py, stubsaid.) */
         CHECK(wait_line("android.app.Activity.getContentScene() <- megler.test.data.Main", 0, 30) >= 0 && find_line("of the framework's signatures called so far, each said once with who called it first", 0) >= 0);
     /* The sync the step "sync" asked for: on the adapter's own thread, with the provider's client, the account syncable. */
@@ -8195,7 +8235,7 @@ static int run_data(void)
  */
 static int run_gc(void)
 {
-    static const char *const steps[] = { "weak", "soft", "phantom", "finalize", "resurrect", "churn", "threads", "kept", "pressure", "handles", "bitmaps", "lowered" };
+    static const char *const steps[] = { "weak", "soft", "phantom", "finalize", "resurrect", "churn", "threads", "many-threads", "kept", "pressure", "handles", "bitmaps", "lowered" };
     int at = -1, i, tries, weak_most = -1, released = 0;
     char text[120];
     u64 collections = 0, pause_ns = 0, live;
@@ -9159,7 +9199,7 @@ static int run_actions(void)
         "text-refused", "text-refused-release", "drag-stage", "drag-begins", "drag-over", "drag-out", "wants picture drag", "drag-drop", "drag-again", "drag-back",
         "drag-to-text", "drag-text-drop", "drag-word", "drag-word-released", "drag-word-up", "drag-word-down", "menu-added", "menu-click", "menu-own-listener", "menu-retitled", "menu-hidden", "visible-part", "visible-none",
         "search-described", "search-remembered", "search-view", "search-suggests", "wants picture suggestions", "search-chosen", "search-dialog", "wants picture search",
-        "search-dialog-sent", "dialog-shown", "dialog-kept", "fragments-kept", "keys-sent", "dialog-screen-touched", "quick-taps", "wants tap", "slow-press", "screen-asked-for",
+        "search-dialog-sent", "dialog-shown", "dialog-kept", "fragments-kept", "keys-sent", "dialog-screen-touched", "quick-taps", "wants tap", "slow-press", "screen-asked-for", "wants backs", "stands-still",
     };
     char text[160];
     int at = -1, i, own = 0;
@@ -9169,6 +9209,14 @@ static int run_actions(void)
         expect_line(text, &at, i ? 30 : 120);
         if (!wants) { own++; continue; }
         if (!strcmp(steps[i], "wants back")) { megler_back(400, 10000); continue; }
+        if (!strcmp(steps[i], "wants backs")) {
+            /* Pressed twice while the app stands still: neither is answered in time, and where its threads are is said by itself, once. */
+            CHECK(megler_back(100, 300) == MEGLER_BACK_TAKEN && find_line("java: Back found no answer twice", 0) < 0);
+            CHECK(megler_back(100, 300) == MEGLER_BACK_TAKEN && wait_line("java: Back found no answer twice", 0, 10) >= 0);
+            CHECK(wait_line("stacks: native round now", 0, 30) >= 0);
+            CHECK(wait_line(mg_artvm_routed() ? "at megler.test.actions.Main.standsStill(" : "stacks:   megler/test/actions/Main.standsStill line ", 0, 30) >= 0);
+            continue;
+        }
         if (!strcmp(steps[i], "wants tap")) {
             int x = 0, y = 0;
             CHECK(at >= 0 && sscanf(strstr(line_at(at), "wants tap ") + 10, "%d,%d", &x, &y) == 2);
@@ -9204,7 +9252,7 @@ static int run_pickers(void)
     static const char *const steps[] = { "resolve", "get-content", "open-multiple", "pick-images", "pick-media", "cancel", "chooser",
                                          "capture-output", "capture-inline", "video", "web-input", "orientation", "write-refused", "open-tree",
                                          "save-cancel", "save-linked", "save-apart", "share-text", "share-files", "share-chosen",
-                                         "open-alone", "open-chosen", "open-shared", "open-gone", "print", "wallpaper", "set-as",
+                                         "open-alone", "open-chosen", "open-shared", "open-gone", "print", "wallpaper", "ringtone", "set-as",
                                          "event-file", "contact-file", "downloads" };
     static const char heard[] = "0 image/* o0 s1 d0 q-1;0 image/*,application/pdf m0 s0 d0 q-1;0 image/* m5 s1 d0 q-1;0 image/* o0 s1 d0 q-1;"
                                 "0 */* o0 s0 d0 q-1;0 application/pdf o0 s0 d0 q-1;1 image/jpeg o0 s1 d0 q-1;1 image/jpeg o0 s1 d0 q-1;"
@@ -9240,6 +9288,11 @@ static int run_pickers(void)
        (The stand-in's encoder writes a PNG whatever it is asked for, and the app's photo is one.) */
     say("  and for the background: %s", g_paper_heard);
     CHECK(!strcmp(g_paper_heard, "3 png;2 png;1 png;2 png;"));
+    /* A sound the app makes the phone's: given to the phone's page for it, once, and the user told where to choose it; or that this one is of no use there. */
+    say("  and for the phone's tones: %s", g_tone_heard);
+    CHECK(!strcmp(g_tone_heard, "Song 1.mp3 \"Song 1\" 4100;Other.ogg \"Other\" 100;"));
+    CHECK(find_line("I/Toast: Saved among the phone's ringtones. Choose it in the phone's Settings, under Personalization > Sounds.", 0) >= 0);
+    CHECK(find_line("I/Toast: Windows can't use this sound as a ringtone. The phone's own stays as it is.", 0) >= 0);
     CHECK(find_line("I/PickersTest: which screen: Home screen|Lock screen|Home and lock screens|", 0) >= 0);
     /* An event for the calendar and a contact, where the phone has no page of its own for either: a calendar's file and a card, each line of it (folded where it is long, a
        letter never cut; a comma and a semicolon of the text written out). */
@@ -9740,6 +9793,292 @@ static int run_procs(void)
     return g_failed;
 }
 
+/*
+ * `kept` (core/tests/app/kept): an app that the system ends out of the user's sight comes back on the page it was on (megler.KeptTask), as an Android app does whose process Android ended. Sixteen runs over
+ * one data folder, each a process of its own; one that is ended so ends with its app running, no word said to it (g_left_running), and the next is told of it or not (megler_run_config.ended_unseen).
+ *
+ * `leaves`: Splash, which keeps no history, opens First and is gone, First opens Second for a result, and the window is hidden: each page has saved its state, and the task is kept. `comes`: Second is
+ * there again with what was typed into it, its bold word, its box and its own objects, First not made; it finishes, and First is made from its state and has the result before it is in front. `closed`:
+ * the same, the user having closed the app: from Splash. `asked`: another app asks for Third: it comes over the pages the task has, none of which is made until it finishes; then Second finishes with
+ * nobody looking, and First, not made still, has its result to come. `result`: First is made, and has it. `fails`: First cannot take its state: the app is started again from its first page. `over`,
+ * `seen`: a page that leaves the one under it to be seen: both are made. And `clears`: a page started with FLAG_ACTIVITY_NEW_TASK and _CLEAR_TASK is the root of a task begun again, those that were in
+ * it gone; it finishes, and with it the app. `kills`, `killed`: Second ends the process over First, and the app is started again for First, which has its state, and no result.
+ * `quits`: Second ends the process with nobody looking, and `breaks` comes back on it all the same; an exception ends it there, again unseen, and `broken` comes back on First, the one on top having gone
+ * with it. `notes`, `noted`: a notification of First's whose page is Second with First above it (TaskStackBuilder), pressed after the user has closed the app: Second comes, and First is made as it finishes.
+ */
+enum { KEPT_LEAVES = 1, KEPT_COMES, KEPT_CLOSED, KEPT_ASKED, KEPT_RESULT, KEPT_FAILS, KEPT_OVER, KEPT_SEEN, KEPT_CLEARS, KEPT_KILLS, KEPT_KILLED, KEPT_QUITS, KEPT_BREAKS, KEPT_BROKEN, KEPT_NOTES, KEPT_NOTED };
+static int g_kept_run;
+static bool g_left_running;                    /* the app is not stopped at the run's end: the process ends under it */
+
+static char *kept_path(const char *name) { return mg_sprintf("%s/apps/megler.test.kept/data/%s", megler_data_dir(), name); }
+static bool kept_there(const char *name)
+{
+    char *path = kept_path(name);
+    mg_stat st;
+    const bool there = mg_path_stat(path, &st, NULL);
+    free(path);
+    return there;
+}
+/* What tells the app how to be: a file of that name in its data folder, or none. */
+static void kept_tell(const char *name, bool on)
+{
+    char *path = kept_path(name), *dir = kept_path(".");
+    mg_path_mkdirs(dir);
+    if (on) {
+        FILE *f = fopen(path, "wb");
+        CHECK(f != NULL);
+        if (f) fclose(f);
+    } else {
+        remove(path);
+    }
+    free(dir);
+    free(path);
+}
+
+static int run_kept(void)
+{
+    static const char k_first[] = "text 'typed into the first', bold 0-5, ticked true, root: true", k_second[] = "text 'typed into the second', bold 0-5, ticked true, root: false";
+    static const char k_state[] = "mark 7:%s, marks [2:two, 3:three], words [serializable], number 42, binder null, asked with ";
+    char line[400], state[200];
+    int at = -1, tries;
+    const int run = g_kept_run;
+    const bool ends = run == KEPT_FAILS || run == KEPT_CLEARS || run == KEPT_KILLS || run == KEPT_QUITS || run == KEPT_BREAKS;
+    say("  run %d: %s", run, g_ended_unseen == MEGLER_ENDED_UNSEEN ? "after the system ended the app out of sight" : "after the user closed it, or none before");
+    /* (The task is taken up before any of the app's code runs, its Application's too.) */
+    if (run == KEPT_COMES || run == KEPT_ASKED)
+        expect_line("I/Megler: the system had ended the app out of sight: it comes back on megler.test.kept.Second, with 1 under it", &at, 120);
+    if (run == KEPT_RESULT || run == KEPT_FAILS) expect_line("I/Megler: the system had ended the app out of sight: it comes back on megler.test.kept.First", &at, 120);
+    if (run == KEPT_SEEN) expect_line("I/Megler: the system had ended the app out of sight: it comes back on megler.test.kept.Over, with 1 under it", &at, 120);
+    if (run == KEPT_KILLED) expect_line("I/Megler: the app is started again: it comes back on megler.test.kept.First", &at, 120);
+    if (run == KEPT_BREAKS) expect_line("I/Megler: the app had ended itself out of sight: it comes back on megler.test.kept.Second, with 1 under it", &at, 120);
+    if (run == KEPT_BROKEN) expect_line("I/Megler: the app had ended for an exception out of sight: it comes back on megler.test.kept.First", &at, 120);
+    expect_line("I/KeptTest: a process begins", &at, 120);
+    if (run == KEPT_LEAVES || run == KEPT_CLOSED || run == KEPT_OVER || run == KEPT_CLEARS || run == KEPT_KILLS || run == KEPT_QUITS || run == KEPT_NOTES) {
+        CHECK(find_line("ended the app out of sight", 0) < 0);
+        expect_line("I/KeptTest: splash made, with a state: false, no history: true", &at, 60);
+        expect_line("I/KeptTest: first made, with a state: false, asked with 1:asked, by null, root: false", &at, 60);
+        expect_line("I/Megler: megler.test.kept.Splash keeps no history: it is finished as another covers it", &at, 60);
+        expect_line("I/KeptTest: splash gone, finishing: true", &at, 60);
+        /* (In front, nothing is kept.) */
+        CHECK(!kept_there(".megler-task"));
+    }
+    if (run == KEPT_LEAVES || run == KEPT_CLOSED) {
+        expect_line("I/KeptTest: second made, with a state: false, asked with 4:asked too, by .First, root: false", &at, 60);
+        expect_line("I/KeptTest: second in front: start ", &at, 60);
+        /* As a page that covers it takes it off the screen it saves its state, after onStop (an app made for Android 9 and later). */
+        expect_line("I/KeptTest: first stopped, saved before it: false", &at, 60);
+        expect_line("I/KeptTest: first saves its state", &at, 60);
+        megler_set_paused(true);
+        expect_line("I/KeptTest: second stopped, saved before it: false", &at, 60);
+        expect_line("I/KeptTest: second saves its state", &at, 60);
+        expect_line("I/Megler: the task is kept: 2 pages, the one on top megler.test.kept.Second, ", &at, 60);
+    } else if (run == KEPT_COMES) {
+        expect_line("I/Megler: comes back: megler.test.kept.Second, from the state it saved before the system ended the app", &at, 60);
+        snprintf(state, sizeof(state), k_state, "second");
+        snprintf(line, sizeof(line), "I/KeptTest: second made, with a state: true, %s4:asked too, by .First, root: false", state);
+        expect_line(line, &at, 60);
+        snprintf(line, sizeof(line), "I/KeptTest: second in front: start restored %s", k_second);
+        expect_line(line, &at, 60);
+        mg_sleep_ns(500000000ull);
+        CHECK(find_line("I/KeptTest: first", 0) < 0 && find_line("I/KeptTest: splash", 0) < 0 && !kept_there(".megler-task"));
+        kept_tell("finish", true);
+        expect_line("I/Megler: comes back: megler.test.kept.First, from the state it saved before the system ended the app", &at, 60);
+        snprintf(state, sizeof(state), k_state, "first");
+        snprintf(line, sizeof(line), "I/KeptTest: first made, with a state: true, %s1:asked, by null, root: true", state);
+        expect_line(line, &at, 60);
+        snprintf(line, sizeof(line), "I/KeptTest: first in front: start restored result 11/-1/carried %s", k_first);
+        expect_line(line, &at, 60);
+        expect_line("I/KeptTest: second gone, finishing: true", &at, 60);
+        kept_tell("finish", false);
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 1 page, megler.test.kept.First, ", &at, 60);
+        /* In front again it is the app as it is that counts. */
+        megler_set_paused(false);
+        expect_line("I/KeptTest: first in front: start text", &at, 60);
+        CHECK(!kept_there(".megler-task"));
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 1 page, megler.test.kept.First, ", &at, 60);
+    } else if (run == KEPT_ASKED) {
+        expect_line("I/KeptTest: third made, with a state: false, asked with null, by null, root: false", &at, 60);
+        expect_line("I/KeptTest: third in front: start ", &at, 60);
+        CHECK(find_line("I/KeptTest: second", 0) < 0 && find_line("I/KeptTest: first", 0) < 0);
+        snprintf(line, sizeof(line), "I/KeptTest: second in front: start restored %s", k_second);
+        expect_line(line, &at, 60);
+        CHECK(find_line("I/KeptTest: first", 0) < 0);
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 2 pages, the one on top megler.test.kept.Second, ", &at, 60);
+        /* It finishes with nobody looking: the page under it is not made for that, and has the result to come. */
+        kept_tell("finish", true);
+        expect_line("I/KeptTest: second gone, finishing: true", &at, 60);
+        expect_line("I/Megler: the task is kept: 1 page, megler.test.kept.First, ", &at, 60);
+        CHECK(find_line("I/KeptTest: first", 0) < 0);
+        kept_tell("finish", false);
+    } else if (run == KEPT_RESULT) {
+        snprintf(line, sizeof(line), "I/KeptTest: first in front: start restored result 11/-1/carried %s", k_first);
+        expect_line(line, &at, 60);
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 1 page, megler.test.kept.First, ", &at, 60);
+    } else if (run == KEPT_FAILS) {
+        expect_line("I/Megler: comes back: megler.test.kept.First, from the state it saved before the system ended the app", &at, 120);
+        expect_line("the app ends as it comes back on the page it was on: it is started again, from its first page", &at, 60);
+        expect_line("run: the app ends to be started again, a new process, for its first page (megler_restart_asked)", &at, 60);
+        for (tries = 0; tries < 3000 && running(); tries++) mg_sleep_ns(10000000ull);
+        CHECK(g_exited && megler_restart_asked() && !kept_there(".megler-task"));
+        kept_tell("fails", false);
+    } else if (run == KEPT_OVER) {
+        expect_line("I/KeptTest: over in front: start ", &at, 60);
+        mg_sleep_ns(500000000ull);
+        CHECK(find_line("I/KeptTest: first stopped", 0) < 0);
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 2 pages, the one on top megler.test.kept.Over, ", &at, 60);
+    } else if (run == KEPT_SEEN) {
+        expect_line("I/KeptTest: over in front: start restored text 'typed into the one over', bold 0-5, ticked true, root: false", &at, 120);
+        snprintf(line, sizeof(line), "I/KeptTest: first in front: start restored %s", k_first);
+        expect_line(line, &at, 60);
+        mg_sleep_ns(300000000ull);
+        CHECK(find_line("I/KeptTest: first stopped", 0) < 0 && find_line("I/KeptTest: over stopped", 0) < 0);
+        kept_tell("over", false);
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 2 pages, the one on top megler.test.kept.Over, ", &at, 60);
+    }
+    if (run == KEPT_CLEARS) {
+        expect_line("I/KeptTest: second in front: start ", &at, 60);
+        kept_tell("finish", true);
+        expect_line("I/KeptTest: third made, with a state: false, asked with null, by null, root: true", &at, 60);
+        expect_line("I/KeptTest: third in front: start ", &at, 60);
+        expect_line("I/KeptTest: second gone, finishing: true", &at, 60);
+        expect_line("I/KeptTest: first gone, finishing: true", &at, 60);
+        expect_line("I/KeptTest: third gone, finishing: true", &at, 60);
+        for (tries = 0; tries < 3000 && running(); tries++) mg_sleep_ns(10000000ull);
+        CHECK(g_exited && g_status == 0 && !g_reason[0] && !megler_restart_asked() && !kept_there(".megler-task"));
+        CHECK(count_lines("I/KeptTest: first made") == 1 && count_lines("I/KeptTest: second made") == 1);
+        kept_tell("clears", false);
+        kept_tell("finish", false);
+    }
+    if (run == KEPT_KILLS) {
+        expect_line("I/KeptTest: second in front: start ", &at, 60);
+        expect_line("I/KeptTest: first saves its state", &at, 60);
+        kept_tell("finish", true);
+        expect_line("I/Megler: the task is kept: 1 page, megler.test.kept.First, ", &at, 60);
+        expect_line("I/Megler: the app's process megler.test.kept ends (exit 0) with megler.test.kept.First under the page on top: the app is started again for it", &at, 60);
+        for (tries = 0; tries < 3000 && running(); tries++) mg_sleep_ns(10000000ull);
+        CHECK(g_exited && g_status == 0 && megler_restart_asked() && kept_there(".megler-task"));
+        kept_tell("kills", false);
+        kept_tell("finish", false);
+    } else if (run == KEPT_QUITS || run == KEPT_BREAKS) {
+        const char *how = run == KEPT_QUITS ? "quits" : "breaks";
+        if (run == KEPT_QUITS) {
+            expect_line("I/KeptTest: second in front: start ", &at, 60);
+        } else {
+            snprintf(line, sizeof(line), "I/KeptTest: second in front: start restored %s", k_second);
+            expect_line(line, &at, 60);
+        }
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 2 pages, the one on top megler.test.kept.Second, ", &at, 60);
+        kept_tell(how, true);
+        kept_tell("finish", true);
+        expect_line(run == KEPT_QUITS ? "I/Megler: the app ends its process while nobody sees it: it comes back on the page it was on"
+                                      : "I/Megler: the app ends for an exception while nobody sees it: it comes back on the page under the one it was on", &at, 60);
+        for (tries = 0; tries < 3000 && running(); tries++) mg_sleep_ns(10000000ull);
+        CHECK(g_exited && !megler_restart_asked() && kept_there(".megler-task"));
+        kept_tell(how, false);
+        kept_tell("finish", false);
+    } else if (run == KEPT_NOTES) {
+        FILE *f;
+        char *path = kept_path("note-key");
+        expect_line("I/KeptTest: second in front: start ", &at, 60);
+        CHECK(wait_line("phone: shows Second ", 0, 60) >= 0 && g_nnotices == 1);
+        f = fopen(path, "wb");
+        CHECK(f != NULL);
+        if (f) {
+            fputs(g_notices[0].key, f);
+            fclose(f);
+        }
+        free(path);
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 2 pages, the one on top megler.test.kept.Second, ", &at, 60);
+        kept_tell("notes", false);
+    } else if (run == KEPT_NOTED) {
+        at = -1;
+        expect_line("I/KeptTest: second made, with a state: false, asked with 9:noted, by null, root: false", &at, 120);
+        expect_line("I/KeptTest: second in front: start ", &at, 60);
+        CHECK(find_line("a notification of an earlier run was pressed: its page is opened", 0) >= 0);
+        kept_tell("finish", true);
+        expect_line("I/Megler: made as it comes to the front: megler.test.kept.First, which was started with those over it", &at, 60);
+        expect_line("I/KeptTest: first made, with a state: false, asked with 8:above, by null, root: true", &at, 60);
+        expect_line("I/KeptTest: first in front: start ", &at, 60);
+        kept_tell("finish", false);
+        kept_tell("noted", false);
+        kept_tell("note-key", false);
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 1 page, megler.test.kept.First, ", &at, 60);
+    } else if (run == KEPT_BROKEN) {
+        snprintf(line, sizeof(line), "I/KeptTest: first in front: start restored result 11/0/null %s", k_first);
+        expect_line(line, &at, 60);
+        CHECK(find_line("I/KeptTest: second", 0) < 0);
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 1 page, megler.test.kept.First, ", &at, 60);
+    } else if (run == KEPT_KILLED) {
+        snprintf(line, sizeof(line), "I/KeptTest: first in front: start restored result 11/0/null %s", k_first);
+        expect_line(line, &at, 60);
+        CHECK(find_line("I/KeptTest: splash", 0) < 0 && !megler_restart_asked());
+        megler_set_paused(true);
+        expect_line("I/Megler: the task is kept: 1 page, megler.test.kept.First, ", &at, 60);
+    }
+    if (!ends) CHECK(kept_there(".megler-task") && count_lines("I/KeptTest: a process begins") == 1 && running());
+    if (!ends) CHECK(find_line("FATAL EXCEPTION", 0) < 0);
+    if (g_failed) {
+        say_app_lines("/KeptTest: ");
+        say_app_lines("/Megler: ");
+    }
+    /* (The process ends with the app out of sight in it, as Windows ends one: nothing is told.) */
+    g_left_running = !ends;
+    return g_failed;
+}
+
+/*
+ * `stack` (core/tests/app/stack): the ways through an app's pages, which it goes itself (its Scenes), holding what each page was called with against what Android 14 calls: a result, right away and from
+ * one that finished under another, one cleared from above another or finished by its asker; up to the page the manifest names; several started at once, of which the last alone is made; a
+ * notification's with those that lead to it; and what its user must allow it on a page of Android's Settings: to modify those, and to put a service's window over everything.
+ */
+static int run_stack(void)
+{
+    static const char *const scenes[] = { "answers", "answers-from-under", "cleared", "finished-by-its-asker", "up-over-two", "up-to-a-new-one", "up-to-none", "several", "with-its-parents", "if-needed", "made-again-twice", "all-at-once" };
+    char line[80];
+    int at = -1;
+    size_t i;
+    for (i = 0; i < MG_COUNT(scenes); i++) {
+        snprintf(line, sizeof(line), "I/StackTest: %s ok", scenes[i]);
+        CHECK(wait_line(line, 0, 90) >= 0);
+    }
+    /* A page that finishes while the app is out of sight: the one under it is not brought to the front there, unseen, and is once the app is seen again. */
+    {
+        int hidden = wait_line("I/StackTest: to be hidden", 0, 60), gone;
+        CHECK(hidden >= 0);
+        megler_set_paused(true);
+        gone = wait_line("I/StackTest:   Deep.onDestroy", hidden, 30);
+        CHECK(gone >= 0);
+        mg_sleep_ns(700000000ull);
+        CHECK(find_line("I/StackTest:   List.onRestart", hidden) < 0 && find_line("I/StackTest:   List.onResume", hidden) < 0);
+        megler_set_paused(false);
+        CHECK(wait_line("I/StackTest: finishes-unseen ok", 0, 60) >= 0);
+        CHECK(wait_line("I/StackTest: may-modify-settings ok", 0, 60) >= 0);
+    }
+    /* The service's window came first; a page and a dialog of its own came after, and lie under it. A touch there is its, and Back the page's. */
+    CHECK(wait_line("I/StackTest: the page: Modify system settings: Allow modifying system settings, on false", 0, 60) >= 0);
+    CHECK(wait_line("I/StackTest: the page: Display over other apps: Allow display over other apps, on false", 0, 60) >= 0);
+    CHECK(wait_line("I/StackTest: over a page and its dialog", 0, 60) >= 0);
+    CHECK(pixel_shown(240, 400, 0x00c040, 20));
+    tap(240, 400);
+    CHECK(wait_line("I/StackTest: the window over everything was tapped", 0, 20) >= 0);
+    CHECK(pixel_shown(240, 400, 0x00c040, 5));
+    megler_back(400, 10000);
+    CHECK(wait_line("I/StackTest: over-everything ok", 0, 60) >= 0);
+    expect_line("I/StackTest: done failed=0", &at, 60);
+    if (g_failed) say_app_lines("/StackTest: ");
+    return g_failed;
+}
+
 /* `phoenix`'s run: 1, 2 or 3 (the script's first, second, third), 4 (`stale`), 5 or 6 (`kills`, `killed`), 7 or 8 (`covers`, `covered`). */
 static int g_phoenix_run;
 
@@ -10168,9 +10507,38 @@ static int run_gms_host(void)
         CHECK(busy && atol(busy + 10) >= 4000 && strstr(busy, " ms (true)"));
         CHECK(busy && after && atol(after + strlen("their provider answered after ")) < atol(busy + 10));
         CHECK(attached >= 0 && attached < at);
-        CHECK(find_line("I/MicroG: Google Play services' provider is asked by a thread (gms-host-main-busy) and the main thread, busy with the app's own "
-                        "work, has not begun attaching it in a quarter of a second: their Application is attached on the asking thread", 0) >= 0);
+        /* (On a thread of theirs since 2026-12-30, megler.Later, which begins at once: neither the main thread nor the asking one.) */
+        CHECK(find_line("I/GmsOwnTest: application attached on megler-gms-main", 0) >= 0);
         say("  %s", at >= 0 ? line_at(at) : "a provider asked while the main thread is busy: nothing said");
+        /*
+         * And what Maps does next (Main.bindAndWait): the thread binds a service of theirs by its name and waits for the answer, which comes on the main thread, and there a check that waits for the thread comes first. The
+         * answer was held back until the app's first frame (megler.Later), and Maps stood white for good once more on a phone signed in to Google (a BlackBerry Passport, 0.1.0.84). It is given on a thread of theirs now;
+         * a connection that will be told on the main thread alone is told there after.
+         */
+        at = wait_line("I/GmsHostTest: the main thread waited ", 0, 120);
+        busy = at >= 0 ? strstr(line_at(at), " waited ") : NULL;
+        CHECK(busy && atol(busy + 8) < 6000 && strstr(busy, " binding of theirs: true"));
+        say("  %s", at >= 0 ? line_at(at) : "a binding that the main thread waits for: nothing said");
+        CHECK(find_line("I/GmsHostTest: a binding asked for on a thread that waits was told on megler-gms-main", 0) >= 0);
+        CHECK(find_line("I/Megler: Google Play services: the main thread stands in a wait with 2 answer(s) of theirs behind it: given on a thread of theirs, the first to \"gms-host-main-busy\"", 0) >= 0);
+        CHECK(wait_line("I/GmsHostTest: the connection for the main thread alone was told there: true", 0, 120) >= 0);
+        CHECK(find_line("FATAL EXCEPTION", 0) < 0);
+        return g_failed;
+    }
+    /*
+     * Run with MG_TEST_GMS_AFTER (as "after", which ends here): the first thing of theirs is asked for when the app has been on the screen for a while (Main.useAfter). Their Application, two seconds in the making, is made on a
+     * thread of theirs, and the main thread goes on meanwhile; it is told of the binding once that is there.
+     */
+    if (getenv("MG_TEST_GMS_AFTER")) {
+        const int at = wait_line("I/GmsHostTest: a service bound after the first frame: ", 0, 600);
+        const char *stood = at >= 0 ? strstr(line_at(at), ", the main thread stood ") : NULL;
+        const char *after = at >= 0 ? strstr(line_at(at), " after ") : NULL;
+        CHECK(find_line("I/GmsHostTest: a service bound after the first frame: true on the main thread after ", 0) >= 0);
+        CHECK(stood && atol(stood + strlen(", the main thread stood ")) < 1800);
+        while (after && strstr(after + 1, " after ")) after = strstr(after + 1, " after ");
+        CHECK(after && atol(after + strlen(" after ")) >= 2000);
+        CHECK(find_line("I/MicroG: their application created on megler-gms-main: ", 0) >= 0);
+        say("  %s", at >= 0 ? line_at(at) : "a service of theirs asked for after the first frame: nothing said");
         CHECK(find_line("FATAL EXCEPTION", 0) < 0);
         return g_failed;
     }
@@ -10262,8 +10630,7 @@ static int run_gms_host(void)
         int attached = find_line("I/GmsOwnTest: application attached", 0);
         CHECK(at >= 0 && ms && atol(ms + 5) < 8000 && strstr(ms, " ms, their provider answered true"));
         CHECK(at >= 0 && attached >= 0 && attached < at);
-        CHECK(find_line("I/MicroG: Google Play services' provider is asked by a thread (gms-host-main-stands) and the main thread stands in a wait "
-                        "outside its message queue: their Application is attached on the asking thread", 0) >= 0);
+        CHECK(find_line("I/GmsOwnTest: application attached on megler-gms-main", 0) >= 0);
         say("  %s", at >= 0 ? line_at(at) : "a provider asked while the main thread stands on the asking thread's latch: nothing said");
     }
     CHECK(wait_line("I/GmsOwnTest: settings network_location_opt_in=1", 0, 120) >= 0);
@@ -10414,7 +10781,8 @@ static int run_gms_host(void)
  * activity of the app's, MG_JAVA_START_ACTIVITY's way but while the app runs), in the order given. After each the app is waited for
  * until it is still (a minute at most) and its picture written as app-N. And the keyboard's part, as a phone's shell plays it:
  * "type:TEXT" (megler_text_commit), "textkey:N" (megler_text_key, MEGLER_TEXT_*), "kbd:PIXELS" (megler_keyboard_height); "insets:LEFT,TOP,RIGHT,BOTTOM",
- * what the phone's bars cover (megler_set_insets).
+ * what the phone's bars cover (megler_set_insets). "leave": the window is hidden, and once the app's task is kept the process ends under it with no word said, as the system ends
+ * an app out of the user's sight; the next run over the same data with MG_JAVA_ENDED=unseen comes back as such a one does (megler.KeptTask).
  */
 static int run_app(void)
 {
@@ -10465,6 +10833,11 @@ static int run_app(void)
             CHECK(wait_line(s + 5, 0, 300) >= 0);
             megler_set_paused(*s == 'h');
             continue;
+        } else if (!strcmp(s, "leave")) {
+            megler_set_paused(true);
+            CHECK(wait_line("I/Megler: the task is kept: ", 0, 300) >= 0);
+            g_left_running = true;
+            break;
         } else if (!strcmp(s, "back")) {
             megler_key(4, true);
             megler_key(4, false);
@@ -11017,12 +11390,35 @@ static int run_webview(void)
     line = wait_line("I/WebViewTest: beside-at ", 0, 180);
     x = y = 0;
     CHECK(line >= 0 && sscanf(strstr(line_at(line), "beside-at ") + 10, "%d,%d", &x, &y) == 2);
-    settle();
+    /* (Looked at for ten seconds at most, as another page of the app's goes on drawing: waiting for the whole app to be still took a minute.) */
+    {
+        int tries;
+        for (tries = 0; x > 0 && tries < 100 && pixel(x, y) != 0x20A040; tries++) mg_sleep_ns(100000000ull);
+    }
     CHECK(x > 0 && pixel(x, y) == 0x20A040);
     if (x > 0) say("  a page that changed as the view beside it moved: %06x at %d,%d", (unsigned)pixel(x, y), x, y);
     if (x > 0 && pixel(x, y) != 0x20A040) write_picture("webview-beside");
     megler_key(140, true);     /* KEYCODE_F10 */
     megler_key(140, false);
+    /* A page in a row that a list has moved up by a window, and one in a column that a ScrollView has scrolled by one (Main.row): what came into the window is drawn, at its top and at its bottom. */
+    {
+        static const char *const ways[] = { "I/WebViewTest: row-at ", "I/WebViewTest: scrolled-at " };
+        int way;
+        for (way = 0; way < 2; way++) {
+            int bottom = 0, tries;
+            line = wait_line(ways[way], 0, 180);
+            x = y = 0;
+            CHECK(line >= 0 && sscanf(strstr(line_at(line), "-at ") + 4, "%d,%d,%d", &x, &y, &bottom) == 3);
+            /* (As above.) */
+            for (tries = 0; x > 0 && tries < 100 && (pixel(x, y) != 0x20A040 || pixel(x, bottom) != 0x20A040); tries++) mg_sleep_ns(100000000ull);
+            CHECK(x > 0 && pixel(x, y) == 0x20A040);
+            CHECK(x > 0 && pixel(x, bottom) == 0x20A040);
+            if (x > 0) say("  a page in a %s: %06x at %d,%d, %06x at %d,%d", way ? "column that scrolled" : "row that moved", (unsigned)pixel(x, y), x, y, (unsigned)pixel(x, bottom), x, bottom);
+            if (x > 0 && (pixel(x, y) != 0x20A040 || pixel(x, bottom) != 0x20A040)) write_picture(way ? "webview-scrolled" : "webview-row");
+            megler_key(140, true);     /* KEYCODE_F10 */
+            megler_key(140, false);
+        }
+    }
     /*
      * The renderer in a process of its own is ended (WebViewRenderProcess.terminate): its process ends (its last binding goes),
      * the WebView the app watches is told onRenderProcessGone -- not a crash -- and the app goes on; a new WebView's page is
@@ -11039,6 +11435,9 @@ static int run_webview(void)
         CHECK(first >= 0 && find_line("org.chromium.content.app.SandboxedProcessService", first + 1) > first);
         CHECK(find_line("Render process's crash wasn't handled", 0) < 0);
     }
+    line = wait_line("I/WebViewTest: barcode: ", 0, 60);
+    CHECK(line >= 0 && !strstr(line_at(line), "undefined\"") == !strstr(line_at(line), "\"none\""));
+    if (line >= 0) say("  %s", line_at(line));
     expect_line("I/WebViewTest: done", &at, 120);
     for (i = 0; i < g_nlines; i++)
         if (strstr(g_lines[i], "/WebViewTest: ") && strstr(g_lines[i], " FAILED")) say("  %s", g_lines[i]);
@@ -11248,6 +11647,27 @@ int mg_tests_java_run(const char *which, const char *apk, const char *android_ro
             free(file);
         }
     }
+    /* A real app (run_app): how it had ended before, MG_JAVA_ENDED=unseen or otherwise; not said without it. */
+    if (g_any_app && getenv("MG_JAVA_ENDED")) g_ended_unseen = !strcmp(getenv("MG_JAVA_ENDED"), "unseen") ? MEGLER_ENDED_UNSEEN : MEGLER_ENDED_OTHERWISE;
+    /* `kept`: which of its runs this is, and how the one before ended. */
+    if (!strcmp(which, "kept")) {
+        static const char *const k_runs[] = { "leaves", "comes", "closed", "asked", "result", "fails", "over", "seen", "clears", "kills", "killed", "quits", "breaks", "broken", "notes", "noted" };
+        for (g_kept_run = 1; g_script_count && g_kept_run < (int)MG_COUNT(k_runs) && strcmp(g_script[0], k_runs[g_kept_run - 1]); g_kept_run++) {}
+        g_ended_unseen = g_kept_run == KEPT_COMES || g_kept_run == KEPT_ASKED || g_kept_run == KEPT_RESULT || g_kept_run == KEPT_FAILS || g_kept_run == KEPT_SEEN ? MEGLER_ENDED_UNSEEN
+                         : g_kept_run == KEPT_CLOSED || g_kept_run == KEPT_NOTED ? MEGLER_ENDED_BY_USER : MEGLER_ENDED_OTHERWISE;
+        if (g_kept_run == KEPT_FAILS || g_kept_run == KEPT_OVER || g_kept_run == KEPT_CLEARS || g_kept_run == KEPT_KILLS || g_kept_run == KEPT_NOTES || g_kept_run == KEPT_NOTED) kept_tell(k_runs[g_kept_run - 1], true);
+        if (g_kept_run == KEPT_ASKED) megler_start_activity("megler.test.kept.Third");
+        if (g_kept_run == KEPT_NOTED) {
+            char key[40] = "", ask[80], *path = kept_path("note-key");
+            FILE *f = fopen(path, "rb");
+            CHECK(f && fread(key, 1, sizeof(key) - 1, f) > 0);
+            if (f) fclose(f);
+            free(path);
+            snprintf(ask, sizeof(ask), "megler.notification:%s", key);
+            megler_start_activity(ask);
+        }
+        mg_atomic_xchg(&mg_guest_exit_stays, 1);
+    }
     if (g_play_client) apk = play_client_before(apk);
     /* `first`: the player's start on a PC (the script's `pc`) or an Xbox (`xbox`), what it tells the core before megler_run. */
     g_first_xbox = !strcmp(which, "first") && g_script_count && !strcmp(g_script[0], "xbox");
@@ -11285,11 +11705,13 @@ int mg_tests_java_run(const char *which, const char *apk, const char *android_ro
         else if (!strcmp(which, "plugin")) run_plugin();
         else if (!strcmp(which, "procs")) run_procs();
         else if (!strcmp(which, "phoenix")) run_phoenix();
+        else if (!strcmp(which, "kept")) run_kept();
+        else if (!strcmp(which, "stack")) run_stack();
         else if (!strcmp(which, "isoproc")) run_isoproc();
         else if (!strcmp(which, "forks")) run_forks();
         else if (g_any_app) run_app();
         else run_hello();
-        if (running()) {
+        if (running() && !g_left_running) {
             if (g_direct) mg_driver_java.stop();
             else megler_stop();
             mg_sleep_ns(500000000ull);

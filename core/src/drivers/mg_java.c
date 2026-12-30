@@ -210,6 +210,9 @@ static const char *text_of(mg_jobj *s)
 /* The phone's look (megler_set_theme): its accent colour, 0 for none, and whether it is dark. */
 static volatile i32 g_theme_accent, g_theme_night;
 
+/* The phone's modem firmware (megler_set_radio_version): Build.getRadioVersion, the property gsm.version.baseband. */
+static char g_radio_version[128];
+
 /*
  * Who says a line of the log: with a file "log-where-<words>" in the flags folder each of the app's lines (and Google Play services') that has those words is followed by the
  * Java stack of the thread that logged it ("java.lang.Exception: Stack trace", System.err). Up to four such files.
@@ -1151,6 +1154,13 @@ static void gms_boot_news(void)
 N(Native_flag)
 {
     const char *name = text_of(c->args[0].l);
+#if defined(MG_APPX_XBOX)
+    /* AppRunner handles the wheel separately. Send primary drags as touch in Play Store. */
+    if (name && !strcmp(name, "mouse-as-touch") && !strcmp(J.package, "com.android.vending")) {
+        c->ret.z = true;
+        return;
+    }
+#endif
     c->ret.z = mg_flag_kept(name) || (name && !strcmp(name, "gms-no-boot") && gms_boot_hold()) || (name && !strcmp(name, "gms-boot-messages") && gms_boot_messages());
 }
 /* gmsApart(what): Google Play services in a process of their own for an app that needs its addresses (run/mg_apart.h): 0 whether this app is to have
@@ -2285,6 +2295,8 @@ N(Native_systemName)
     c->ret.l = mg_dvm_new_string("Windows");
 #endif
 }
+/* radioVersion(): the phone's modem firmware, "unknown" where the shell did not say it (megler_set_radio_version). */
+N(Native_radioVersion) { c->ret.l = mg_dvm_new_string(g_radio_version[0] ? g_radio_version : "unknown"); }
 N(Native_paletteTone) { c->ret.i = (i32)megler_palette_tone((uint32_t)c->args[0].i, (int)c->args[1].i, (int)c->args[2].i); }
 
 /* share(text), openUrl(uri): to the shell (megler_system_host); said in the log either way. */
@@ -2400,6 +2412,17 @@ N(Native_wallpaper)
     free(host);
 }
 
+/* saveTone(path, name): a sound of the app's files for the phone's own page that keeps one among its tones (megler_system_host.save_tone, megler.Tones): what came of it,
+   once the user is back; of null, whether there is such a page. */
+N(Native_saveTone)
+{
+    const megler_system_host *s = &J.config->system;
+    char *host = c->args[0].l ? mg_fs_host_path(text_of(c->args[0].l)) : NULL, *name = c->args[1].l ? mg_strdup(text_of(c->args[1].l)) : NULL;
+    c->ret.i = s->save_tone && (host || !c->args[0].l) ? s->save_tone(s->user, host, name) : MEGLER_TONE_NONE;
+    free(host);
+    free(name);
+}
+
 /* webTabs(): whether a browser's Custom Tab is to be a screen of the app's own (megler_system_host.web_tabs, megler.BrowserTab). */
 N(Native_webTabs) { c->ret.z = J.config->system.web_tabs; }
 
@@ -2478,6 +2501,14 @@ N(Native_requestedActivity)
 
 /* restartAsked(activity): the app's own process ends with activities still to come (megler.Restarts): megler_restart_asked. */
 N(Native_restartAsked) { mg_run_restart_asked(c->args[0].l ? text_of(c->args[0].l) : NULL); }
+
+/* howItEnded(): how the app ended when it last ran, MEGLER_ENDED_* (megler.KeptTask). meglerIs(): which Megler this is. */
+N(Native_howItEnded) { c->ret.i = mg_run_config()->ended_unseen; }
+/* keepsTasks(): whether the shell says such a thing at all; the flag no-kept-task: nothing is kept. */
+N(Native_keepsTasks) { c->ret.z = mg_run_config()->ended_unseen != MEGLER_ENDED_NOT_SAID && !mg_flag("no-kept-task"); }
+/* comesBack(on): the app is brought back on the page it was on; a fault from here on until `false` has it started again, from its first page. */
+N(Native_comesBack) { mg_run_comes_back(c->args[0].z != 0); }
+N(Native_meglerIs) { c->ret.l = mg_dvm_new_string(mg_run_config()->package_version ? mg_run_config()->package_version : megler_version()); }
 
 /* killing(): Process.killProcess of the app's own process, which halts next: no exit handlers of its native code run. */
 N(Native_killing) { (void)c; mg_atomic_xchg(&mg_guest_exit_now, 1); }
@@ -3209,6 +3240,8 @@ static struct {
     u32 left;                          /* the Back that was being waited for when the app went to the back */
     bool waiting;
     u64 late_ns;                       /* when the app went to the back with no Back waiting; 0: not since the last Back or touch */
+    int unanswered;                    /* Backs one after another that the main thread did not answer in time */
+    bool stood;                        /* where every thread stood was said for them, once a run */
 } B;
 
 static void back_init(void)
@@ -3379,6 +3412,10 @@ static const mg_jhle k_native[] = {
     { "megler/Native", "launchApp", NULL, Native_launchApp },
     { "megler/Native", "requestedActivity", NULL, Native_requestedActivity },
     { "megler/Native", "restartAsked", NULL, Native_restartAsked },
+    { "megler/Native", "howItEnded", NULL, Native_howItEnded },
+    { "megler/Native", "keepsTasks", NULL, Native_keepsTasks },
+    { "megler/Native", "comesBack", NULL, Native_comesBack },
+    { "megler/Native", "meglerIs", NULL, Native_meglerIs },
     { "megler/Native", "killing", NULL, Native_killing },
     { "megler/Native", "uninstallApp", NULL, Native_uninstallApp },
     { "megler/Native", "backgroundApp", NULL, Native_backgroundApp },
@@ -3423,6 +3460,7 @@ static const mg_jhle k_native[] = {
     { "megler/Native", "nightMode", NULL, Native_nightMode },
     { "megler/Native", "accentColor", NULL, Native_accentColor },
     { "megler/Native", "systemName", NULL, Native_systemName },
+    { "megler/Native", "radioVersion", NULL, Native_radioVersion },
     { "megler/Native", "paletteTone", NULL, Native_paletteTone },
     { "megler/Native", "dnsServers", NULL, Native_dnsServers },
     { "megler/Native", "traffic", NULL, Native_traffic },
@@ -3437,6 +3475,7 @@ static const mg_jhle k_native[] = {
     { "megler/Native", "addEvent", NULL, Native_addEvent },
     { "megler/Native", "openFile", NULL, Native_openFile },
     { "megler/Native", "wallpaper", NULL, Native_wallpaper },
+    { "megler/Native", "saveTone", NULL, Native_saveTone },
     { "megler/Native", "webTabs", NULL, Native_webTabs },
     { "megler/Native", "exit", NULL, Native_exit },
     { "megler/Native", "backDone", NULL, Native_backDone },
@@ -4424,6 +4463,12 @@ static void hot_say(u32 samples, u32 outside, u32 collecting)
  * while was said to stand, twice a run at times, and the one that stood for good later was not said any more.)
  */
 #define STUCK_AFTER_NS 5000000000ull
+/* (The flag stuck-ms-<N>: after so many ms, 100 to 60000, for a wait that is long and ends, as Play Store's before its first frame.) */
+static void stuck_ms_flag(const char *rest, void *user)
+{
+    const int n = atoi(rest);
+    if (n >= 100 && n <= 60000) *(u64 *)user = (u64)n * 1000000ull;
+}
 static bool main_waits(const mg_dvm_thread *t, const mg_dvm_method *m)
 {
     if (t->waiting_monitor) return true;
@@ -5030,7 +5075,7 @@ static MG_HOSTCB void hot_main(void *arg)
     u32 samples = 0, outside = 0, collecting = 0, stuck_said = 0;
     /* (With the flag stuck-all, a wait is said again every 2 s, 8 reports in all: what the other threads do meanwhile.) */
     int stuck_all = -1;
-    u64 stuck_said_at = 0;
+    u64 stuck_said_at = 0, stuck_after = STUCK_AFTER_NS;
     u64 since = mg_time_monotonic_ns(), wait_since = 0, wait_last = 0, looked_at = since;
     u64 said_at = 0, census_at = 0, census_took = 0;    /* the last ten seconds that were said; the memory's lines, and what they took */
     i32 idle_ms = 0;
@@ -5047,6 +5092,7 @@ static MG_HOSTCB void hot_main(void *arg)
     const bool art = mg_artvm_routed();
     bool started = !art;
     (void)arg;
+    mg_flags_each("stuck-ms-", stuck_ms_flag, &stuck_after);
     /* (Memory running short: nothing told this app yet; what was refused before it ran is not its news.) */
     P.told = P.phone = 0;
     P.short_seen = false;
@@ -5079,7 +5125,7 @@ static MG_HOSTCB void hot_main(void *arg)
                 art_wait = kind;
                 wait_since = kind ? at : 0;
                 wait_said = false;
-            } else if (kind && !wait_said && stuck_said < 6 && at - wait_since >= STUCK_AFTER_NS) {      /* (Six times a run: the wait an app never leaves may come after some that it did.) */
+            } else if (kind && !wait_said && stuck_said < 6 && at - wait_since >= stuck_after) {      /* (Six times a run: the wait an app never leaves may come after some that it did.) */
                 wait_said = true;
                 stuck_said++;
                 mg_artvm_stuck_say((int)((at - wait_since) / 1000000000ull));
@@ -5136,7 +5182,7 @@ static MG_HOSTCB void hot_main(void *arg)
                     wait_last = at;
                     if (stuck_all < 0) stuck_all = mg_flag("stuck-all") ? 1 : 0;
                     if (wait_said && stuck_all && stuck_said < 8 && at - stuck_said_at >= 2000000000ull) wait_said = false;
-                    if (!wait_said && stuck_said < (stuck_all ? 8u : 3u) && at - wait_since >= STUCK_AFTER_NS) {
+                    if (!wait_said && stuck_said < (stuck_all ? 8u : 3u) && at - wait_since >= stuck_after) {
                         const void *idle = NULL;
                         wait_said = true;
                         stuck_said_at = at;
@@ -6687,6 +6733,12 @@ void mg_java_set_theme(uint32_t accent_argb, bool night)
     mg_atomic_xchg(&g_theme_night, night ? 1 : 0);
 }
 
+void mg_java_set_radio_version(const char *version)
+{
+    snprintf(g_radio_version, sizeof(g_radio_version), "%s", version && version[0] ? version : "");
+    if (g_radio_version[0]) mg_sysprop_set("gsm.version.baseband", g_radio_version);
+}
+
 void mg_java_set_insets(int left, int top, int right, int bottom)
 {
     int in[4], i;
@@ -6781,6 +6833,19 @@ static int java_back(unsigned quiet_ms, unsigned max_ms, unsigned by_ms, void (*
     if (!told) answered(verdict, user);
     mg_info("java: Back: %s, in %u ms", verdict == MEGLER_BACK_LEAVE ? "the app went to the back" : verdict == MEGLER_BACK_ENDED ? "the app ended its last activity"
             : quiet_from ? "the app showed nothing new" : got_answer ? "the app took it" : "no answer in time", (unsigned)((mg_time_monotonic_ns() - start) / ms));
+    /*
+     * Two of them left without an answer, one after the other: the app stands still, and its user wants out of it. Where each of its threads is then, said once a run, as ui-stacks-<n> has it said:
+     * a log sent of it says what the main thread waits for otherwise, and not who has it (Bilibili International on an ARM64 PC, GitHub issue #4: a mutex of the app's own).
+     */
+    if (verdict == MEGLER_BACK_TAKEN && !quiet_from && !got_answer) {
+        if (++B.unanswered >= 2 && !B.stood) {
+            B.stood = true;
+            mg_info("java: Back found no answer twice, one after the other: where every thread of the app is now");
+            mg_bionic_stacks_now();
+        }
+    } else {
+        B.unanswered = 0;
+    }
     return verdict;
 }
 

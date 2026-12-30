@@ -2208,8 +2208,9 @@ public class Main extends Activity {
             return fresh && restored;
         });
         // A framework method that is its signature alone, called on purpose: the runtime says its first call, with this caller
-        // (mg_dvm_stub_called; the test looks for the line). Activity.getContentScene is one of the generated members.
-        step("stub-said", () -> getContentScene() == null);
+        // (mg_dvm_stub_called; the test looks for the line). Activity.getContentScene is one of the generated members. Process.getStartUptimeMillis was one, and has been written where it stood: of it
+        // nothing is said.
+        step("stub-said", () -> getContentScene() == null && android.os.Process.getStartUptimeMillis() > 0);
         // A HandlerThread's looper, as Android gives it: null at once for a thread not started and for one that ended (Facebook's
         // stories loader asked one of those, and waited for good); the thread's own once it runs, with its id.
         step("handler-thread", () -> {
@@ -3459,10 +3460,11 @@ public class Main extends Activity {
             boolean added = am.addAccountExplicitly(google, null, null) && am.addAccountExplicitly(other, null, null);
             File accounts = (File) Class.forName("megler.Accounts").getMethod("file").invoke(null);
             File mark = new File(accounts.getParentFile(), "google-signed-out");
-            // (The accounts are read again when their file changed: its time moved, as another process's writing moves it.)
+            // (The accounts are read again when their file changed: its time moved, as another process's writing moves it. It is looked at anew a moment after it was: megler.Accounts, LOOK_AGAIN_MS.)
             boolean unmarked = accounts.setLastModified(accounts.lastModified() + 4000) && am.getAccountsByType(google.type).length == googleWere + 1;
             new java.io.FileOutputStream(mark).close();
             boolean moved = accounts.setLastModified(accounts.lastModified() + 4000);
+            android.os.SystemClock.sleep(350);
             int googleNow = am.getAccountsByType(google.type).length, otherNow = am.getAccountsByType(other.type).length;
             boolean markGone = !mark.exists();
             am.removeAccountExplicitly(google);
@@ -3757,6 +3759,7 @@ public class Main extends Activity {
         focusFinder();
         systemUiSame();
         secondPass();
+        asksInMeasure();
         visibleRectTransformed();
         listHeaderViews();
         frameworkCreators();
@@ -8136,6 +8139,21 @@ public class Main extends Activity {
 
     /** The app's own storage statistics, as Firefox times them for its telemetry: there, not null. */
     private void storageStats(final long run) {
+        // What WhatsApp asks of a photo before it sends it: that it is not on the file system /proc/self is on, and that a file of the app's own is in the shared storage by its group.
+        step("proc-apart", () -> {
+            final File photo = new File(android.os.Environment.getExternalStorageDirectory(), "DCIM/megler-proc-apart.jpg");
+            photo.getParentFile().mkdirs();
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(photo)) { o.write(new byte[] { 1, 2, 3 }); }
+            final android.system.StructStat[] s = new android.system.StructStat[3];
+            final String[] of = { "/proc/self", photo.getPath(), getFilesDir().getPath() };
+            for (int i = 0; i < s.length; i++)
+                try (android.os.ParcelFileDescriptor p = android.os.ParcelFileDescriptor.open(new File(of[i]), android.os.ParcelFileDescriptor.MODE_READ_ONLY)) { s[i] = android.system.Os.fstat(p.getFileDescriptor()); }
+            final android.system.StructStat shared = android.system.Os.lstat(android.os.Environment.getExternalStorageDirectory().getCanonicalPath() + "/."), sys = android.system.Os.stat("/sys");
+            photo.delete();
+            detail = "devices " + s[0].st_dev + " " + s[1].st_dev + " " + s[2].st_dev + " " + sys.st_dev + "; the photo's owner " + s[1].st_uid + " (" + android.os.Process.myUid() + ") and group " + s[1].st_gid
+                     + ", the storage's " + shared.st_gid;
+            return s[0].st_dev != s[1].st_dev && s[1].st_dev == s[2].st_dev && sys.st_dev != s[1].st_dev && sys.st_dev != s[0].st_dev && s[1].st_gid == shared.st_gid && shared.st_gid != android.os.Process.myUid();
+        });
         step("storage-stats", () -> {
             android.app.usage.StorageStatsManager m = (android.app.usage.StorageStatsManager) getSystemService(STORAGE_STATS_SERVICE);
             android.app.usage.StorageStats s = m.queryStatsForUid(android.os.storage.StorageManager.UUID_DEFAULT, android.os.Process.myUid());
@@ -14346,7 +14364,8 @@ public class Main extends Activity {
     /**
      * Whether the keyboard is there, as a window's insets say it (WindowInsets.isVisible of Type.ime()): the window says so, and it stays so whatever a view takes from them, as on Android. Facebook's
      * sign-in hides the keyboard and clears the focus where it hears that there is none, and it heard that from what the window's content had left of the keyboard: nothing. The insets of a window with a
-     * keyboard of 300 pixels are Megler's own to make (meglerOf); those of a Builder have none until it is said.
+     * keyboard of 300 pixels are Megler's own to make (meglerOf); those of a Builder have none until it is said. And how high it is, which a window that is moved for it hears too, apart from the system's
+     * window insets, as since Android 11: Facebook lays its page out by it. (A sign, the keyboard's height, and what the older getSystemWindowInsetBottom says.)
      */
     private void keyboardVisible() {
         step("keyboard-visible", () -> {
@@ -14358,14 +14377,16 @@ public class Main extends Activity {
             final java.lang.reflect.Constructor<?> with = builder.getConstructor(insets), empty = builder.getConstructor();
             final android.graphics.Insets keys = android.graphics.Insets.of(0, 0, 0, 300);
             android.view.WindowInsets up = (android.view.WindowInsets) of.invoke(null, 0, 20, 0, 30, 300, null), away = (android.view.WindowInsets) of.invoke(null, 0, 20, 0, 30, 0, null);
+            android.view.WindowInsets moved = (android.view.WindowInsets) insets.getMethod("meglerIme", boolean.class, boolean.class).invoke(of.invoke(null, 0, 20, 0, 30, 300, null), true, true);
             Object[] all = {
                 up, up.inset(0, 0, 0, 300), up.replaceSystemWindowInsets(0, 0, 0, 0), up.consumeSystemWindowInsets(), new android.view.WindowInsets(up), build.invoke(put.invoke(with.newInstance(up), ime, android.graphics.Insets.NONE)),
-                build.invoke(say.invoke(put.invoke(empty.newInstance(), ime, keys), ime, true)),
+                up.consumeSystemWindowInsets().replaceSystemWindowInsets(0, 1, 0, 1), build.invoke(say.invoke(put.invoke(empty.newInstance(), ime, keys), ime, true)), moved, moved.inset(0, 20, 0, 30),
                 away, away.inset(0, 0, 0, 30), build.invoke(put.invoke(empty.newInstance(), ime, keys)), build.invoke(say.invoke(with.newInstance(up), ime, false)), insets.getField("CONSUMED").get(null) };
             StringBuilder s = new StringBuilder();
-            for (Object w : all) s.append((Boolean) insets.getMethod("isVisible", int.class).invoke(w, ime) ? '+' : '-').append(((android.graphics.Insets) insets.getMethod("getInsets", int.class).invoke(w, ime)).bottom).append(' ');
+            for (Object w : all) s.append((Boolean) insets.getMethod("isVisible", int.class).invoke(w, ime) ? '+' : '-').append(((android.graphics.Insets) insets.getMethod("getInsets", int.class).invoke(w, ime)).bottom)
+                .append('/').append(((android.view.WindowInsets) w).getSystemWindowInsetBottom()).append(' ');
             detail = s + "the same " + up.inset(0, 0, 0, 300).equals(away.inset(0, 0, 0, 30));
-            return detail.equals("+300 +0 +0 +0 +300 +0 +300 -0 -0 -300 -300 -0 the same false");
+            return detail.equals("+300/300 +0/0 +300/0 +0/0 +300/300 +0/30 +0/0 +300/0 +300/30 +270/0 -0/30 -0/0 -300/0 -300/30 -0/0 the same false");
         });
     }
 
@@ -20896,6 +20917,10 @@ public class Main extends Activity {
             told.start();
             final Heard passive = new Heard(), active = new Heard();
             new Thread(() -> {
+                // (Once the main thread is through with the steps: what an earlier one asked for has the location followed until its fix is heard there, and this one listened to that.)
+                final java.util.concurrent.CountDownLatch through = new java.util.concurrent.CountDownLatch(1);
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(through::countDown);
+                try { through.await(10, java.util.concurrent.TimeUnit.MINUTES); } catch (InterruptedException e) {}
                 lm.requestLocationUpdates(android.location.LocationManager.PASSIVE_PROVIDER, 0, 0, passive, told.getLooper());
                 // (the newest there is; and what an earlier step asked for has its end first: until none has come for longer than one a second would)
                 int had = -1;
@@ -22991,6 +23016,39 @@ public class Main extends Activity {
                 @Override public void onViewDetachedFromWindow(android.view.View v) {}
             });
             ((android.view.ViewGroup) text.getParent()).addView(group, new android.view.ViewGroup.LayoutParams(6, 6));
+            return true;
+        });
+    }
+
+    /*
+     * A view that asks for its layout each time it is measured, as YouTube's watch page does (NextGenWatchLayout): on the spot where it is told that no layout is being made, by a task for after it where it is told that one is.
+     * A window's views are measured before they are laid out, and Android says no then: the layout that follows settles it. Told yes, the page was laid out anew at every frame, for good. The line "asks-in-measure", after 30
+     * frames: how many times it was measured (laid out it is each time the views above it grow, too), and what it was told as it was measured and as it was laid out.
+     */
+    private static final class MeasureAsker extends android.view.View {
+        int measures;
+        boolean measuring, laying = true;
+        MeasureAsker(android.content.Context c) { super(c); }
+        @Override protected void onMeasure(int w, int h) {
+            super.onMeasure(w, h);
+            measures++;
+            if (isInLayout()) { measuring = true; post(this::requestLayout); } else requestLayout();
+        }
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) { laying &= isInLayout(); }
+    }
+    private void asksInMeasure() {
+        step("asks-in-measure", () -> {
+            final MeasureAsker asker = new MeasureAsker(this);
+            final android.view.ViewGroup parent = (android.view.ViewGroup) text.getParent();
+            parent.addView(asker, new android.view.ViewGroup.LayoutParams(6, 6));
+            final int[] frames = new int[1];
+            android.view.Choreographer.getInstance().postFrameCallback(new android.view.Choreographer.FrameCallback() {
+                @Override public void doFrame(long time) {
+                    if (++frames[0] < 30) { android.view.Choreographer.getInstance().postFrameCallback(this); return; }
+                    parent.removeView(asker);
+                    Log.i("DataTest", "asks-in-measure measured=" + asker.measures + " in a layout as measured=" + asker.measuring + " as laid out=" + asker.laying);
+                }
+            });
             return true;
         });
     }

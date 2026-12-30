@@ -28,6 +28,7 @@
  * <data>/flags/tap holds "x y" lines, each a tap made and the file removed ("swipe ...", "back" and "stacks" lines too).
  */
 #include "player.h"
+#include "ended.h"
 #include "host/mg_heap_qnx.h"
 #include "host/mg_host.h"
 
@@ -295,6 +296,21 @@ static void start_again(void)
     player_log_flush();
 }
 
+/* What the app's next run is to know of this one's end (ended.h): not of a run out of sight for another app's request, which has no page, nor of one that compiles. */
+static bool g_ended_noted;
+
+static long up_s(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec;
+}
+
+static void ended_is(int what)
+{
+    if (g_ended_noted) ended_note(g_player.data_dir, what, up_s(), (long long)time(NULL));
+}
+
 static void MEGLER_CB on_exit_app(void *user, int status, const char *reason)
 {
     (void)user;
@@ -303,6 +319,7 @@ static void MEGLER_CB on_exit_app(void *user, int status, const char *reason)
     if (!pthread_equal(pthread_self(), g_main_loop)) player_installs_settle();
     player_omx_end();
     player_log_flush();
+    ended_is(ENDED_NO_NOTE);
     if (!g_background) start_again();
     mg_files_settle();
     player_omx_leave();
@@ -739,8 +756,8 @@ static void log_from_start(const char *apk)
         if (!fgets(version, sizeof(version), f)) version[0] = 0;
         fclose(f);
     }
-    player_log("Megler %s, %s: %d MB of the phone's memory free at the start, the APK %d MB", version[0] ? version : "?", package, stat("/proc", &proc) == 0 ? (int)(proc.st_size >> 20) : -1,
-               stat(apk, &app) == 0 ? (int)(app.st_size >> 20) : -1);
+    player_log("Megler %s, %s: %d MB of the phone's memory free at the start (it has %d MB), the APK %d MB", version[0] ? version : "?", package, stat("/proc", &proc) == 0 ? (int)(proc.st_size >> 20) : -1,
+               (int)(mg_mem_physical() >> 20), stat(apk, &app) == 0 ? (int)(app.st_size >> 20) : -1);
     log_write();
 }
 
@@ -1001,7 +1018,7 @@ static void in_front(bool now) { player_in_front(g_front_name, now); }
 
 static void win_shown(void)
 {
-    static int said = -1, shown = -1;
+    static int said = -1, shown = -1, noted;
     if (g_background) return;
     /* (MEGLER_SHOWN in the environment, which only a run over SSH has: the app goes on with the screen locked, to be measured with nobody at the phone.) */
     if (shown < 0) shown = getenv("MEGLER_SHOWN") != NULL;
@@ -1012,6 +1029,8 @@ static void win_shown(void)
         player_log("navigator: the window %s%s: the app %s", g_win_state == NAVIGATOR_WINDOW_FULLSCREEN ? "in front" : g_win_state == NAVIGATOR_WINDOW_THUMBNAIL ? "a thumbnail" : "out of sight",
                    g_locked ? ", the screen locked" : "", paused ? "stopped" : focused ? "resumed" : "paused");
     said = now;
+    if (paused != noted) ended_is(paused ? ENDED_OUT_OF_SIGHT : ENDED_NO_NOTE);
+    noted = paused;
     in_front(focused != 0);
     megler_set_paused(paused != 0);
     megler_set_focused(focused != 0);
@@ -1394,6 +1413,12 @@ int main(int argc, char **argv)
     run.audio = player_audio_host();
     run.sensors = player_sensor_host();
     run.on_exit = on_exit_app;
+    if (!g_background) {
+        /* (A run for another app's request says nothing of it, and leaves the note as it is.) */
+        run.ended_unseen = ended_how(g_player.data_dir, up_s(), (long long)time(NULL));
+        g_ended_noted = true;
+        if (run.ended_unseen == MEGLER_ENDED_UNSEEN) player_log("the phone ended the app while it was out of sight: it comes back on the page it was on");
+    }
     term_begin();
     if (java) {
         run.android_root = root;
@@ -1536,6 +1561,7 @@ int main(int argc, char **argv)
                 quit = 1;
             } else if (code == NAVIGATOR_EXIT) {
                 player_log("navigator: exit");
+                ended_is(ENDED_CLOSED);
                 player_installs_leave();
                 player_log_flush();                     /* (the navigator waits a moment, and no longer) */
                 megler_stop();

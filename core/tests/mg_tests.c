@@ -78,6 +78,7 @@
 #include "../src/zip/mg_zip.h"
 #include "../src/aacenc/mg_aacenc.h"
 #include "../src/xaac/mg_xaac.h"
+#include "../src/bionic/mg_keva_scan.h"
 #include "../src/host/mg_gl_lost.h"
 
 /* Whether the heap is whole (mg_gfx_tests.h; declared by hand: this file has no windows.h). */
@@ -3732,11 +3733,16 @@ static void test_host(const char *scratch)
             mg_section_unmap(base_b, 2 * 65536 + (size_t)(b - (u8 *)base_b));
         }
     }
-    /* What was asked of Windows for it, counted (what the log says of an app's start); of another host nothing is said. */
+    /* What was asked of the system for it, counted (what the log says of an app's start); what is at an address nobody asks on POSIX, and a view's end is a mapping's as any other there. */
     mg_host_memory_costs(is);
     for (k = 0; k < MG_MEMORY_CALLS; k++) {
-        const u32 n = is[k].n - was[k].n, least = !MG_HOST_WINDOWS || k == MG_MEMORY_ASKED ? 0 : k == MG_MEMORY_VIEWED ? 4 : k == MG_MEMORY_PROTECTED ? 1 : 2;
-        CHECK(n >= least && is[k].ns >= was[k].ns && (MG_HOST_WINDOWS || is[k].n == 0));
+#if defined(__APPLE__)
+        const u32 least = 0;
+#else
+        const u32 least = k == MG_MEMORY_ASKED ? 0 : k == MG_MEMORY_VIEWED ? (MG_HOST_WINDOWS ? 4 : 2) : k == MG_MEMORY_PROTECTED ? 1 : MG_HOST_WINDOWS ? 2 : 1;
+#endif
+        const u32 n = is[k].n - was[k].n;
+        CHECK(n >= least && is[k].ns >= was[k].ns);
         if (n < least) say("  the memory's calls of kind %d: %u, no fewer than %u", k, (unsigned)n, (unsigned)least);
     }
     /*
@@ -7492,7 +7498,7 @@ static void test_mmap_read_only(void)
  * file -- is a view of the file (bionic/mg_libc_mem.c; the tests' mg_mmap_set_shared_views_any for any code): none of it a
  * copy among the app's mappings (mg_mmap_usage) or, where the host says it, the process's own memory; what is written into
  * it is in the file at once, read through the descriptor and after the descriptor is closed; what is written through the
- * descriptor is in it; mprotect read-only and back; unmapped like any other. Any code's otherwise is a copy, as before.
+ * descriptor is in it; mprotect read-only and back; unmapped like any other. With the flag mmap-shared-copies, a copy.
  */
 static bool file_has(const char *path, u64 at, const char *text);
 
@@ -7583,11 +7589,13 @@ static void test_mmap_shared_view(const char *scratch)
         CHECK(f && mg_file_pread(f, &last, 1, 3 * CHUNK - 1, &err) == 1 && last == 0x5C);
         if (f) mg_file_close(f);
     }
-    /* Any code's, without the switch: a copy, as before (the tests' code is no runtime library). */
+    /* A copy, where it is to be one (the flag mmap-shared-copies). */
     fd = mg_fd_open_host(path, MG_O_READ | MG_O_WRITE);
     CHECK(fd >= 0);
     if (fd >= 0) {
+        mg_mmap_set_shared_views_any(-1);
         p = (u8 *)mmap_(NULL, CHUNK, READ | WRITE, SHARED, fd, 0);
+        mg_mmap_set_shared_views_any(0);
         CHECK(p && p != (u8 *)(mg_addr)-1 && mg_mmap_shared_views() == views + 2);
         if (p && p != (u8 *)(mg_addr)-1) {
             mg_mmap_usage(NULL, &files1);
@@ -7653,6 +7661,157 @@ static void test_mmap_spoken_through(const char *scratch)
     if (b >= 0) close_(b);
     CHECK(file_has(path, 100, "view") && file_has(path, 2 * PAGE + 5, "!"));
     free(path);
+}
+
+/*
+ * Shared mappings of a file opened for reading and writing are the file, whoever makes them (bionic/mg_libc_mem.c, shared_view_wanted): a block of it mapped to be read and again to be written, by one
+ * descriptor and by two, as OneNote's cache maps each (issue #48). What one is written with is in the others at once, and in the file; and so it stays through what Linux does to a file that is mapped
+ * and Windows refuses: cut shorter and made longer again, emptied by O_TRUNC, renamed over, removed. A mapping that goes past the file's end is a copy, which msync brings up.
+ */
+static volatile i32 g_one_file_stop;
+static volatile u32 g_one_file_sum;
+
+static MG_HOSTCB void one_file_reader(void *arg)
+{
+    const volatile u8 *p = (const volatile u8 *)arg;
+    u32 sum = 0;
+    while (!g_one_file_stop) sum += p[5];
+    g_one_file_sum = sum;
+}
+
+static void test_mmap_one_file(const char *scratch)
+{
+    typedef void *(*mmap_fn)(void *, size_t, int, int, int, goff);
+    enum { R_ = 1, RW = 3, SHARED = 1, PAGE = 4096, BIG = 0x10000 };
+    mmap_fn mmap_ = (mmap_fn)mg_bionic_find("mmap");
+    int (*munmap_)(void *, size_t) = (int (*)(void *, size_t))mg_bionic_find("munmap");
+    int (*mprotect_)(void *, size_t, int) = (int (*)(void *, size_t, int))mg_bionic_find("mprotect");
+    int (*msync_)(void *, size_t, int) = (int (*)(void *, size_t, int))mg_bionic_find("msync");
+    int (*open_)(const char *, int, int) = (int (*)(const char *, int, int))mg_bionic_find("open");
+    int (*close_)(int) = (int (*)(int))mg_bionic_find("close");
+    int (*ftruncate_)(int, goff) = (int (*)(int, goff))mg_bionic_find("ftruncate");
+    int (*rename_)(const char *, const char *) = (int (*)(const char *, const char *))mg_bionic_find("rename");
+    int (*unlink_)(const char *) = (int (*)(const char *))mg_bionic_find("unlink");
+    gssize (*pread_)(int, void *, size_t, goff) = (gssize (*)(int, void *, size_t, goff))mg_bionic_find("pread");
+    gssize (*pwrite_)(int, const void *, size_t, goff) = (gssize (*)(int, const void *, size_t, goff))mg_bionic_find("pwrite");
+    static const char k_name[] = "/one-file/block.bin", k_new[] = "/one-file/block.new";
+    volatile u8 *r, *w, *all, *c, *more;
+    char back[4];
+    mg_thread *t;
+    int a, b, d;
+#define THERE(p) ((p) && (p) != (volatile u8 *)(mg_addr)-1)
+#define AT(fd, at) (pread_(fd, back, 1, at) == 1 ? back[0] : 0)
+    say("mmap: every shared mapping of a file opened for writing is the file: one's writes are in the others, and the file is cut, grown and removed under them");
+    mg_fs_mount("/one-file", scratch);
+    a = open_(k_name, 02 | 0100 | 01000, 0600);                                       /* O_RDWR | O_CREAT | O_TRUNC */
+    CHECK(a >= 0 && ftruncate_(a, 3 * BIG) == 0);
+    b = open_(k_name, 02, 0);
+    r = (volatile u8 *)mmap_(NULL, PAGE, R_, SHARED, a, BIG + PAGE);
+    w = (volatile u8 *)mmap_(NULL, PAGE, RW, SHARED, a, BIG + PAGE);
+    all = (volatile u8 *)mmap_(NULL, 3 * BIG, RW, SHARED, b, 0);
+    CHECK(b >= 0 && THERE(r) && THERE(w) && THERE(all));
+    if (a < 0 || b < 0 || !THERE(r) || !THERE(w) || !THERE(all)) return;
+#if !defined(__QNXNTO__)
+    w[5] = 'x';
+    CHECK(r[5] == 'x' && all[BIG + PAGE + 5] == 'x' && AT(b, BIG + PAGE + 5) == 'x');
+    all[BIG + PAGE + 6] = 'y';
+    CHECK(r[6] == 'y' && w[6] == 'y');
+    CHECK(pwrite_(b, "fd", 2, BIG + PAGE + 9) == 2 && r[9] == 'f' && w[10] == 'd' && all[BIG + PAGE + 10] == 'd');
+    /* One to be read made writable, as the descriptor allows, and back. */
+    CHECK(mprotect_((void *)r, PAGE, RW) == 0);
+    r[7] = 'z';
+    CHECK(mprotect_((void *)r, PAGE, R_) == 0 && w[7] == 'z');
+    /* Past the file's end: a copy, told by msync. */
+    c = (volatile u8 *)mmap_(NULL, 4 * BIG, R_, SHARED, a, 0);
+    CHECK(THERE(c));
+    if (THERE(c)) {
+        w[20] = 'm';
+        CHECK(msync_((void *)w, PAGE, 4) == 0 && c[BIG + PAGE + 20] == 'm' && c[BIG + PAGE + 5] == 'x');
+        CHECK(pwrite_(a, "n", 1, 40) == 1 && c[40] == 'n' && all[40] == 'n');
+        CHECK(munmap_((void *)c, 4 * BIG) == 0);
+    }
+    /* Longer, with its mappings there, a page of one no longer to be written. */
+    CHECK(mprotect_((void *)(all + 2 * PAGE), PAGE, R_) == 0);
+    CHECK(ftruncate_(a, 5 * BIG) == 0);
+    more = (volatile u8 *)mmap_(NULL, 5 * BIG, RW, SHARED, a, 0);
+    CHECK(THERE(more) && more[BIG + PAGE + 5] == 'x');
+    if (THERE(more)) {
+        more[4 * BIG + 1] = 'g';
+        w[8] = 'h';
+        CHECK(AT(b, 4 * BIG + 1) == 'g' && more[BIG + PAGE + 8] == 'h');
+        /* Shorter, under four mappings, while a thread reads one of them: what is left is the file's still, for each. */
+        g_one_file_stop = 0;
+        t = mg_thread_start(one_file_reader, (void *)w, 256 * 1024, "reader");
+        for (d = 0; d < 20; d++) CHECK(ftruncate_(b, 2 * BIG + 100 - d) == 0 && ftruncate_(b, 2 * BIG + 100) == 0);
+        g_one_file_stop = 1;
+        if (t) mg_thread_join(t);
+        CHECK(r[5] == 'x' && w[8] == 'h' && more[40] == 'n' && all[BIG + PAGE + 20] == 'm');
+        w[11] = 's';
+        more[2 * BIG + 3] = 'e';
+        CHECK(r[11] == 's' && all[BIG + PAGE + 11] == 's' && AT(a, BIG + PAGE + 11) == 's' && AT(b, 2 * BIG + 3) == 'e');
+        {
+            /* (Its pages have the access they had, where the host says it.) */
+            bool committed = false;
+            int prot = -1;
+            if (mg_mem_page_state((void *)(all + 2 * PAGE), &committed, &prot)) CHECK(prot == MG_PROT_R);
+            if (mg_mem_page_state((void *)(all + PAGE), &committed, &prot)) CHECK(prot == MG_PROT_RW);
+        }
+        /* And longer again: what was cut off is zero, and each mapping has all it was made with. */
+        CHECK(ftruncate_(a, 5 * BIG) == 0 && more[4 * BIG + 1] == 0 && all[3 * BIG - 1] == 0);
+        more[4 * BIG + 2] = 'l';
+        all[3 * BIG - 1] = 'k';
+        CHECK(AT(a, 4 * BIG + 2) == 'l' && more[3 * BIG - 1] == 'k' && mprotect_((void *)(all + 2 * PAGE), PAGE, RW) == 0);
+        /* Emptied, by one opened anew for writing alone, and filled again: the classic way to clear it. */
+        d = open_(k_name, 01 | 01000, 0);
+        CHECK(d >= 0 && ftruncate_(d, 5 * BIG) == 0 && more[BIG + PAGE + 5] == 0 && w[5] == 0 && r[8] == 0);
+        w[12] = 't';
+        CHECK(more[BIG + PAGE + 12] == 't' && AT(a, BIG + PAGE + 12) == 't');
+        if (d >= 0) close_(d);
+        /* And written anew, in pieces, from its beginning. */
+        d = open_(k_name, 01 | 01000, 0);
+        {
+            static u8 piece[3 * PAGE / 2];
+            int k;
+            memset(piece, 'p', sizeof(piece));
+            CHECK(d >= 0);
+            for (k = 0; k < 40; k++) CHECK(pwrite_(d, piece, sizeof(piece), (goff)k * (goff)sizeof(piece)) == (gssize)sizeof(piece));
+        }
+        CHECK(w[12] == 'p' && r[PAGE - 1] == 'p' && all[3 * BIG - 1] == 'p' && more[40 * (3 * PAGE / 2) - 1] == 'p');
+        if (d >= 0) close_(d);
+        CHECK(ftruncate_(a, 5 * BIG) == 0 && more[40 * (3 * PAGE / 2)] == 0 && more[5 * BIG - 1] == 0);
+        CHECK(munmap_((void *)more, 5 * BIG) == 0);
+    }
+#endif
+    /* Another file in its name's place: its mappings keep the old, and one made now has the new. */
+    d = open_(k_new, 02 | 0100 | 01000, 0600);
+    CHECK(d >= 0 && pwrite_(d, "new", 3, 0) == 3);
+    if (d >= 0) close_(d);
+    all[50] = 'o';
+    CHECK(rename_(k_new, k_name) == 0 && all[50] == 'o' && all[0] != 'n');
+    d = open_(k_name, 02, 0);
+    c = (volatile u8 *)mmap_(NULL, 3, RW, SHARED, d, 0);
+    CHECK(THERE(c) && c[0] == 'n' && c[2] == 'w');
+    /* And removed. */
+    CHECK(unlink_(k_name) == 0 && open_(k_name, 0, 0) == -1);
+    if (THERE(c)) {
+        c[1] = 'E';
+        CHECK(AT(d, 1) == 'E' && munmap_((void *)c, 3) == 0);
+    }
+    if (d >= 0) close_(d);
+    CHECK(munmap_((void *)r, PAGE) == 0 && munmap_((void *)w, PAGE) == 0 && munmap_((void *)all, 3 * BIG) == 0);
+    close_(a);
+    close_(b);
+    CHECK(!mg_mem_views_short() && !mg_mem_file_copies());
+#undef THERE
+#undef AT
+}
+
+/* The tests of what copies do (the flag mmap-shared-copies, and mappings that go past their file's end), with every such mapping one. */
+static void with_copies(void (*test)(const char *), const char *scratch)
+{
+    mg_mmap_set_shared_views_any(-1);
+    test(scratch);
+    mg_mmap_set_shared_views_any(0);
 }
 
 static void test_time_monotonic_and_clocks(void)
@@ -17535,6 +17694,7 @@ static void test_library(mg_lib *lib, const char *what, const char *scratch)
     CHECK_INT(FN(lib, int (*)(void), "t_proc_pid")(), 1);
     CHECK_INT(FN(lib, int (*)(void), "t_proc_dir")(), 1);
     CHECK_INT(FN(lib, int (*)(void), "t_proc_folders")(), 1);
+    CHECK_INT(FN(lib, int (*)(void), "t_selinux_files")(), 1);
     CHECK_INT(FN(lib, int (*)(void), "t_progname")(), 3);
     CHECK_INT(FN(lib, int (*)(void), "t_smaps")(), 4);
     CHECK_INT(FN(lib, int (*)(void), "t_own_memory")(), 0);
@@ -18767,8 +18927,8 @@ static void test_vfork_in_place(void)
  * (Two are told what they are to come to: a system call and a read of the thread pointer under a condition, in ARM code, which no compiler makes, are left as they
  * are in a patched library, and only the translation answers them.)
  */
-static const char *const g_shadow_shapes[] = { "sh_t_pcs", "sh_t_adds", "sh_t_its", "sh_t_tables", "sh_t_calls", "sh_t_vfp", "sh_t_svc", "sh_t_junk", "sh_t_lr", "sh_t_keeps", "sh_t_tp", "sh_t_wide",
-                                               "sh_a_pcs", "sh_a_conds", "sh_a_tables", "sh_a_vfp", "sh_a_svc", "sh_a_keeps", "sh_a_tp", "sh_a_lr" };
+static const char *const g_shadow_shapes[] = { "sh_t_pcs", "sh_t_adds", "sh_t_its", "sh_t_tables", "sh_t_calls", "sh_t_vfp", "sh_t_jumps", "sh_t_svc", "sh_t_junk", "sh_t_lr", "sh_t_keeps", "sh_t_tp", "sh_t_wide",
+                                               "sh_a_pcs", "sh_a_conds", "sh_a_tables", "sh_a_jumps", "sh_a_vfp", "sh_a_svc", "sh_a_keeps", "sh_a_tp", "sh_a_lr" };
 static const char *const g_shadow_works[] = { "work_t", "work_a" };
 enum { SHADOW_ARGS = 24, SHADOW_SEEDS = 6 };
 static bool shadow_tp(size_t i) { return strstr(g_shadow_shapes[i], "_tp") != NULL; }       /* (gives the thread's own pointer) */
@@ -18784,6 +18944,20 @@ static MG_HOSTCB void shadow_thread(void *unused)
     for (k = 0; k < SHADOW_ARGS; k++)
         for (i = 0; i < MG_COUNT(g_shadow_shapes); i++)
             if (FN(g_shadow_lib, u32 (*)(int), g_shadow_shapes[i])(k) != (shadow_tp(i) ? (u32)(mg_addr)mg_guest_tp_get() : g_shadow_shape[i][k])) mg_atomic_add(&g_shadow_wrong, 1);
+}
+
+/* What a jump through a table that is not there (sh_a_bad and the like) was told with: r0 to r12, sp, lr, pc and the flags. ART's place in the core's fault handler, and the thread on after the jump. */
+static u32 g_shadow_told[17];
+static int g_shadow_tells;
+static int shadow_told(int sig, void *info, void *context)
+{
+    u32 *r = (u32 *)context + 8;                       /* (bionic's ucontext: arm_r0 to arm_pc, arm_cpsr) */
+    (void)sig;
+    (void)info;
+    memcpy(g_shadow_told, r, sizeof(g_shadow_told));
+    r[15] = (r[15] & ~1u) + 4;
+    g_shadow_tells++;
+    return 1;
 }
 
 static void test_shadow(void)
@@ -18837,7 +19011,7 @@ static void test_shadow(void)
     /* A jump through a register and a return go on in the translation: what faults is the call from outside, one for each. */
     for (i = 0; i < MG_COUNT(g_shadow_shapes); i++) {
         u32 before;
-        if (!strstr(g_shadow_shapes[i], "_keeps")) continue;
+        if (!strstr(g_shadow_shapes[i], "_keeps") && !strstr(g_shadow_shapes[i], "_jumps")) continue;
         mg_shadow_get_stats(&st);
         before = st.fetches;
         for (k = 0; k < 100; k++) CHECK(FN(lib, u32 (*)(int), g_shadow_shapes[i])(k % SHADOW_ARGS) == g_shadow_shape[i][k % SHADOW_ARGS]);
@@ -18845,6 +19019,22 @@ static void test_shadow(void)
         say("  %s: %u fetches for a hundred calls", g_shadow_shapes[i], (unsigned)(st.fetches - before));
         CHECK(st.fetches - before <= 100 + (mg_flag("no-shadow-ways") ? 100000 : 60));
     }
+    /* A table that is not there: the fault with the library's registers, though the load stands with another in the pc's place and the stack moved. */
+    mg_signal_set_runtime_handler((mg_addr)shadow_told);
+    for (i = 0; i < 4; i++) {
+        static const char *const k_bad[4] = { "sh_a_bad", "sh_t_bad", "sh_t_bad_tbb", "sh_t_bad_index" };
+        static const u32 k_regs[13] = { 0, 3, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0, 0xcc };
+        const u32 at = (u32)(mg_addr)SYM(lib, k_bad[i]);
+        int r;
+        g_shadow_tells = 0;
+        FN(lib, void (*)(void), k_bad[i])();
+        CHECK_INT(g_shadow_tells, 1);
+        for (r = 0; r < 13; r++) CHECK(r == 11 || g_shadow_told[r] == k_regs[r]);
+        CHECK(g_shadow_told[13] == g_shadow_told[11]);                                  /* (it put sp there itself) */
+        CHECK((g_shadow_told[15] & ~1u) - (at & ~1u) < 80 && (g_shadow_told[16] >> 5 & 1) == (at & 1) && g_shadow_told[16] >> 29 == 3);
+        CHECK(((g_shadow_told[16] & 0x0600FC00u) != 0) == (i == 2));                    /* (one is in an IT block) */
+    }
+    mg_signal_set_runtime_handler(0);
     /* Code written over: what was made of the old, and the way to it, are forgotten with the page; and the calls from another page that were led to its block. */
     for (i = 0; i < 3; i++) {
         static const char *const k_value[3] = { "sh_a_value", "sh_a_value", "sh_t_value" }, *const k_asks[3] = { "sh_a_asks", "sh_a_links", "sh_t_links" };
@@ -22478,6 +22668,212 @@ static void test_sqlite_log(const char *scratch)
 }
 
 /*
+ * A database read in pieces larger than a page (mg_sqlite.c, "Read ahead"). How often its file is asked: a small one whole with its first page, a larger one in a few pieces where it is read from end to end, and no more often than
+ * before where one row here and one there is asked for. And what is read is what is there: two connections that keep next to nothing in their own memory write and read by turns, with a journal and with a log, in the app's own
+ * folder and in the one other apps have open too, each held against what was written; the file made anew under the same name while the old one is still open; a log left by an app that was ended.
+ */
+static u32 g_sq_seed;
+static u32 sq_random(u32 below) { return (g_sq_seed = g_sq_seed * 1103515245u + 12345u, (g_sq_seed >> 12) % below); }
+static u32 sq_reads(void)
+{
+    mg_sqlite_cost c[MG_SQLITE_KINDS];
+    u32 n = 0;
+    int k;
+    mg_sqlite_costs(c);
+    for (k = 0; k < MG_SQLITE_KINDS; k++) n += c[k].reads;
+    return n;
+}
+static void sq_fill(const char *path, int rows, int bytes)
+{
+    sqlite3 *db = NULL;
+    char *sql = mg_sprintf("CREATE TABLE t(id INTEGER PRIMARY KEY, v BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < %d) INSERT INTO t SELECT i, randomblob(%d) FROM n", rows, bytes);
+    mg_path_remove(path, NULL);
+    CHECK_INT(sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL), SQLITE_OK);
+    CHECK_INT(sqlite3_exec(db, sql, NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_close(db);
+    free(sql);
+}
+/* The questions a connection made anew has for the file: all of the rows (`points` 0), or so many of them here and there. */
+static u32 sq_asks(const char *path, int rows, int points, int want)
+{
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    u32 was;
+    int i;
+    mg_sqlite_ahead_want(want);
+    was = sq_reads();
+    CHECK_INT(sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
+    CHECK_INT(sqlite3_exec(db, "PRAGMA cache_size=1", NULL, NULL, NULL), SQLITE_OK);
+    if (!points) CHECK_INT(sq_int(db, "SELECT count(*) FROM t WHERE length(v) > 0"), rows);
+    g_sq_seed = 7;
+    CHECK_INT(sqlite3_prepare_v2(db, "SELECT length(v) FROM t WHERE id = ?", -1, &st, NULL), SQLITE_OK);
+    for (i = 0; i < points; i++) {
+        sqlite3_bind_int(st, 1, 1 + (int)sq_random((u32)rows));
+        CHECK(sqlite3_step(st) == SQLITE_ROW);
+        sqlite3_reset(st);
+    }
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    mg_sqlite_ahead_want(-1);
+    return sq_reads() - was;
+}
+enum { SQ_ROWS = 400 };
+/* Every row as the model has it. */
+static int sq_wrong(sqlite3 *db, const u32 *model)
+{
+    sqlite3_stmt *st = NULL;
+    int wrong = 0, seen = 0, i, rc;
+    u32 there = 0;
+    if (sqlite3_prepare_v2(db, "SELECT id, v, length(pad) FROM t ORDER BY id", -1, &st, NULL) != SQLITE_OK) return 1000;
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+        i = sqlite3_column_int(st, 0);
+        if (i < 0 || i >= SQ_ROWS || model[i] != (u32)sqlite3_column_int64(st, 1) || sqlite3_column_int(st, 2) != (int)(model[i] % 900u)) wrong++;
+        seen++;
+    }
+    sqlite3_finalize(st);
+    for (i = 0; i < SQ_ROWS; i++) there += model[i] != 0;
+    return wrong + (rc != SQLITE_DONE) + (seen != (int)there);
+}
+static void sq_by_turns(const char *path, const char *mode, u32 seed, const char *what)
+{
+    static u32 model[SQ_ROWS];
+    sqlite3 *db[2] = { NULL, NULL };
+    int i, k, wrong = 0, failed = 0, looks = 0;
+    const u32 was = sq_reads();
+    memset(model, 0, sizeof(model));
+    g_sq_seed = seed;
+    mg_path_remove(path, NULL);
+    for (k = 0; k < 2; k++) {
+        CHECK_INT(sqlite3_open_v2(path, &db[k], SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL), SQLITE_OK);
+        CHECK(sq_says(db[k], mode, strstr(mode, "WAL") ? "wal" : "truncate"));
+        CHECK_INT(sqlite3_exec(db[k], "PRAGMA cache_size=1; PRAGMA synchronous=OFF; PRAGMA wal_autocheckpoint=20; CREATE TABLE IF NOT EXISTS t(id INTEGER PRIMARY KEY, v INTEGER, pad BLOB); CREATE INDEX IF NOT EXISTS i ON t(v)", NULL, NULL, NULL), SQLITE_OK);
+    }
+    for (i = 0; i < 700; i++) {
+        const int row = (int)sq_random(SQ_ROWS), who = (int)sq_random(2);
+        const u32 v = 1 + sq_random(1u << 19), kind = sq_random(100);
+        char sql[200];
+        if (kind < 70) {
+            snprintf(sql, sizeof(sql), "INSERT OR REPLACE INTO t VALUES(%d, %u, zeroblob(%u))", row, (unsigned)v, (unsigned)(v % 900u));
+            if (sqlite3_exec(db[who], sql, NULL, NULL, NULL) == SQLITE_OK) model[row] = v;
+            else failed++;
+        } else if (kind < 85) {
+            snprintf(sql, sizeof(sql), "DELETE FROM t WHERE id = %d", row);
+            if (sqlite3_exec(db[who], sql, NULL, NULL, NULL) == SQLITE_OK) model[row] = 0;
+            else failed++;
+        } else if (kind < 90) {
+            /* (Written, and taken back.) */
+            snprintf(sql, sizeof(sql), "BEGIN IMMEDIATE; UPDATE t SET v = v + 1 WHERE id > %d; ROLLBACK", row);
+            if (sqlite3_exec(db[who], sql, NULL, NULL, NULL) != SQLITE_OK) failed++;
+        } else if (kind == 90) {
+            sqlite3_exec(db[who], "VACUUM", NULL, NULL, NULL);
+        } else if (kind == 91) {
+            sqlite3_exec(db[who], "PRAGMA wal_checkpoint(TRUNCATE)", NULL, NULL, NULL);
+        } else if (kind == 92) {
+            sqlite3_close(db[who]);
+            CHECK_INT(sqlite3_open_v2(path, &db[who], SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
+            sqlite3_exec(db[who], "PRAGMA cache_size=1; PRAGMA synchronous=OFF; PRAGMA wal_autocheckpoint=20", NULL, NULL, NULL);
+        }
+        if (i % 7 == 0 || kind >= 85) wrong += sq_wrong(db[1 - who], model), looks++;
+        if (i % 50 == 0) wrong += sq_wrong(db[who], model), looks++;
+    }
+    for (k = 0; k < 2; k++) CHECK(sq_says(db[k], "PRAGMA integrity_check", "ok"));
+    for (k = 0; k < 2; k++) sqlite3_close(db[k]);
+    say("  %s: 700 changes by two connections, all of it looked at %d times: %d wrong; its files asked %u times", what, looks, wrong, (unsigned)(sq_reads() - was));
+    CHECK(wrong == 0 && failed == 0);
+    mg_path_remove(path, NULL);
+}
+static void test_sqlite_ahead(const char *scratch)
+{
+    char *own = mg_sprintf("%s/sqlite-ahead", scratch), *services = mg_sprintf("%s/sqlite-ahead-services", scratch), *path = mg_sprintf("%s/a.db", own), *shared = mg_sprintf("%s/a.db", services);
+    u32 before, after;
+    int k;
+    say("SQLite: a database read in pieces larger than a page");
+    CHECK(mg_sqlite_start());
+    mg_path_mkdirs(own);
+    mg_path_mkdirs(services);
+    mg_fs_mount(mg_fs_internal_dir(), own);
+    mg_fs_mount("/data/megler-services", services);
+    for (k = 0; k < 2; k++) {
+        const char *const p = k ? shared : path;
+        sq_fill(p, 200, 900);                                  /* some 200 KB */
+        before = sq_asks(p, 200, 0, 0), after = sq_asks(p, 200, 0, 1);
+        say("  %s, 200 KB from end to end: its file asked %u times, and %u in pieces", k ? "one that other apps have open too" : "an own database", (unsigned)before, (unsigned)after);
+        CHECK(before > 50 && after <= 4);
+        sq_fill(p, 3000, 900);                                 /* some 3 MB */
+        before = sq_asks(p, 3000, 0, 0), after = sq_asks(p, 3000, 0, 1);
+        say("  ... 3 MB from end to end: %u times, and %u", (unsigned)before, (unsigned)after);
+        CHECK(before > 700 && after * 12 < before);
+        before = sq_asks(p, 3000, 600, 0), after = sq_asks(p, 3000, 600, 1);
+        say("  ... 600 of its rows here and there: %u times, and %u", (unsigned)before, (unsigned)after);
+        CHECK(after <= before + 24);
+    }
+    /* A log left by an app that was ended: read once, whole, as the next one begins. */
+    {
+        sqlite3 *a = NULL, *b = NULL;
+        char *left = mg_sprintf("%s.left", path), *from = mg_sprintf("%s-wal", path), *to = mg_sprintf("%s-wal", left);
+        u32 asked[2];
+        u8 *whole;
+        size_t n = 0;
+        sq_fill(path, 10, 900);
+        CHECK_INT(sqlite3_open_v2(path, &a, SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
+        CHECK(sq_says(a, "PRAGMA journal_mode=WAL", "wal"));
+        CHECK_INT(sqlite3_exec(a, "PRAGMA wal_autocheckpoint=0; WITH RECURSIVE n(i) AS (SELECT 11 UNION ALL SELECT i + 1 FROM n WHERE i < 150) INSERT INTO t SELECT i, randomblob(900) FROM n", NULL, NULL, NULL), SQLITE_OK);
+        for (k = 0; k < 2; k++) {
+            whole = mg_file_read_all(path, &n);
+            CHECK(whole && mg_file_write_all(left, whole, n));
+            free(whole);
+            whole = mg_file_read_all(from, &n);
+            CHECK(whole && mg_file_write_all(to, whole, n));
+            free(whole);
+            mg_sqlite_ahead_want(k);
+            before = sq_reads();
+            CHECK_INT(sqlite3_open_v2(left, &b, SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
+            CHECK_INT(sq_int(b, "SELECT count(*) FROM t WHERE length(v) = 900"), 150);
+            asked[k] = sq_reads() - before;
+            sqlite3_close(b);
+            mg_sqlite_ahead_want(-1);
+            mg_path_remove(left, NULL);
+        }
+        sqlite3_close(a);
+        say("  a log of %u KB that an ended app left: %u times, and %u", (unsigned)(n >> 10), (unsigned)asked[0], (unsigned)asked[1]);
+        CHECK(asked[1] * 6 < asked[0]);
+        free(to);
+        free(from);
+        free(left);
+    }
+    mg_sqlite_ahead_want(1);
+    for (k = 0; k < 3; k++) {
+        sq_by_turns(path, "PRAGMA journal_mode=TRUNCATE", 11u + (u32)k, "an own database with a journal");
+        sq_by_turns(path, "PRAGMA journal_mode=WAL", 21u + (u32)k, "an own database with a log");
+        sq_by_turns(shared, "PRAGMA journal_mode=TRUNCATE", 31u + (u32)k, "one that other apps have open too");
+    }
+    /* Another file under the same name while a connection has the one before open: each has its own. */
+    {
+        sqlite3 *a = NULL, *b = NULL;
+        char *aside = mg_sprintf("%s.aside", path);
+        sq_fill(path, 100, 900);
+        CHECK_INT(sqlite3_open_v2(path, &a, SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
+        CHECK_INT(sq_int(a, "SELECT count(*) FROM t WHERE length(v) = 900"), 100);
+        CHECK(mg_path_rename(path, aside, NULL));
+        sq_fill(path, 60, 700);
+        CHECK_INT(sqlite3_open_v2(path, &b, SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
+        CHECK_INT(sq_int(b, "SELECT count(*) FROM t WHERE length(v) = 700"), 60);
+        CHECK(sq_says(b, "PRAGMA integrity_check", "ok") && sq_says(a, "PRAGMA integrity_check", "ok"));
+        CHECK_INT(sq_int(a, "SELECT count(*) FROM t WHERE length(v) = 900"), 100);
+        sqlite3_close(a);
+        sqlite3_close(b);
+        mg_path_remove(aside, NULL);
+        free(aside);
+    }
+    mg_sqlite_ahead_want(-1);
+    mg_path_remove(path, NULL);
+    free(shared);
+    free(path);
+    free(services);
+    free(own);
+}
+
+/*
  * A block of SQLite's that finds no room is asked for once more where room can be made (mg_sqlite.c, "SQLite's memory"): a reserve of addresses is
  * given for it, and the query goes on. With no reserve left the app is told SQLITE_NOMEM, and the next query goes on.
  */
@@ -23600,6 +23996,147 @@ static void arsc_string_seen(const u8 *s, size_t len, void *user)
     for (i = 0; i < len; i++) a->hash = (a->hash ^ s[i]) * 16777619u;
     a->hash = (a->hash ^ 0xFF) * 16777619u;
 }
+
+#if MG_ARCH_ARM32
+/*
+ * A shared store of Keva's gone through for a name (bionic/mg_keva_scan.h), of the test's own making: the library's part, a name's block and what is done with a chunk, is played here. The place that is
+ * found is the one that going through all of it by the library's way finds, for names that are there, twice, of no use any more and not there, short and long; and a store that is otherwise is left alone.
+ */
+enum { KV_NAMES = 900, KV_WORDS = 8192 };
+static u32 kv_file[4096], kv_text[KV_NAMES * 24], kv_calls;
+static u32 *kv_block(u8 *blocks, u32 index, int looked_at, int quietly)
+{
+    (void)quietly;
+    return looked_at == 1 && index < (u32)KV_NAMES ? (u32 *)(void *)blocks + index * 24 : NULL;
+}
+static void kv_name(const u8 *visitor, const u8 **name, u32 *len)
+{
+    const u8 *const s = visitor + 4;
+    *len = s[0] & 1 ? *(const u32 *)(const void *)(s + 4) : s[0] >> 1;
+    *name = s[0] & 1 ? *(const u8 *const *)(const void *)(s + 8) : s + 1;
+}
+static int kv_chunk(u8 *keva, u8 *visitor, i64 offset, u32 *chunk, int mark, u8 *stop)
+{
+    const u32 *b = kv_block(*(u8 **)(void *)(keva + 40), *chunk & 0xFFFFFFu, 1, 1);
+    const u8 *name;
+    u32 len;
+    kv_calls++;
+    *stop = 0;
+    kv_name(visitor, &name, &len);
+    if (mark || !b || b[0] >> 24 != 1) return 0;
+    if ((b[0] & 0xFFFFFFu) == len && !memcmp(b + 1, name, len)) {
+        *(i64 *)(void *)(visitor + 16) = offset;
+        *stop = 1;
+    }
+    return 1;
+}
+/* By the library's way: each chunk that is in use, in the order they lie in. */
+static i64 kv_slowly(u8 *keva, u8 *visitor)
+{
+    static const u8 words[8] = { 1, 2, 1, 3, 2, 3, 2, 2 };
+    u32 *const c = *(u32 **)(void *)(keva + 36), *const head = (u32 *)c[6], d, i, *p;
+    u8 stop = 0;
+    *(i64 *)(void *)(visitor + 16) = 0;
+    for (d = 0; d < head[6] && !stop; d++)
+        for (i = 0, p = (u32 *)c[7 + d]; i < head[7 + d] && !stop; i++, p += d + 1)
+            if (*p >> 31) kv_chunk(keva, visitor, (i64)((mg_addr)p - c[1]), p, 0, &stop);
+    for (i = 0; i < head[5] && !stop; i += words[*p >> 24 & 7]) {
+        p = (u32 *)c[10] + i;
+        if (*p >> 31) kv_chunk(keva, visitor, (i64)((mg_addr)p - c[1]), p, 0, &stop);
+    }
+    return *(i64 *)(void *)(visitor + 16);
+}
+static u32 kv_random(u32 *seed, u32 below)
+{
+    *seed = *seed * 1103515245u + 12345u;
+    return (*seed >> 16) % below;
+}
+static void test_keva(void)
+{
+    static const u32 words[8] = { 1, 2, 1, 3, 2, 3, 2, 2 };
+    u32 keva[16], chunks[12], visitor[8], at = 64, i, n, looked = 0, wrong = 0, here = 0, seed = 20261230;
+    keva_lib k;
+    char name[80];
+#define KV_RANDOM(m) kv_random(&seed, m)
+    memset(kv_file, 0, sizeof(kv_file));
+    memset(&k, 0, sizeof(k));
+    memset(keva, 0, sizeof(keva));
+    memset(chunks, 0, sizeof(chunks));
+    k.chunk = kv_chunk;
+    k.block = kv_block;
+    k.shared = 0x1008;
+    for (i = 0; i < (u32)KV_NAMES; i++) {
+        u32 *b = kv_text + i * 24;
+        n = (u32)snprintf((char *)(b + 1), 80, i % 5 ? "com.ss.android.setting.%u.of.the.app_%u" : "k%u_%u", KV_RANDOM(9000), i % 450);
+        b[0] = (i % 71 == 5 ? 0x02000000u : 0x01000000u) | n;      /* (some blocks are no string any more) */
+    }
+    chunks[0] = k.shared;
+    chunks[1] = (u32)(mg_addr)kv_file;
+    chunks[2] = sizeof(kv_file);
+    chunks[6] = (u32)(mg_addr)kv_file;
+    kv_file[6] = 3;
+    for (i = 0, n = 0; i < 3; i++) {
+        u32 j, count = 60 + 70 * i;
+        chunks[7 + i] = (u32)(mg_addr)(kv_file + at);
+        kv_file[7 + i] = count;
+        for (j = 0; j < count; j++, at += i + 1) kv_file[at] = (KV_RANDOM(6) ? 0x80000000u : 0) | (1 + KV_RANDOM(7)) << 24 | n++;
+    }
+    chunks[10] = (u32)(mg_addr)(kv_file + at);
+    for (i = at; n < (u32)KV_NAMES + 9; n++) {                     /* (the last few name blocks that are not there) */
+        const u32 type = 1 + KV_RANDOM(7);
+        kv_file[i] = (KV_RANDOM(6) ? 0x80000000u : 0) | type << 24 | n;
+        i += words[type];
+    }
+    kv_file[5] = i - at;
+    CHECK(i < MG_COUNT(kv_file));
+    keva[9] = (u32)(mg_addr)chunks;
+    keva[10] = (u32)(mg_addr)kv_text;
+    for (i = 0; i < 2u * KV_NAMES; i++) {
+        i64 slowly;
+        if (i < (u32)KV_NAMES) mg_strlcpy(name, (const char *)(kv_text + i * 24 + 1), sizeof(name));
+        else snprintf(name, sizeof(name), i & 1 ? "k%u" : "com.ss.android.setting.%u.missing", i);
+        n = (u32)strlen(name);
+        memset(visitor, 0, sizeof(visitor));
+        if (n < 11) {
+            ((u8 *)visitor)[4] = (u8)(n << 1);
+            memcpy((u8 *)visitor + 5, name, n);
+        } else {
+            visitor[1] = 81;
+            visitor[2] = n;
+            visitor[3] = (u32)(mg_addr)name;
+        }
+        slowly = kv_slowly((u8 *)keva, (u8 *)visitor);
+        visitor[4] = visitor[5] = 0;
+        keva[12] = 7;
+        kv_calls = 0;
+        if (!keva_seek(&k, (u8 *)keva, (u8 *)visitor, &looked) || *(i64 *)(void *)(visitor + 4) != slowly || keva[12] || !looked) wrong++;
+        if (slowly) here++;
+        if (kv_calls > 30) wrong++;                                /* (the names that are another are not gone into: the blocks that are no name are) */
+    }
+    say("  a shared store of settings gone through for %d names, %u of them there, %u answers wrong", 2 * KV_NAMES, (unsigned)here, (unsigned)wrong);
+    CHECK(wrong == 0 && here > 600 && here < (u32)KV_NAMES);
+    /* Of another kind, or with counts that do not fit its file: nothing is read there, and nothing done. */
+    keva[12] = 7;
+    kv_calls = 0;
+#define KV_LEFT_ALONE(what, value) do { const u32 was_ = (what); (what) = (value); CHECK(!keva_seek(&k, (u8 *)keva, (u8 *)visitor, &looked)); (what) = was_; } while (0)
+    KV_LEFT_ALONE(chunks[0], 0x2008);
+    KV_LEFT_ALONE(chunks[1], 0);
+    KV_LEFT_ALONE(chunks[2], 32);
+    KV_LEFT_ALONE(chunks[6], (u32)(mg_addr)kv_text);
+    KV_LEFT_ALONE(kv_file[6], 4);
+    KV_LEFT_ALONE(kv_file[7], 4096);
+    KV_LEFT_ALONE(kv_file[9], 0x55555556u);
+    KV_LEFT_ALONE(kv_file[5], 4096);
+    KV_LEFT_ALONE(chunks[8], chunks[8] + 2);
+    KV_LEFT_ALONE(chunks[10], 4);
+    KV_LEFT_ALONE(keva[9], 0);
+    KV_LEFT_ALONE(keva[10], 0);
+    CHECK(kv_calls == 0 && keva[12] == 7);
+    CHECK(keva_seek(&k, (u8 *)keva, (u8 *)visitor, &looked));
+#undef KV_LEFT_ALONE
+#undef KV_RANDOM
+}
+#endif
 
 /*
  * A call of OpenGL ES with no context current, which BlackBerry 10's libEGL.so.1 makes a call of a null pointer (host/mg_gl_lost.h): known by the file it comes back to, by the instruction and by the
@@ -25075,6 +25612,7 @@ int mg_tests_run(const char *libdir, const char *scratch, mg_test_sink sink, voi
     GROUP("zip", test_zip(scratch));
     GROUP("place_libs", test_place_libs(scratch));
     GROUP("sqlite", test_sqlite(scratch));
+    GROUP("sqlite_ahead", test_sqlite_ahead(scratch));
     GROUP("ipc", test_ipc(scratch));
     GROUP("textures", test_textures());
     GROUP("media", test_media(scratch));
@@ -25101,6 +25639,9 @@ int mg_tests_run(const char *libdir, const char *scratch, mg_test_sink sink, voi
     GROUP("arsc", test_arsc(libdir));
     GROUP("kuser", test_kuser());
     GROUP("gl_lost", test_gl_lost());
+#if MG_ARCH_ARM32
+    GROUP("keva", test_keva());
+#endif
     GROUP("palette", test_palette());
     GROUP("pem", test_pem());
     GROUP("syscall_fds", test_syscall_fds(scratch));
@@ -25125,6 +25666,7 @@ int mg_tests_run(const char *libdir, const char *scratch, mg_test_sink sink, voi
     GROUP("mmap_read_only", test_mmap_read_only());
     GROUP("export_near", test_export_near());
     GROUP("mmap_shared_view", test_mmap_shared_view(scratch));
+    GROUP("mmap_one_file", test_mmap_one_file(scratch));
     GROUP("mmap_spoken_through", test_mmap_spoken_through(scratch));
     GROUP("time_clocks", test_time_monotonic_and_clocks());
     GROUP("mmap_none_shm", test_mmap_none_shm());
@@ -25138,10 +25680,11 @@ int mg_tests_run(const char *libdir, const char *scratch, mg_test_sink sink, voi
     GROUP("host_fonts", test_host_fonts(scratch));
     GROUP("host_font_names", test_host_font_names(scratch));
     GROUP("mmap_file_written", test_mmap_file_written(scratch));
-    GROUP("mmap_write_back_unlocked", test_mmap_write_back_unlocked(scratch));
-    GROUP("mmap_write_back_sums", test_mmap_write_back_sums(scratch));
-    GROUP("mmap_write_back_moment", test_mmap_write_back_moment(scratch));
-    GROUP("mmap_lock_order", test_mmap_lock_order(scratch));
+    GROUP("mmap_file_written_copies", with_copies(test_mmap_file_written, scratch));
+    GROUP("mmap_write_back_unlocked", with_copies(test_mmap_write_back_unlocked, scratch));
+    GROUP("mmap_write_back_sums", with_copies(test_mmap_write_back_sums, scratch));
+    GROUP("mmap_write_back_moment", with_copies(test_mmap_write_back_moment, scratch));
+    GROUP("mmap_lock_order", with_copies(test_mmap_lock_order, scratch));
     GROUP("libc_gaps", test_libc_gaps(scratch));
     GROUP("libm_rounding", test_libm_rounding());
 #if defined(__arm__) && !defined(__APPLE__) && !MG_HOST_WINDOWS

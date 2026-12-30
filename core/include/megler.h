@@ -2153,7 +2153,13 @@ typedef struct megler_display_host {
  *   look_at_battery  An app asks what goes into the battery, or what is in it: the shell reads it and calls megler_set_battery before it
  *                returns. Any thread of the app's, often its main one, once a second at the most: some milliseconds, no more. Left NULL: an app
  *                has what the shell said last.
+ *   save_tone    A sound an app makes the phone's ringtone, its notifications' or its alarms' (RingtoneManager.setActualDefaultRingtoneUri), which no
+ *                app may on Windows: the phone's own page that keeps a sound among its tones is opened with it, where the user says yes; they choose
+ *                it in the phone's settings then. `host_path` is a copy of the sound in the app's data, its end its kind's (.mp3, .ogg), `name` what
+ *                it is called. It answers what came of it, once the user is back (MEGLER_TONE_*); with no path (NULL) at once whether there is such a
+ *                page: MEGLER_TONE_KEPT, or MEGLER_TONE_NONE. A thread of the app's that may wait for minutes. Left NULL: there is none.
  */
+enum { MEGLER_TONE_NONE = -1, MEGLER_TONE_KEPT = 0, MEGLER_TONE_NOT_KEPT = 1, MEGLER_TONE_UNFIT = 2 }; /* the user said no; a sound that Windows does not keep: of another kind, or protected */
 enum { MEGLER_PERMISSION_UNDECIDED = 0, MEGLER_PERMISSION_GRANTED = 1, MEGLER_PERMISSION_DENIED = 2, MEGLER_PERMISSION_DENIED_FIXED = 3 };
 enum { MEGLER_BACKGROUND_END = 0, MEGLER_BACKGROUND_START = 1, MEGLER_BACKGROUND_STATE = 2 };
 enum { MEGLER_BACKGROUND_FAILED = -1, MEGLER_BACKGROUND_NONE = 0, MEGLER_BACKGROUND_OPENING = 1, MEGLER_BACKGROUND_OPEN = 2 };
@@ -2263,6 +2269,7 @@ typedef struct megler_system_host {
     bool (MEGLER_CB *can_open)(void *user, const char *uri);
     bool (MEGLER_CB *add_event)(void *user, const megler_event *event);
     void (MEGLER_CB *look_at_battery)(void *user);
+    int (MEGLER_CB *save_tone)(void *user, const char *host_path, const char *name);
 } megler_system_host;
 
 /*
@@ -2980,7 +2987,18 @@ typedef struct megler_run_config {
      * tries again. NULL: megler_version(), which is one for all.
      */
     const char *package_version;
+    /*
+     * How the app ended when it last ran (MEGLER_ENDED_*). One that the system ended out of the user's sight, for the memory, comes back on the page it was on, with its state, as an Android app does
+     * whose process Android ended (megler.KeptTask); one that ended its own process there too, which the core knows itself. Any other begins at its first page. 0, from a shell that cannot say: nothing is kept.
+     */
+    int ended_unseen;
 } megler_run_config;
+/* megler_run_config.ended_unseen: the shell cannot say; the app itself, a fault or a restart of the phone ended it, or it has not run yet (Windows: ApplicationExecutionState.NotRunning); the system did,
+   while the user did not see it (Terminated); the user did (ClosedByUser). */
+#define MEGLER_ENDED_NOT_SAID 0
+#define MEGLER_ENDED_OTHERWISE 1
+#define MEGLER_ENDED_UNSEEN 2
+#define MEGLER_ENDED_BY_USER 3
 
 /*
  * Starts the app on threads of its own and returns. False, with the reason in
@@ -3323,6 +3341,15 @@ MEGLER_API void megler_set_timezone(const char *id);
  * empty tag or one that is not a language's leaves "en-US", which is also what an app has until the first call.
  */
 MEGLER_API void megler_set_locale(const char *tag);
+
+/*
+ * The phone's modem firmware: what Build.getRadioVersion() and the property gsm.version.baseband say. BlackBerry 10's radio
+ * service gives it ("M8960A-AAAATCZM-6.1.02149  1  [Feb 04 2016 04:00:00]", /pps/services/radioctrl/modem0/status_public's
+ * radio_device_info.modem_fw_version). Before megler_run. NULL or "": "unknown". Play API clients require a device config's
+ * Build.RADIO to be non-empty (gplayapi's DeviceRegistry.parse); with "" Aurora Store threw this device's profile away and
+ * fell back to its bundled Pixel 9a's (arm64-v8a, 420 dpi), so Play served 64-bit ARM splits to a 32-bit phone.
+ */
+MEGLER_API void megler_set_radio_version(const char *version);
 
 /*
  * The phone's look, for a Java app. `accent_argb` is the phone's accent colour (Windows' UISettings Accent): Android's

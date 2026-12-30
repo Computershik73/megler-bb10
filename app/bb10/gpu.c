@@ -900,6 +900,13 @@ static bool window_make(int w, int h)
         bool shares = true;
         g_ctx = p_eglCreateContext(g_dpy, g_config, share ? share : EGL_NO_CONTEXT, context_attribs);
         if (g_ctx == EGL_NO_CONTEXT && share) {
+            /* (Made first, the render thread's may be of OpenGL ES 3, which a Passport's EGL lets share with its like alone: mg_java_webview.c, wv_egl. What is drawn here is OpenGL ES 2's in either.) */
+            static const EGLint es3[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+            const EGLint error = p_eglGetError();
+            g_ctx = p_eglCreateContext(g_dpy, g_config, share, es3);
+            if (g_ctx != EGL_NO_CONTEXT) player_log("gpu: the window's context is of OpenGL ES 3, as the WebView's it shares with (one of 2: EGL error 0x%x)", error);
+        }
+        if (g_ctx == EGL_NO_CONTEXT && share) {
             player_log("gpu: the window's context does not share with the WebView's (EGL error 0x%x): its pages are drawn in software", p_eglGetError());
             g_ctx = p_eglCreateContext(g_dpy, g_config, EGL_NO_CONTEXT, context_attribs);
             shares = false;

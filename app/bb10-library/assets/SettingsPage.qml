@@ -109,13 +109,14 @@ Page {
             }
             DropDown {
                 id: vietnamese
-                property string cur: megler.setting("megler.vietnamese")
+                // (Not said: Telex where the phone's language is Vietnamese; keyboard.c, telex_on.)
+                property string cur: megler.setting("megler.vietnamese") != "" ? megler.setting("megler.vietnamese") : (megler.phoneLocale().substring(0, 2) == "vi" ? "telex" : "off")
                 title: megler.t("bb10.typing.vietnamese")
                 options: [
-                    Option { text: megler.t("bb10.typing.vietnamese.off"); value: "off"; selected: vietnamese.cur == "" },
+                    Option { text: megler.t("bb10.typing.vietnamese.off"); value: "off"; selected: vietnamese.cur == value },
                     Option { text: "Telex"; description: megler.t("bb10.typing.vietnamese.telex.detail"); value: "telex"; selected: vietnamese.cur == value }
                 ]
-                onSelectedValueChanged: if (page.ready && selectedValue) megler.setSetting("megler.vietnamese", selectedValue == "off" ? "" : selectedValue)
+                onSelectedValueChanged: if (page.ready && selectedValue) megler.setSetting("megler.vietnamese", selectedValue)
             }
             Label { text: megler.t("bb10.typing.footer"); multiline: true; textStyle.base: SystemDefaults.TextStyles.SubtitleText }
 

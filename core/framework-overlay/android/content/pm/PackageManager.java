@@ -127,6 +127,7 @@ public class PackageManager {
         a.configChanges = c.configChanges; a.launchMode = c.launchMode; a.exported = c.exported; a.enabled = c.enabled; a.metaData = c.metaData; a.parentActivityName = c.parentActivity;
         a.softInputMode = c.windowSoftInputMode; a.processName = process(c); a.taskAffinity = c.taskAffinity;
         a.splitName = c.split;
+        a.flags = c.flags;
         return a;
     }
     /** An activity of the app's own as this tells of it (megler.Resolver's too). */
@@ -225,7 +226,8 @@ public class PackageManager {
             if (megler.Resolver.WINDOWS_PACKAGE.equals(pkg)) return windowsBrowser();
             throw new NameNotFoundException(pkg);
         }
-        return ApplicationInfo.self();
+        final ApplicationInfo self = ApplicationInfo.self();
+        return (flags & GET_META_DATA) != 0 ? android.webkit.WebViewFactory.meglerAskedBy(dalvik.system.VMStack.getCallingClassLoader(), self) : self;
     }
     /** Windows' browser as an app (megler.Resolver.WINDOWS_PACKAGE): Android's own Settings lists the browsers to choose the
      *  default from by their ApplicationInfo, and every app that queryIntentActivities answered with it may ask for it. */

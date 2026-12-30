@@ -17,6 +17,10 @@ had more than fifty apps with 0.1.0.84, and what closed them there is mended sin
 **It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
 root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
 
+**Before you install**, turn on Development Mode: Settings > Security and Privacy > Development Mode. The home screen shows neither Megler nor the
+apps it makes without it. The scripts for a PC ask for the phone's root key, the file `id_rsa4x`: it is AutoRoot's and lies among the downloads of
+[AutoRoot's own site](https://bb10.root.sx) ([id_rsa4x](https://bb10.root.sx/downloads/id_rsa4x)), unless you gave your phone a key of your own.
+
 **To install it**: `Megler-BB10-<version>.zip` of the [releases](https://github.com/Computershik73/megler-bb10/releases) has Megler's
 package, scripts for a PC with Windows, and what to do in English and Russian; `Megler-BB10-<version>.bar` is that package by itself, which
 Megler offers to install as its new version from then on (from 0.1.0.53 on it downloads only what changed of it). The package has everything it needs, Google Play Store, Google Play services,
