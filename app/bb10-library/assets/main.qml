@@ -10,19 +10,21 @@ NavigationPane {
     // (The Update action asked for a check: what it answers is shown as a toast, or as the offer dialog.)
     property bool updating: false
 
-    // (The swipe down from the top edge: Update and About, the app's own, in BB10's application menu.)
+    // (The swipe down from the top edge: About and Update, the app's own, in BB10's application menu.)
     Menu.definition: MenuDefinition {
         actions: [
             ActionItem {
+                title: megler.t("settings.about")
+                imageSource: "asset:///images/about.png"
+                onTriggered: nav.push(aboutPageDef.createObject())
+            },
+            ActionItem {
                 title: megler.t("app.update")
+                imageSource: "asset:///images/update.png"
                 onTriggered: {
                     nav.updating = true;
                     megler.checkOta();
                 }
-            },
-            ActionItem {
-                title: megler.t("settings.about")
-                onTriggered: nav.push(aboutPageDef.createObject())
             }
         ]
     }
@@ -158,6 +160,12 @@ NavigationPane {
                 onTriggered: picker.open()
             },
             ActionItem {
+                title: megler.t("bb10.refresh")
+                imageSource: "asset:///images/refresh.png"
+                ActionBar.placement: ActionBarPlacement.OnBar
+                onTriggered: megler.refresh()
+            },
+            ActionItem {
                 title: megler.t("bb10.findDownloads")
                 imageSource: "asset:///images/downloads.png"
                 ActionBar.placement: ActionBarPlacement.OnBar
@@ -166,7 +174,6 @@ NavigationPane {
             ActionItem {
                 title: megler.t("bb10.settings")
                 imageSource: "asset:///images/settings.png"
-                ActionBar.placement: ActionBarPlacement.OnBar
                 onTriggered: {
                     var p = settingsPageDef.createObject();
                     p.nav = nav;
@@ -174,11 +181,8 @@ NavigationPane {
                 }
             },
             ActionItem {
-                title: megler.t("bb10.refresh")
-                onTriggered: megler.refresh()
-            },
-            ActionItem {
                 title: megler.t("bb10.log")
+                imageSource: "asset:///images/log.png"
                 onTriggered: nav.push(logPageDef.createObject())
             }
         ]

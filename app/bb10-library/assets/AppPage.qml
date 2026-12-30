@@ -24,6 +24,34 @@ Page {
     titleBar: TitleBar {
         id: title
     }
+    actions: [
+        ActionItem {
+            title: megler.t("bb10.home")
+            imageSource: "asset:///images/home.png"
+            ActionBar.placement: ActionBarPlacement.OnBar
+            enabled: a.runnable == true
+            onTriggered: megler.installHome(pkg)
+        },
+        ActionItem {
+            title: megler.t("bb10.open")
+            imageSource: "asset:///images/open.png"
+            ActionBar.placement: ActionBarPlacement.Signature
+            enabled: a.runnable == true
+            onTriggered: megler.open(pkg)
+        },
+        ActionItem {
+            title: megler.t("bb10.settings")
+            imageSource: "asset:///images/settings.png"
+            ActionBar.placement: ActionBarPlacement.OnBar
+            onTriggered: {
+                var p = appSettingsDef.createObject();
+                p.pkg = pkg;
+                p.appLabel = a.label;
+                p.ready = true;
+                nav.push(p);
+            }
+        }
+    ]
 
     ScrollView {
         Container {
@@ -70,29 +98,6 @@ Page {
                 text: megler.status
                 multiline: true
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
-            }
-            Button {
-                text: megler.t("bb10.open")
-                horizontalAlignment: HorizontalAlignment.Fill
-                enabled: a.runnable == true
-                onClicked: megler.open(pkg)
-            }
-            Button {
-                text: a.home ? megler.t("bb10.home.again") : megler.t("bb10.home")
-                horizontalAlignment: HorizontalAlignment.Fill
-                enabled: a.runnable == true
-                onClicked: megler.installHome(pkg)
-            }
-            Button {
-                text: megler.t("app.settings")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    var p = appSettingsDef.createObject();
-                    p.pkg = pkg;
-                    p.appLabel = a.label;
-                    p.ready = true;
-                    nav.push(p);
-                }
             }
             // What its files take, as its own app last measured them going out of sight (the player's storage.txt).
             Label {
