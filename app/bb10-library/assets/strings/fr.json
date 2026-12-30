@@ -352,7 +352,7 @@
   "app.clearData.failed": "Impossible d'effacer les données",
   "app.clear.notWritten": "Megler n'a pas pu enregistrer la demande dans son stockage.",
   "app.restore.section": "Restaurer les données de l'application depuis un ZIP",
-  "app.restore.description": "Restaure les données d'une application depuis un fichier .zip contenant les dossiers, tels que Windows ou Android les créent. Les données internes sont ce qu'Android garde en privé pour l'application dans /data/data/{package} (shared_prefs, databases, files) ; elles sont mises en place au prochain démarrage de l'application. Les données externes sont ce que l'application garde sur le stockage partagé : Android/obb/{package} (ses fichiers .obb) et Android/data/{package}.",
+  "app.restore.description": "Restaurer les données de {app} depuis un fichier .zip.\nDonnées internes : /data/data/{package} (shared_prefs, databases, files) ; elles sont mises en place au prochain démarrage de l'application. Un accès root est nécessaire pour y accéder sur Android.\nDonnées externes : Android/obb/{package} (ses fichiers .obb) et Android/data/{package}. Situées dans le stockage interne ou sur la carte microSD (si disponible).",
   "app.restore": "Restaurer les données de l'application",
   "app.restore.title": "Restaurer les données de {app} ?",
   "app.restore.message": "Choisissez un fichier ZIP contenant les données de l'application. Ses fichiers privés (data/data/{package}/ ou data/user/0/{package}/) sont gardés jusqu'au prochain démarrage de l'application, puis placés dans son dossier privé ; ses fichiers .obb vont dans Android/obb/{package}, le reste dans Android/data/{package}/files. Les fichiers déjà présents sont écrasés. Si l'application est ouverte, fermez-la d'abord.",

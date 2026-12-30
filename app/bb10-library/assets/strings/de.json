@@ -352,7 +352,7 @@
   "app.clearData.failed": "Daten konnten nicht gelöscht werden",
   "app.clear.notWritten": "Megler konnte die Anforderung nicht in seinen Speicher schreiben.",
   "app.restore.section": "App-Daten aus ZIP wiederherstellen",
-  "app.restore.description": "Stellt die Daten einer App aus einer .zip-Datei mit den Ordnern darin wieder her, wie Windows oder Android sie anlegen. Interne Daten sind das, was Android privat für die App in /data/data/{package} aufbewahrt (shared_prefs, databases, files); sie kommen beim nächsten Start der App hinein. Externe Daten sind das, was die App auf dem gemeinsamen Speicher ablegt: Android/obb/{package} (ihre .obb-Dateien) und Android/data/{package}.",
+  "app.restore.description": "Daten von {app} aus einer .zip-Datei wiederherstellen.\nInterne Daten: /data/data/{package} (shared_prefs, databases, files); sie kommen beim nächsten Start der App hinein. Für den Zugriff darauf ist auf Android Root erforderlich.\nExterne Daten: Android/obb/{package} (ihre .obb-Dateien) und Android/data/{package}. Liegen im internen Speicher oder auf der microSD-Karte (falls vorhanden).",
   "app.restore": "App-Daten wiederherstellen",
   "app.restore.title": "App-Daten für {app} wiederherstellen?",
   "app.restore.message": "Wählen Sie eine ZIP-Datei mit den Daten der App. Ihre privaten Dateien (data/data/{package}/ oder data/user/0/{package}/) werden aufbewahrt, bis die App das nächste Mal startet, und dann in ihren privaten Ordner gelegt; ihre .obb-Dateien kommen nach Android/obb/{package}, der Rest nach Android/data/{package}/files. Bereits vorhandene Dateien werden überschrieben. Wenn die App gerade geöffnet ist, schließen Sie sie zuerst.",

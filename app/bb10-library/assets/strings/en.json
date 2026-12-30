@@ -352,7 +352,7 @@
   "app.clearData.failed": "Couldn't Clear the Data",
   "app.clear.notWritten": "Megler couldn't write the request in its storage.",
   "app.restore.section": "Restore App Data from ZIP",
-  "app.restore.description": "Restore an app's data from a .zip file with the folders in it, as Windows or Android makes them. Internal data is what Android keeps private to the app in /data/data/{package} (shared_prefs, databases, files); it goes in when the app next starts. External data is what the app keeps on the shared storage: Android/obb/{package} (its .obb files) and Android/data/{package}.",
+  "app.restore.description": "Restore {app}'s data from a .zip file.\nInternal data: /data/data/{package} (shared_prefs, databases, files); it goes in when the app next starts. Root is required to access this on Android.\nExternal data: Android/obb/{package} (its .obb files) and Android/data/{package}. Located in internal storage or on microSD card (if available).",
   "app.restore": "Restore App Data",
   "app.restore.title": "Restore app data for {app}?",
   "app.restore.message": "Pick a ZIP file of the app's data. Its private files (data/data/{package}/ or data/user/0/{package}/) are kept until the app next starts, then put in its private folder; its .obb files go to Android/obb/{package}, the rest to Android/data/{package}/files. Files already there are written over. If the app is open now, close it first.",
