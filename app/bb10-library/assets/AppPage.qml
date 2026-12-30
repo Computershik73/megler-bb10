@@ -243,15 +243,6 @@ Page {
                     ask.show();
                 }
             }
-            Button {
-                text: megler.t("bb10.log")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    var p = logDef.createObject();
-                    p.pkg = pkg;
-                    nav.push(p);
-                }
-            }
             Header {
                 title: megler.t("app.about")
             }
