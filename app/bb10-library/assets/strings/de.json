@@ -261,8 +261,8 @@
   "app.data.notReadable": "Windows hat Megler die Datei an ihrem Ort nicht lesen lassen.",
   "app.data.zipUnreadable": "Die ZIP-Datei konnte nicht gelesen werden.",
   "app.data.doneSdcard": {
-    "one": "1 Datei ({size}) ist jetzt in {folder}. „Von SD-Karte entfernen“ auf dieser Seite entfernt sie wieder.",
-    "other": "{n} Dateien ({size}) sind jetzt in {folder}. „Von SD-Karte entfernen“ auf dieser Seite entfernt sie wieder."
+    "one": "{n} Datei ({size}) ist jetzt in {folder}. „Von SD-Karte entfernen“ im selben Menü nimmt sie wieder weg.",
+    "other": "{n} Dateien ({size}) sind jetzt in {folder}. „Von SD-Karte entfernen“ im selben Menü nimmt sie wieder weg."
   },
   "app.data.done": {
     "one": "1 Datei ({size}), davon {obbs} Erweiterungsdateien, ist jetzt im Speicher von {app}.",
@@ -273,15 +273,18 @@
     "other": "{n} davon gehören der App allein (Einstellungen, Datenbanken) und kommen beim nächsten Start von {app} an ihren Platz."
   },
   "app.data.installed": "Daten installiert",
-  "app.data.failed": "Daten konnten nicht installiert werden",
+  "app.data.failed": "Daten konnten nicht wiederhergestellt werden",
   "app.sdcard.nothing.title": "Nichts auf der SD-Karte",
-  "app.sdcard.nothing": "„ZIP auf SD-Karte installieren“ hat dort nichts für {app} abgelegt.",
+  "app.sdcard.nothing": "„ZIP auf SD-Karte entpacken“ hat nichts auf der SD-Karte abgelegt.",
   "app.sdcard.files": {
     "one": "1 Datei, {size}",
     "other": "{n} Dateien, {size}"
   },
-  "app.sdcard.remove.title": "Dateien von {app} von der SD-Karte entfernen?",
-  "app.sdcard.remove": "Was „ZIP auf SD-Karte installieren“ dort für sie abgelegt hat, wird gelöscht, für jede App:{list}\n\nWenn {app} gerade geöffnet ist, schließen Sie es zuerst.",
+  "app.sdcard.remove.title": "Die entpackten Dateien von der SD-Karte entfernen?",
+  "app.sdcard.remove": "Was „ZIP auf SD-Karte entpacken“ dort abgelegt hat, wird gelöscht.\n\nWenn eine App, die diese Dateien nutzt, gerade geöffnet ist, schließen Sie sie zuerst.",
+  "app.sdcard.done.title": "Entpackt",
+  "app.sdcard.failed.title": "ZIP konnte nicht entpackt werden",
+  "app.sdcard.remove.failed.title": "Dateien konnten nicht entfernt werden",
   "app.sdcard.removed.title": "Entfernt",
   "app.sdcard.removed": {
     "one": "1 Datei ({size}) wurde von der SD-Karte entfernt.",
@@ -357,9 +360,9 @@
   "app.restore.title": "App-Daten für {app} wiederherstellen?",
   "app.restore.message": "Wählen Sie eine ZIP-Datei mit den Daten der App. Ihre privaten Dateien (data/data/{package}/ oder data/user/0/{package}/) werden aufbewahrt, bis die App das nächste Mal startet, und dann in ihren privaten Ordner gelegt; ihre .obb-Dateien kommen nach Android/obb/{package}, der Rest nach Android/data/{package}/files. Bereits vorhandene Dateien werden überschrieben. Wenn die App gerade geöffnet ist, schließen Sie sie zuerst.",
   "app.pickZip": "ZIP wählen",
-  "app.sdcardZip": "ZIP auf SD-Karte installieren",
-  "app.sdcardZip.title": "ZIP auf der SD-Karte installieren?",
-  "app.sdcardZip.message": "Ihre Ordner und Dateien kommen so, wie die ZIP-Datei sie enthält, in diesen Ordner der SD-Karte (/sdcard, für alle Apps gemeinsam); leer: in die oberste Ebene. Megler merkt sich den Ordner für „Von SD-Karte entfernen“. Wenn {app} gerade geöffnet ist, schließen Sie es zuerst.",
+  "app.sdcardZip": "ZIP auf SD-Karte entpacken",
+  "app.sdcardZip.title": "ZIP auf der SD-Karte entpacken?",
+  "app.sdcardZip.message": "Ihre Ordner und Dateien kommen so, wie die ZIP-Datei sie enthält, in diesen Ordner der SD-Karte (/sdcard, für alle Apps gemeinsam); leer: in die oberste Ebene. Megler merkt sich den Ordner für „Von SD-Karte entfernen“. Wenn eine App, die diese Dateien nutzt, gerade geöffnet ist, schließen Sie sie zuerst.",
   "app.sdcardRemove": "Von SD-Karte entfernen",
   "app.storage": "Benutzerdaten {data}, Cache {cache}, wie die App sie {at} gemessen hat.",
   "app.uninstall.message": "Die App wird mit ihren privaten Dateien vom Telefon entfernt. Was sie im Android-Speicher hat, bleibt im gemeinsamen Ordner, und Megler behält das APK: „Installieren“ bringt sie zurück.",

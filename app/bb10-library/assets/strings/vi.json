@@ -252,7 +252,7 @@
   "app.data.notReadable": "Windows không cho Megler đọc tệp ở vị trí hiện tại.",
   "app.data.zipUnreadable": "Không đọc được tệp ZIP.",
   "app.data.doneSdcard": {
-    "other": "{n} tệp ({size}) hiện đã ở trong {folder}. “Xóa khỏi thẻ SD” trên trang này sẽ gỡ chúng đi."
+    "other": "{n} tệp ({size}) đang ở trong {folder}. “Xóa khỏi thẻ SD”, trong cùng menu, sẽ xóa chúng đi lần nữa."
   },
   "app.data.done": {
     "other": "{n} tệp ({size}), trong đó có {obbs} tệp mở rộng, hiện đã ở trong bộ nhớ của {app}."
@@ -261,14 +261,17 @@
     "other": "{n} tệp trong số đó là tệp riêng của ứng dụng (cài đặt, cơ sở dữ liệu) và sẽ được đưa vào đúng chỗ khi {app} khởi động lần sau."
   },
   "app.data.installed": "Đã cài dữ liệu",
-  "app.data.failed": "Không thể cài dữ liệu",
+  "app.data.failed": "Không thể khôi phục dữ liệu",
   "app.sdcard.nothing.title": "Không có gì trên thẻ SD",
-  "app.sdcard.nothing": "“Cài ZIP vào thẻ SD” chưa đặt gì vào đó cho {app}.",
+  "app.sdcard.nothing": "“Giải nén ZIP vào thẻ SD” chưa đặt gì lên thẻ SD.",
   "app.sdcard.files": {
     "other": "{n} tệp, {size}"
   },
-  "app.sdcard.remove.title": "Xóa các tệp của {app} khỏi thẻ SD?",
-  "app.sdcard.remove": "Những gì “Cài ZIP vào thẻ SD” đã đặt vào đó cho ứng dụng sẽ bị xóa, đối với mọi ứng dụng:{list}\n\nNếu {app} đang mở, hãy đóng nó trước.",
+  "app.sdcard.remove.title": "Xóa các tệp đã giải nén khỏi thẻ SD?",
+  "app.sdcard.remove": "Những gì “Giải nén ZIP vào thẻ SD” đã đặt ở đó sẽ bị xóa.\n\nNếu một ứng dụng đang dùng các tệp đó đang mở, hãy đóng nó trước.",
+  "app.sdcard.done.title": "Đã giải nén",
+  "app.sdcard.failed.title": "Không thể giải nén tệp ZIP",
+  "app.sdcard.remove.failed.title": "Không thể xóa các tệp",
   "app.sdcard.removed.title": "Đã xóa",
   "app.sdcard.removed": {
     "other": "{n} tệp ({size}) đã bị xóa khỏi thẻ SD."
@@ -341,9 +344,9 @@
   "app.restore.title": "Khôi phục dữ liệu của {app}?",
   "app.restore.message": "Chọn tệp ZIP chứa dữ liệu của ứng dụng. Các tệp riêng (data/data/{package}/ hoặc data/user/0/{package}/) được giữ đến lần khởi động kế tiếp của ứng dụng, rồi đặt vào thư mục riêng của ứng dụng; các tệp .obb được đưa vào Android/obb/{package}, phần còn lại vào Android/data/{package}/files. Các tệp đã có sẽ bị ghi đè. Nếu ứng dụng đang mở, hãy đóng nó trước.",
   "app.pickZip": "Chọn ZIP",
-  "app.sdcardZip": "Cài ZIP vào thẻ SD",
-  "app.sdcardZip.title": "Cài một tệp ZIP vào thẻ SD?",
-  "app.sdcardZip.message": "Các thư mục và tệp của nó được đưa vào thư mục này của thẻ SD (/sdcard, dùng chung cho mọi ứng dụng) đúng như trong ZIP; để trống: thư mục gốc. Megler ghi nhớ thư mục cho “Xóa khỏi thẻ SD”. Nếu {app} đang mở, hãy đóng nó trước.",
+  "app.sdcardZip": "Giải nén ZIP vào thẻ SD",
+  "app.sdcardZip.title": "Giải nén một tệp ZIP vào thẻ SD?",
+  "app.sdcardZip.message": "Các thư mục và tệp của nó được đưa vào thư mục này của thẻ SD (/sdcard, dùng chung cho mọi ứng dụng) như trong ZIP; để trống: vào gốc của thẻ. Megler giữ thư mục cho “Xóa khỏi thẻ SD”. Nếu một ứng dụng đang dùng các tệp đó đang mở, hãy đóng nó trước.",
   "app.sdcardRemove": "Xóa khỏi thẻ SD",
   "app.storage": "Dữ liệu người dùng {data}, bộ nhớ đệm {cache}, theo ứng dụng đo {at}.",
   "app.uninstall.message": "Ứng dụng sẽ bị xóa khỏi điện thoại, cùng các tệp riêng của nó. Những gì nó có trong bộ nhớ Android vẫn ở lại trong thư mục chung, và Megler giữ APK: “Cài đặt” sẽ đưa nó trở lại.",
