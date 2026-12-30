@@ -77,8 +77,9 @@ int t_window(void *w, int what, int which)
 int screen_create_window_buffers(screen_window_t w, int n) { (void)w; (void)n; return 0; }
 int screen_destroy_window_buffers(screen_window_t w) { (void)w; return 0; }
 int screen_destroy_window(screen_window_t w) { ((my_window *)w)->there = false; return 0; }
-bool player_capsule_picture(int state, uint32_t *px) { (void)state; (void)px; return false; }
+bool player_capsule_picture(int state, uint32_t *px, int *w, int *h) { (void)state; (void)px; (void)w; (void)h; return false; }
 int player_capsule_wanted(void) { return 0; }
+int player_capsule_phone(void) { return 0; }
 static int g_redraws;
 void megler_redraw(void) { g_redraws++; }
 int t_redraws(void) { return g_redraws; }
