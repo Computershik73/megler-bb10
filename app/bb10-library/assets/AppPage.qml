@@ -124,6 +124,10 @@ Page {
                         ask.show();
                     }
                 }
+                Container {
+                    preferredWidth: 16
+                    preferredHeight: 1
+                }
                 Button {
                     text: megler.t("app.clearCache")
                     horizontalAlignment: HorizontalAlignment.Fill
@@ -136,10 +140,6 @@ Page {
                         ask.body = megler.tf("app.clearCache.message", { "package": pkg });
                         ask.show();
                     }
-                }
-                Container {
-                    preferredWidth: 16
-                    preferredHeight: 1
                 }
             }
             Button {
