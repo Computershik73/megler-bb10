@@ -142,7 +142,7 @@ Page {
                     orientation: LayoutOrientation.LeftToRight
                 }
                 ImageView {
-                    imageSource: a.icon || ""
+                    imageSource: a.icon || "asset:///images/android.png"
                     preferredWidth: 144
                     preferredHeight: 144
                     scalingMethod: ScalingMethod.AspectFit

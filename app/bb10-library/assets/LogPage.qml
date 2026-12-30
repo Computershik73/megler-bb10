@@ -26,11 +26,13 @@ Page {
     actions: [
         ActionItem {
             title: megler.t("bb10.refresh")
+            imageSource: "asset:///images/refresh.png"
             ActionBar.placement: ActionBarPlacement.OnBar
             onTriggered: page.load()
         },
         ActionItem {
             title: megler.t("log.saveAll")
+            imageSource: "asset:///images/save.png"
             ActionBar.placement: ActionBarPlacement.OnBar
             onTriggered: megler.saveLogs()
         }
