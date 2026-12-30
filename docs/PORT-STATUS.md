@@ -2307,3 +2307,16 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
 - Built from the merged tree: framework dex 8,500,476 bytes (+ classes2 5,046,388; finals 0/0, supertypes 0 of 2910, integrity 0,
   test-tools 0), player 39,682,416 bytes (540 files, 0 compile failures, LINK_OK), library 4,153,116 bytes, phonewatch 876,948.
 - Not yet done: a 0.1.0.89 BAR/root (needs the merged framework dex and WebView 140), and rebasing library-ui onto the merge.
+
+## The phone's own capsule pictures first, upstream's drawn sign as fallback (2026-12-30, build 90)
+
+- On top of upstream 0.1.0.88's capsule drawing (player_capsule_wanted / player_capsule_picture, gpu.c's capsule_draw), the phone's
+  own four pictures are used first again: sys.dialogservice's images/keyboard/shift.png, shift_locked.png, alt.png and
+  alt_locked.png, 74x84 as the phone draws them, read from the phone at run time. Nothing of BlackBerry's is bundled: the app
+  cannot read that folder, so cap_phone_thread has the root helper copy them once into Megler's shared folder (capsule/) and
+  reads them from there (`capsule: the phone's own pictures: 4 of 4 read`). Where they cannot be read, upstream's own drawn
+  72x72 sign is shown (`... N of 4 read (Megler's own drawn ones are used)`).
+- player_capsule_picture now fills at most PLAYER_CAPSULE_PHONE_W x PLAYER_CAPSULE_PHONE_H (74x84) pixels and says how many it
+  filled; gpu.c's capsule_draw sizes its quad from that (74x84 at a Classic's 720x720, like the system's own capsule), and
+  reloads the texture when player_capsule_phone() bumps as the phone's pictures arrive.
+- The capsule's state is still what keyboard.c says (Alt/Shift of the phone's keys, telex.h and keys.c from upstream).

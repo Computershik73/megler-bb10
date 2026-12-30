@@ -4847,13 +4847,13 @@ static bool g_covers;                        /* the child window's next frame is
 static void capsule_draw(void)
 {
     static GLuint tex;
-    static int has;
+    static int has, has_phone, tex_w, tex_h;
     static bool failed;
     static const float uv[8] = { 0, 0, 1, 0, 0, 1, 1, 1 }, col[4] = { 1, 1, 1, 1 };
     const int state = player_capsule_wanted();
     /* (As many pixels of the picture, which may be a smaller one that is shown large, as it is to have of the screen's.) */
     const int upright = g_player.angle == 90 || g_player.angle == 270 ? g_player.screen_h : g_player.screen_w;
-    const float side = upright > 0 ? (float)PLAYER_CAPSULE_SIDE * (float)g_cw / (float)upright : (float)PLAYER_CAPSULE_SIDE;
+    const float scale = upright > 0 ? (float)g_cw / (float)upright : 1.0f;
     float pos[8];
     if (state == PLAYER_CAPSULE_NONE || failed || g_cw <= 0 || g_ch <= 0) return;
     if (!tex) {
@@ -4864,20 +4864,24 @@ static void capsule_draw(void)
         p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     } else st_tex(tex);
-    if (has != state) {
-        static uint32_t px[PLAYER_CAPSULE_SIDE * PLAYER_CAPSULE_SIDE];
-        if (!player_capsule_picture(state, px)) {
+    if (has != state || has_phone != player_capsule_phone()) {
+        static uint32_t px[PLAYER_CAPSULE_PHONE_W * PLAYER_CAPSULE_PHONE_H];
+        int w = 0, h = 0;
+        if (!player_capsule_picture(state, px, &w, &h)) {
             player_log("gpu: no picture of what Shift and Alt are at");
             failed = true;
             return;
         }
-        p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, PLAYER_CAPSULE_SIDE, PLAYER_CAPSULE_SIDE, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
         has = state;
+        has_phone = player_capsule_phone();
+        tex_w = w;
+        tex_h = h;
     }
-    pos[0] = pos[4] = 1 - 2 * side / (float)g_cw;
+    pos[0] = pos[4] = 1 - 2 * (float)tex_w * scale / (float)g_cw;
     pos[2] = pos[6] = 1;
     pos[1] = pos[3] = 1;
-    pos[5] = pos[7] = 1 - 2 * side / (float)g_ch;
+    pos[5] = pos[7] = 1 - 2 * (float)tex_h * scale / (float)g_ch;
     p_glDisable(GL_SCISSOR_TEST);
     S.scissor = false;
     st_blend(1);
