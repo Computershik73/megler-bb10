@@ -109,10 +109,14 @@ void mg_gl_standin_set_reset_status(u32 status);
  * (ANGLE's "ANGLE (Qualcomm, ...)"); NULL for the stand-in's own, "Megler" and "stand-in for OpenGL ES", as at first.
  */
 void mg_gl_standin_set_strings(const char *vendor, const char *renderer);
+/* An EGL error the next pbuffer made leaves behind although it is made, as a driver does whose last call for it was refused something of no matter. */
+void mg_gl_standin_leave_egl_error(int error);
 /* An error for the calling thread's current context to give glGetError next, as if one of its calls had failed so. */
 void mg_gl_standin_set_error(u32 error);
 /* The colour of a pixel of the calling thread's current surface as 0xRRGGBBAA, (0, 0) its bottom left; 0 with none. */
 u32 mg_gl_standin_pixel(int x, int y);
+/* The size of a window eglCreateWindowSurface is given next (NULL: none is known, and its surface is of the attributes' size). */
+void mg_gl_standin_window_size(const void *window, int w, int h);
 /*
  * A surface by what eglQuerySurfacePointerANGLE gave as its texture's shared handle (EGL_ANGLE_surface_d3d_texture_2d_share_handle,
  * which the stand-in lists): its memory, R, G, B, A, rows bottom first, and its size. For a test's shell that composes the

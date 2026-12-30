@@ -43,6 +43,7 @@ Things {
         function tn(k, n, m) { return k; }
         function phoneLocale() { return "ru-RU"; }
         function googleServicesInstalled() { return true; }
+        function phoneHasKeys() { return true; }
         function googlePlayBundled() { return true; }
         function chooseGoogleServices(v, before) { setSetting("megler.googleServices", v == "microg" ? "microg" : ""); }
         function names() { return sdCard ? [ "Download", "Pictures", "SD Card" ] : [ "Download", "Pictures" ]; }

@@ -7,6 +7,7 @@
 
 #include <bb/data/JsonDataAccess>
 #include <bb/device/BatteryInfo>
+#include <bb/device/HardwareInfo>
 #include <bb/system/SystemDialog>
 
 #include <QDateTime>
@@ -36,6 +37,8 @@ static QString brought(const QString &name)
 bool Library::googlePlayBundled() const { return !brought(GMS_APK).isEmpty() || !brought(STORE_APK).isEmpty(); }
 
 bool Library::googleServicesInstalled() const { return QFile::exists(sharedPath("apks/com.google.android.gms.apk")); }
+
+bool Library::phoneHasKeys() const { return bb::device::HardwareInfo().isPhysicalKeyboardDevice(); }
 
 /*
  * At every start, once the library has read its inbox: the question while it was never answered and Megler has Google's
@@ -188,7 +191,7 @@ static int compareVersions(const QString &a, const QString &b)
 }
 
 /*
- * GitHub's releases of Megler for BlackBerry 10 (vietsman/megler-bb10, the fork that builds the BlackBerry 10 packages), the newest first: the first with a BAR for BlackBerry 10
+ * GitHub's releases of Megler for BlackBerry 10 (Computershik73/megler-bb10), the newest first: the first with a BAR for BlackBerry 10
  * (an asset named Megler-BB10-<version>.bar) newer than this Megler is offered. Asked with the player's fetch tool
  * (app/bb10/fetch.c), since BB10's Qt 4 could not shake hands with GitHub; it goes on where a connection was cut, and
  * compares what came with the SHA-256 GitHub gives of the asset.
@@ -221,7 +224,7 @@ void Library::checkOta()
     m_otaProc->setProcessChannelMode(QProcess::MergedChannels);
     connect(m_otaProc, SIGNAL(finished(int, QProcess::ExitStatus)), this, SLOT(onReleases(int, QProcess::ExitStatus)));
     nothingOfOurs();
-    m_otaProc->start(player(), QStringList() << "--tool" << "fetch" << "https://api.github.com/repos/vietsman/megler-bb10/releases?per_page=15"
+    m_otaProc->start(player(), QStringList() << "--tool" << "fetch" << "https://api.github.com/repos/Computershik73/megler-bb10/releases?per_page=15"
                                              << sharedPath("ota/releases.json"));
     m_otaState = t("ota.summary.asking");
     emit otaChanged();

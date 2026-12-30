@@ -107,6 +107,12 @@ MEGLER_API const char *megler_version(void);
  */
 MEGLER_API void megler_set_gl_provider(void *(*resolve)(const char *name));
 MEGLER_API void megler_free(void *p);
+/*
+ * An allocation of the shell's own has found no room (C++: from std::set_new_handler): a stretch of the addresses that are kept
+ * in reserve in a 32-bit process, for the app's allocations and the core's own, is given back, and it is to be tried again.
+ * False where none is left. From any thread, whatever it holds of the shell's.
+ */
+MEGLER_API bool megler_spare_addresses(void);
 
 /* ------------------------------------------------------------------- APKs */
 
@@ -1233,7 +1239,10 @@ typedef struct megler_storage_host {
  *                 what the layer covers and the clip is cut to is the
  *                 upright box round the rectangle in the bitmap's pixels, as
  *                 on Android (and as the layer's own clip box has it), not
- *                 the slanted rectangle. The blend takes in the layer's whole
+ *                 the slanted rectangle. A clip that is a path cuts the layer
+ *                 as it is put onto the picture, not what is drawn into it: a
+ *                 pixel its smoothed edge covers by half gets half of the
+ *                 layer, not a quarter. The blend takes in the layer's whole
  *                 extent (the clip at the save, within bounds), transparent
  *                 pixels too: a DST_IN layer erases what its empty parts
  *                 cover. Layers nest. A layer has to outlive a flush (above)
@@ -1842,16 +1851,27 @@ typedef struct megler_gfx_host {
     /* Optional: a font out of bytes that stay (see TEXT above). */
     void *(MEGLER_CB *typeface_from_kept)(void *user, const void *data, size_t size);
     /*
-     * Optional: the WebView's direct drawing (mg_java_webview.c, wv_draw). Where the shell has a window of its own to show a
-     * functor's page in -- a Screen child window under the shell's, which the shell leaves open as a hole in its own window
-     * (draw_texture's id is then drawn as that hole, not as a texture) -- webview_window makes it (or resizes it) to width x
-     * height and returns its native window handle (an EGLNativeWindowType), and the render thread draws the page straight
-     * into it and swaps it: no texture, no fence, no picture handed over (texture_frame is not called for it). NULL: no such
-     * window, and the functor is drawn into a texture as before. Called on the WebView's render thread. webview_window_gone:
-     * the functor is released; the window may go. Called on the WebView's render thread.
+     * Optional: a page of a WebView's in a window of its own (mg_java_webview.c, wv_window), for a shell whose system puts windows
+     * together well and whose own window can be seen through (BlackBerry 10's: a child window under it). webview_window is asked
+     * before each frame of the page `id` (draw_texture's): the window it is to be drawn into, of width x height, as EGL takes one
+     * (EGLNativeWindowType) -- asked for with another size than before once the page's surface on the last one is gone --, or NULL
+     * for a texture, which texture_frame is given then. webview_window_shown: that frame is in the window now, and is what the page
+     * looks like: draw_texture of `id` lets the window be seen where it would have drawn the texture, until texture_frame hands
+     * over a newer one. webview_window_gone: the page is done with, its surface gone; its window may go. All of them come from the
+     * WebView's render thread; megler_redraw has every page drawn again, for a shell that needs the texture.
      */
     void *(MEGLER_CB *webview_window)(void *user, int id, int width, int height);
+    void (MEGLER_CB *webview_window_shown)(void *user, int id);
     void (MEGLER_CB *webview_window_gone)(void *user, int id);
+    /* Optional: a new canvas over `pixels` that takes over `from`'s current GPU picture of that same bitmap (where `from`
+       has no open layers), leaving `from` at rest without a GPU readback or re-upload. NULL when not supported or when
+       `from` cannot hand its picture over; the core then settles the bitmap and calls canvas_new. */
+    void *(MEGLER_CB *canvas_from)(void *user, void *pixels, int width, int height, int stride, void *from);
+    /* Optional: `canvas`'s picture is in memory (or stale behind memory) and no layer is open, so any private GPU target
+       it holds may be returned to the pool until the canvas draws again. */
+    void (MEGLER_CB *canvas_rest)(void *user, void *canvas);
+    /* Optional: how many bytes of the graphics processor's memory `canvas` holds for itself now; 0 for one drawn in memory. */
+    size_t (MEGLER_CB *canvas_holds)(void *user, void *canvas);
 } megler_gfx_host;
 
 /*
@@ -2124,6 +2144,15 @@ typedef struct megler_display_host {
  *   set_wallpaper  A picture (JPEG or PNG, `host_path`, in the app's own data) made the background of the phone's start screen (`which` 1), its lock
  *                screen's (2) or both (3): what an app sets with WallpaperManager. It answers which of them were set, and with no path (NULL) which of
  *                them may be. Any thread of the app's; it waits for it, some seconds at the most. Left NULL: there are none to set.
+ *   can_open     Whether the phone has an app for a link of `uri`'s scheme ("tg:", "ms-clock:"): asked before an app is told that something takes
+ *                it, and before it is opened. No: the app hears that nobody does, as on Android, and opens a page of the web, as a rule. Any
+ *                thread, often the app's main one; it may wait a moment. Left NULL: there is one for each, and open_url says what it finds.
+ *   add_event    A new event for the phone's calendar: the phone's own page for one, with what the app says of it filled in (an app's "Add to
+ *                calendar"). True: the page is there, or was; false: the phone has none, and the framework hands the event on as a file. Never
+ *                the app's main thread; it may wait some seconds. Left NULL: there is none.
+ *   look_at_battery  An app asks what goes into the battery, or what is in it: the shell reads it and calls megler_set_battery before it
+ *                returns. Any thread of the app's, often its main one, once a second at the most: some milliseconds, no more. Left NULL: an app
+ *                has what the shell said last.
  */
 enum { MEGLER_PERMISSION_UNDECIDED = 0, MEGLER_PERMISSION_GRANTED = 1, MEGLER_PERMISSION_DENIED = 2, MEGLER_PERMISSION_DENIED_FIXED = 3 };
 enum { MEGLER_BACKGROUND_END = 0, MEGLER_BACKGROUND_START = 1, MEGLER_BACKGROUND_STATE = 2 };
@@ -2198,6 +2227,17 @@ typedef struct megler_share {
     int file_count;
 } megler_share;
 
+/*
+ * A new event for the phone's calendar, for megler_system_host.add_event: what it is, where, and what else is said of it (NULL for none); from
+ * when to when, in milliseconds since 1970 UTC -- a whole day's by its date in UTC, `end` the day after the last --; and how it comes again, by
+ * RFC 5545's rule ("FREQ=WEEKLY;COUNT=10"), or NULL. The strings are the call's alone.
+ */
+typedef struct megler_event {
+    const char *title, *place, *notes, *rule;
+    int64_t begin, end;
+    bool all_day;
+} megler_event;
+
 typedef struct megler_system_host {
     void *user;
     void (MEGLER_CB *open_url)(void *user, const char *uri);
@@ -2220,6 +2260,9 @@ typedef struct megler_system_host {
     void (MEGLER_CB *to_back)(void *user);
     bool (MEGLER_CB *open_file)(void *user, const char *host_path);
     int (MEGLER_CB *set_wallpaper)(void *user, const char *host_path, int which);
+    bool (MEGLER_CB *can_open)(void *user, const char *uri);
+    bool (MEGLER_CB *add_event)(void *user, const megler_event *event);
+    void (MEGLER_CB *look_at_battery)(void *user);
 } megler_system_host;
 
 /*
@@ -2258,7 +2301,8 @@ enum {
     MEGLER_NOTIFICATION_SILENT = 2, /* a banner without a sound */
     MEGLER_NOTIFICATION_CALL = 4,   /* a call comes in: it stays and rings until it is answered or taken away */
     MEGLER_NOTIFICATION_ALARM = 8,  /* an alarm rings */
-    MEGLER_NOTIFICATION_ROUND = 16  /* its icon is somebody's portrait, shown round */
+    MEGLER_NOTIFICATION_ROUND = 16, /* its icon is somebody's portrait, shown round */
+    MEGLER_NOTIFICATION_HEARD = 32  /* with _QUIET: no banner, for the app is in front, but its sound, where the phone can sound one without the other */
 };
 /* What a button does: opens one of the app's pages (its window is to come to the front); acts without it; or takes words first. */
 enum { MEGLER_NOTIFICATION_OPENS = 0, MEGLER_NOTIFICATION_ACTS = 1, MEGLER_NOTIFICATION_REPLIES = 2 };
@@ -2931,6 +2975,11 @@ typedef struct megler_run_config {
      * the same ones in all of them, and looking through the WebView's takes 15 s on BlackBerry 10. NULL: each app its own, beside its data.
      */
     const char *ld_records_dir;
+    /*
+     * Megler's own number, as its package has it ("0.1.0.1035"): what an app's data keeps of a run that failed is kept for that Megler alone, and another
+     * tries again. NULL: megler_version(), which is one for all.
+     */
+    const char *package_version;
 } megler_run_config;
 
 /*
@@ -3276,15 +3325,6 @@ MEGLER_API void megler_set_timezone(const char *id);
 MEGLER_API void megler_set_locale(const char *tag);
 
 /*
- * The phone's modem firmware: what Build.getRadioVersion() and the property gsm.version.baseband say. BlackBerry 10's radio
- * service gives it ("M8960A-AAAATCZM-6.1.02149  1  [Feb 04 2016 04:00:00]", /pps/services/radioctrl/modem0/status_public's
- * radio_device_info.modem_fw_version). Before megler_run. NULL or "": "unknown". Play API clients require a device config's
- * Build.RADIO to be non-empty (gplayapi's DeviceRegistry.parse); with "" Aurora Store threw this device's profile away and
- * fell back to its bundled Pixel 9a's (arm64-v8a, 420 dpi), so Play served 64-bit ARM splits to a 32-bit phone.
- */
-MEGLER_API void megler_set_radio_version(const char *version);
-
-/*
  * The phone's look, for a Java app. `accent_argb` is the phone's accent colour (Windows' UISettings Accent): Android's
  * DeviceDefault and Material themes give it as their colorAccent -- switches, check boxes, progress bars, a dialog's
  * buttons -- as do AppCompat's when the app names no accent of its own, and Material You's system colours
@@ -3321,12 +3361,21 @@ MEGLER_API uint32_t megler_palette_tone(uint32_t seed_argb, int palette, int ton
  * ACTION_POWER_CONNECTED or ACTION_POWER_DISCONNECTED is sent when `plugged`
  * goes between 0 and not 0 -- on the app's main thread, and no more often
  * than those three change: calling this with what is already there sends
- * nothing. A change of the voltage or the temperature alone is not sent; the
- * app has it when it next asks.
+ * nothing. What is in the battery (remaining_mwh) is sent when it alone
+ * changes too, ten seconds after the last news at the earliest. A change of the
+ * voltage, the temperature or the rate alone is not sent; the app has it when
+ * it next asks.
  *
  * What is not in here is filled in: the scale is 100, the health good (while
  * there is a battery), the technology "Li-ion". A level outside 0..100 is
  * brought inside, a status outside 1..5 is "unknown".
+ *
+ * What the phone measures of it is in milliwatts and milliwatt-hours, as
+ * Windows has it (Windows.Devices.Power); Android's microamperes are made of
+ * the rate and the voltage, its microampere-hours of a cell's 3.8 V. What the
+ * phone does not measure an app is told it does not (BatteryManager's
+ * Integer.MIN_VALUE), never a zero: AccuBattery took one for a current it
+ * could not be calibrated by.
  */
 typedef struct megler_battery {
     int level;        /* 0..100 */
@@ -3335,6 +3384,11 @@ typedef struct megler_battery {
     int voltage_mv;   /* 0: the phone does not say (Windows does not) -- the app is given a plausible one for the level, 3.4 V empty to 4.2 V full */
     int temperature;  /* tenths of a degree Celsius; INT_MIN: the phone does not say -- then 25.0 */
     bool present;
+    bool rate_known;  /* the phone measures rate_mw */
+    int rate_mw;      /* what goes into the battery now; below zero, what it gives */
+    int remaining_mwh; /* what is in it now; 0: the phone does not say */
+    int full_mwh;     /* what it holds, fully charged, today; 0: the phone does not say */
+    int design_mwh;   /* what it held when it was new; 0: the phone does not say */
 } megler_battery;
 MEGLER_API void megler_set_battery(const megler_battery *now);
 

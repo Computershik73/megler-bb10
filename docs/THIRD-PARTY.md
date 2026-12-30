@@ -27,6 +27,7 @@ own licence; the texts are in `licenses/`. Where a licence asks for the source, 
 | What | Licence | Source |
 | --- | --- | --- |
 | Android 9: framework, resources, ART, native libraries, Settings | Apache-2.0 | https://android.googlesource.com, tag `android-9.0.0_r47`; ART and libcore changed by the W10M repository's `tools/android9-art.sh` |
+| libphonenumber, as Android 14 has it: phone numbers and what each country's are like | Apache-2.0 | https://android.googlesource.com/platform/external/libphonenumber, `core/framework-overlay/com/android/i18n/phonenumbers` |
 | Android's core Java classes, of OpenJDK 8 | GPL-2.0 with the Classpath exception (below) | https://android.googlesource.com/platform/libcore |
 | Android System WebView: Chromium | BSD-3 and others | https://chromium.googlesource.com/chromium/src |
 | BoringSSL | OpenSSL and ISC | https://boringssl.googlesource.com/boringssl |

@@ -10,6 +10,7 @@ enum { SCREEN_USAGE_OPENGL_ES2 = 1, SCREEN_USAGE_NATIVE, SCREEN_USAGE_READ, SCRE
 int screen_create_window_type(screen_window_t *w, screen_context_t c, int type);
 int screen_create_window_buffers(screen_window_t w, int n);
 int screen_destroy_window_buffers(screen_window_t w);
+int screen_destroy_window(screen_window_t win);
 int screen_join_window_group(screen_window_t w, const char *name);
 int screen_set_window_property_iv(screen_window_t w, int name, const int *value);
 #endif

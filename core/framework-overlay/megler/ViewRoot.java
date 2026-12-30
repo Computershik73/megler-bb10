@@ -192,6 +192,7 @@ public final class ViewRoot implements ViewParent {
         if (!sHostFocus || !r.focusable()) r.mHasFocus = false;
         r.mForward = owner != null ? !owner.meglerMadeAgain() : (r.mLp.softInputMode & WindowManager.LayoutParams.SOFT_INPUT_IS_FORWARD_NAVIGATION) != 0;
         sRoots.add(at, r);
+        android.view.WindowManagerGlobal.meglerAdded(v, r.impl(), r.mLp);
         if (under) for (int i = at + 1; i < sRoots.size(); i++) if (sRoots.get(i).focusable() && !sRoots.get(i).mOwnerStopped) { r.mHasFocus = false; break; }
         if (v.getLayoutParams() == null) v.setLayoutParams(r.mLp);
         r.mOwnDirection = v.getRawLayoutDirection() != View.LAYOUT_DIRECTION_INHERIT;
@@ -235,6 +236,9 @@ public final class ViewRoot implements ViewParent {
         if (floatingAppWindow()) i = WindowInsets.meglerOf(0, 0, 0, 0, 0, null);
         else if (full) i = WindowInsets.meglerOf(sInsets[0], sInsets[1], sInsets[2], sInsets[3], resize ? ime : 0, cutout());
         else i = WindowInsets.meglerOf(0, 0, 0, 0, Math.max(0, ime - (screenH() - mY - mH)), null);
+        /* The keyboard is there for every window alike, and as soon as it is asked for: the phone brings it a moment later, and on one that types by its own keys nothing comes that has a height. An app that
+           puts it away where it is not there (Facebook's sign-in) would do so in between. */
+        i.meglerIme(ime > 0 || InputMethods.shown());
         /* The frame they are relative to (WindowInsets.getFrame): the screen for an activity's window, which fills it; another
            window's own size once it has been laid out, the screen's before. */
         return full || mW <= 0 || mH <= 0 ? i.meglerFrame(screenW(), screenH()) : i.meglerFrame(mW, mH);
@@ -312,6 +316,7 @@ public final class ViewRoot implements ViewParent {
         fullRedraw("a window removed: " + windowName());
         boolean hadFocus = mHasFocus;
         sRoots.remove(this);
+        android.view.WindowManagerGlobal.meglerRemoved(mView);
         PhoneSettings.windowsChanged();
         if (sTouchTarget == this) sTouchTarget = null;
         Drag.gone(this);
@@ -663,17 +668,18 @@ public final class ViewRoot implements ViewParent {
     public void meglerOwnAsked() { mOwnAsked = true; if (!mOwnerStopped) scheduleFrame(); }
     private boolean mOwnAsked;
     public void invalidateFromAnyThread() { if (Looper.myLooper() == Looper.getMainLooper()) invalidate(); else mainHandler().post(this::invalidate); }
-    /** A rectangle of the window, in its own coordinates (View.meglerDirty), is to be drawn again; nothing when none of it is in the window. */
-    public void meglerDirty(RectF box, View cause) {
-        if (mOwnerStopped) return;
+    /** A rectangle of the window, in its own coordinates (View.meglerDirty), is to be drawn again; nothing, and false, when none of it is in the window. */
+    public boolean meglerDirty(RectF box, View cause) {
+        if (mOwnerStopped) return false;
         if (!mDirtyAll) {
             int l = Math.max(0, (int) Math.floor(box.left)), t = Math.max(0, (int) Math.floor(box.top));
             int r = Math.min(mW, (int) Math.ceil(box.right)), b = Math.min(mH, (int) Math.ceil(box.bottom));
-            if (l >= r || t >= b) return;
+            if (l >= r || t >= b) return false;
             mDirty.union(l, t, r, b);
             noteDirtier(cause, (float) (r - l) * (b - t));
         }
         scheduleFrame();
+        return true;
     }
     /*
      * Which views have most of the screen drawn again: in each frame that draws half the screen or more, the view (by its
@@ -824,6 +830,12 @@ public final class ViewRoot implements ViewParent {
         layoutComes();
     }
     public WindowInsets insets() { return mWindowInsets; }
+    /** By Android's name, for those who ask a view for it (View.getViewRootImpl). */
+    private android.view.ViewRootImpl mImpl;
+    public android.view.ViewRootImpl impl() {
+        if (mImpl == null) mImpl = android.view.ViewRootImpl.meglerOf(mView);
+        return mImpl.meglerInsets(mWindowInsets);
+    }
     public int systemUi() { return mSystemUi; }
     /*
      * A view's setSystemUiVisibility. The flags the window has already, given again, change nothing, as on Android, where only
@@ -1008,11 +1020,26 @@ public final class ViewRoot implements ViewParent {
     public static int frameRequests() { return sFrameRequests; }
     public static void scheduleFrame() {
         sFrameRequests++;
+        sLater = false;
         if (sScheduled) return;
         sScheduled = true;
         sScheduledAt = System.nanoTime();
         watchFrames();
         Choreographer.getMainThreadInstance().postCallback(Choreographer.CALLBACK_TRAVERSAL, ViewRoot::doFrame, null);
+    }
+    /*
+     * A frame for what changed where nobody sees it (View.meglerSeen), a quarter of a second on unless there is one before.
+     * Android draws a view that its parents let nothing be seen of as any other, sixty times a second if it asks for it, and an
+     * app may wait for what comes with that: a list out of sight scrolls itself on in computeScroll, an OnPreDrawListener is
+     * called. Four frames a second bring all of it to its end, and cost a slow phone next to nothing.
+     */
+    private static boolean sLater;
+    private static final Runnable sLaterFrame = () -> { if (sLater) scheduleFrame(); };
+    public static void scheduleFrameLater() {
+        if (sScheduled || sLater) return;
+        sLater = true;
+        mainHandler().removeCallbacks(sLaterFrame);
+        mainHandler().postDelayed(sLaterFrame, 250);
     }
     /*
      * The frame watch: a frame asked for and not drawn 3 s later (the window not hidden) is said in the log, with what the main
@@ -1063,6 +1090,8 @@ public final class ViewRoot implements ViewParent {
     /* The host's window is hidden whole (AppRunner.hostPause: minimized, the screen off): nothing is laid out or drawn until
        it comes back, as Android neither lays out nor draws a stopped app's windows; the whole screen is drawn again then. */
     private static boolean sHostHidden;
+    /** Whether the host's window is hidden whole: the app is in the background, or the screen is off. */
+    static boolean hostIsHidden() { return sHostHidden; }
     public static void hostHidden(boolean hidden) {
         if (sHostHidden == hidden) return;
         sHostHidden = hidden;
@@ -1616,6 +1645,7 @@ public final class ViewRoot implements ViewParent {
             r.mDirty.setEmpty();
             r.mDirtyAll = r.mOwnAsked = false;
         }
+        sAlso.setEmpty();
         // The views' display lists that went invalid under valid ones, recorded again before anything is drawn (View, overlaid).
         // A view whose drawing throws is left as far as it got, as when the window is drawn (drawWindows): Telegram's chat
         // list cell throws in its onDraw on every frame here, and the app ended on it once its lists were recorded before
@@ -1647,8 +1677,10 @@ public final class ViewRoot implements ViewParent {
                 drawWindows(sFrame, roots, sw, sh);
                 handOver();
                 if (Gfx.damage(sFrame.meglerNative(), sw, sh, sDamage, true, own)) part.union(sDamage[0], sDamage[1], sDamage[2], sDamage[3]);
+                part.union(sAlso);
             } else {
                 // (As before the walk: drawn through the part, so that View.drawFromParent skips what lies outside it.)
+                part.union(sAlso);
                 int save = sFrame.save();
                 sFrame.clipRect(part);
                 sDrawingPart = true;
@@ -1684,6 +1716,20 @@ public final class ViewRoot implements ViewParent {
         Gfx.frame(sCanvas.meglerNative(), sScreen.meglerNative(), sFrame.meglerNative(), 0, 0, any ? 0 : -1, 0);
         if (!any && sPresentedAny) Gfx.present(0);
         sPresentedAny = any;
+    }
+    /*
+     * What a view has drawn anew in the frame being recorded without having asked for it: in the part of the screen the frame draws, beside what was asked for and
+     * what the walk finds. A WebView draws by calls in its parent's list, and whatever has that list recorded again, the bar of the page's progress growing beside
+     * it, has Chromium give the page's newest picture, which it takes for shown from then on. The bar alone was drawn on the screen: a page that had come in just
+     * that moment stayed the white one before, until something else moved it.
+     */
+    private static final Rect sAlso = new Rect(), sAlsoBox = new Rect();
+    public static void meglerDrewAlso(View v) {
+        if (sFrameNow == 0 || Looper.myLooper() != Looper.getMainLooper()) return;
+        final ViewRoot r = of(v.getRootView());
+        if (r == null || !v.getGlobalVisibleRect(sAlsoBox)) return;
+        sAlsoBox.offset(r.mX, r.mY);
+        sAlso.union(sAlsoBox);
     }
     /*
      * The light that raised views throw their shadows by (Gfx.light), as Android has it for a window (ThreadedRenderer.setLightCenter,

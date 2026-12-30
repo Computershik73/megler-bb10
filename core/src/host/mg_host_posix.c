@@ -16,6 +16,7 @@
 #endif
 #include "mg_host.h"
 #include "mg_host_known.h"
+#include "mg_gl_lost.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -1221,7 +1222,6 @@ bool mg_mem_protect(void *p, size_t size, int prot)
 }
 
 bool mg_mem_protect_copies(void *p, size_t size) { return mg_mem_protect(p, size, MG_PROT_RW); }
-void mg_mem_view_invalidate(void *p, size_t size) { msync(p, size, MS_INVALIDATE); }
 
 bool mg_mem_stack_end(void *p, size_t size) { return mprotect(p, size, PROT_NONE) == 0; }
 
@@ -1287,6 +1287,8 @@ i64 mg_mem_touched_from(const void *lo, const void *hi)
  */
 #if defined(__QNXNTO__)
 bool mg_mem_touch_fills(void) { return true; }
+bool mg_mem_view_stale(void) { return true; }
+void mg_mem_view_again(void *p, size_t n) { msync(p, n, MS_INVALIDATE); }
 #else
 bool mg_mem_touch_fills(void) { return false; }     /* (Linux could: closed as on Windows, which is what the layer above is tried by.) */
 #endif
@@ -1312,6 +1314,13 @@ size_t mg_mem_discard(void *p, size_t size, void (*fn)(u8 *at, size_t n, void *u
 static void (*g_before_system_write)(void *p, size_t size);
 void mg_mem_set_before_system_write(void (*fn)(void *p, size_t size)) { g_before_system_write = fn; }
 
+/* (msync says ENOMEM of a page nobody mapped, and does nothing here to one that is.) */
+int mg_mem_there(const void *p)
+{
+    int r;
+    do r = msync((void *)((uintptr_t)p & ~(uintptr_t)(sysconf(_SC_PAGESIZE) - 1)), 1, MS_ASYNC); while (r != 0 && errno == EINTR);
+    return r == 0 ? 1 : errno == ENOMEM ? 0 : -1;
+}
 bool mg_mem_page_state(const void *p, bool *committed, int *prot)
 {
     (void)p;
@@ -4481,14 +4490,21 @@ bool mg_file_in_memory(const mg_file *f) { return f && in_memory(f); }
 
 bool mg_file_map_over(mg_file *f, u64 offset, size_t size, void *at)
 {
-    if (!f || !in_memory(f) || !size || (offset & (MG_PAGE - 1)) || ((mg_addr)at & (MG_PAGE - 1))) return false;
+    if (!f || !size || (offset & (MG_PAGE - 1)) || ((mg_addr)at & (MG_PAGE - 1))) return false;
 #if MG_WATCH_BY_PROTECTION
     if (g_nwatched && watch_overlaps(at, size)) return false;
 #endif
+    HELD_FIRST();
     RAM_OWN_GOES(at, size);
     if (mmap(at, size, PROT_READ, MAP_PRIVATE | MG_PRIVATE_EXTRA | MAP_FIXED, f->fd, (off_t)offset) != at) return false;
-    ram_view_add(f->ram, at, size, true);
+    if (in_memory(f)) ram_view_add(f->ram, at, size, true);
     return true;
+}
+#elif defined(__linux__)
+bool mg_file_map_over(mg_file *f, u64 offset, size_t size, void *at)
+{
+    if (!f || !size || (offset & (MG_PAGE - 1)) || ((mg_addr)at & (MG_PAGE - 1))) return false;
+    return mmap(at, size, PROT_READ, MAP_PRIVATE | MAP_FIXED, f->fd, (off_t)offset) == at;
 }
 #endif
 
@@ -5259,8 +5275,8 @@ static void code_bring(void)
  * code and classes are, each page is 0.56 ms (probe/coldfile.c). The first start of an app after its compile, its code and its image in nobody's memory, was so 5.7 s
  * to Play Store's first frame, not 2.4. The view stays until what is to use the file has one of its own, for the pages go with the last.
  */
-#define BRING_MOST 4
-static struct { char *path; void *view; size_t size; } g_bring[BRING_MOST];
+#define BRING_MOST 8
+static struct { char *path; void *view; u64 offset, part; size_t size; } g_bring[BRING_MOST];
 static volatile i32 g_nbring, g_bringing;
 
 static void bring_one(int i)
@@ -5268,14 +5284,22 @@ static void bring_one(int i)
     const u64 start = mg_time_monotonic_ns();
     struct stat s;
     const int fd = open(g_bring[i].path, O_RDONLY | O_CLOEXEC);
-    void *v = fd >= 0 && fstat(fd, &s) == 0 && s.st_size >= (off_t)(CODE_LOOKS * MG_PAGE) ? mmap(NULL, (size_t)s.st_size, PROT_READ, MAP_PRIVATE | MG_PRIVATE_EXTRA, fd, 0) : MAP_FAILED;
+    const u64 from = g_bring[i].offset & ~(u64)(MG_PAGE - 1);
+    void *v = MAP_FAILED;
+    size_t size = 0;
+    if (fd >= 0 && fstat(fd, &s) == 0 && (u64)s.st_size > from) {
+        size = (size_t)((u64)s.st_size - from);
+        if (g_bring[i].part && g_bring[i].part + (g_bring[i].offset - from) < size) size = (size_t)(g_bring[i].part + (g_bring[i].offset - from));
+        if (size >= CODE_LOOKS * MG_PAGE) v = mmap(NULL, size, PROT_READ, MAP_PRIVATE | MG_PRIVATE_EXTRA, fd, (off_t)from);
+    }
     if (fd >= 0) close(fd);
     if (v == MAP_FAILED) return;
     g_bring[i].view = v;
-    g_bring[i].size = (size_t)s.st_size;
-    if (view_there(v, (size_t)s.st_size)) return;
-    view_bring(v, (size_t)s.st_size);
-    mg_info("host: %s, %u KB, was not in memory: brought there in %u ms", strrchr(g_bring[i].path, '/') + 1, (unsigned)(s.st_size >> 10), (unsigned)((mg_time_monotonic_ns() - start) / 1000000u));
+    g_bring[i].size = size;
+    if (view_there(v, size)) return;
+    view_bring(v, size);
+    mg_info("host: %s, %u of its %u KB, from %u on, were not in memory: brought there in %u ms", strrchr(g_bring[i].path, '/') + 1, (unsigned)(size >> 10), (unsigned)(s.st_size >> 10),
+            (unsigned)(from >> 10), (unsigned)((mg_time_monotonic_ns() - start) / 1000000u));
 }
 
 static MG_HOSTCB void bring_main(void *arg)
@@ -5289,7 +5313,7 @@ static MG_HOSTCB void bring_main(void *arg)
 
 bool mg_flag(const char *name);           /* (mg_core.h) */
 
-void mg_file_bring(const char *path, bool wait)
+void mg_file_bring(const char *path, u64 offset, u64 size, bool wait)
 {
     mg_thread *t;
     int i;
@@ -5298,6 +5322,8 @@ void mg_file_bring(const char *path, bool wait)
     i = g_nbring;
     if (i < BRING_MOST) {
         g_bring[i].path = mg_strdup(path);
+        g_bring[i].offset = offset;
+        g_bring[i].part = size;
         __sync_synchronize();
         g_nbring++;
     }
@@ -6567,6 +6593,23 @@ bool mg_file_stat(mg_file *f, mg_stat *st)
 #endif
     if (fstat(f->fd, &s) != 0) return false;
     fill_stat(&s, st);
+    return true;
+}
+
+bool mg_file_id(mg_file *f, u64 id[2])
+{
+    struct stat s;
+#if defined(__QNXNTO__)
+    if (f->ram) {
+        /* (One of the system's, read from its copy in memory: the same copy for as long as the process runs.) */
+        id[0] = (u64)(uintptr_t)f->ram;
+        id[1] = f->ram->st.id;
+        return true;
+    }
+#endif
+    if (fstat(f->fd, &s) != 0 || !s.st_ino) return false;
+    id[0] = (u64)s.st_dev;
+    id[1] = (u64)s.st_ino;
     return true;
 }
 
@@ -8732,6 +8775,22 @@ bool mg_host_module_stamp(mg_addr address, u32 *stamp)
 
 bool mg_host_repair_known_fault(mg_fault *f)
 {
+#if defined(__QNXNTO__) && MG_ARCH_ARM32
+    /* OpenGL ES with no context current: what it does on Android, nothing (mg_gl_lost.h). */
+    static volatile mg_addr known;             /* where such a call comes back to: an app may make many */
+    const mg_addr lr = f->kind == MG_FAULT_ACCESS && f->regs && f->regs[15] == 0 ? f->regs[14] : 0;
+    char module[96];
+    mg_addr base;
+    if ((lr & 1) && (lr == known || (mg_host_module_at(lr, module, sizeof(module), &base) && mg_gl_lost_call(f->regs, module, *(const u16 *)(lr - 3))))) {
+        f->regs[0] = f->regs[1] = 0;
+        mg_fault_resume_at(f, lr);
+        if (known != lr) {
+            known = lr;
+            mg_info("gl: a thread with no context current calls OpenGL ES: nothing is done and it is given 0, as on Android, where BlackBerry 10's library calls a null pointer (said once)");
+        }
+        return true;
+    }
+#endif
     (void)f;
     return false;
 }
@@ -8767,7 +8826,8 @@ bool mg_host_address_space(u32 *free_mb, u32 *largest_free_mb, u32 *reserved_mb,
 #define RESERVES 4
 static struct {
     void *at;
-    u32 mb;
+    u32 mb;                     /* (its whole megabytes) */
+    size_t size;
 } g_reserves[RESERVES];
 static u32 g_reserve_count, g_reserve_mb;
 static pthread_mutex_t g_reserve_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -8783,6 +8843,7 @@ static bool reserve_take_locked(u32 mb, bool again)
     if (p == MAP_FAILED) return false;
     g_reserves[i].at = p;
     g_reserves[i].mb = mb;
+    g_reserves[i].size = (size_t)mb << 20;
     mg_info("host: %u MB of addresses kept in reserve%s at %p: given to an allocation that finds no room, and it is tried again there",
             (unsigned)mb, again ? " again" : "", p);
     return true;
@@ -8826,14 +8887,13 @@ bool mg_host_reserve_free_for(u64 bytes, const char *why)
     void *p = NULL;
     pthread_mutex_lock(&g_reserve_lock);
     for (i = 0; i < RESERVES; i++)
-        if (g_reserves[i].at && ((u64)g_reserves[i].mb << 20) >= bytes && (pick < 0 || g_reserves[i].mb < g_reserves[pick].mb)) pick = i;
+        if (g_reserves[i].at && g_reserves[i].size >= bytes && (pick < 0 || g_reserves[i].size < g_reserves[pick].size)) pick = i;
     if (g_reserve_count && want > g_reserve_mb && want < 1024) g_reserve_mb = want;
     if (pick >= 0) {
         p = g_reserves[pick].at;
         mb = g_reserves[pick].mb;
-        munmap(p, (size_t)mb << 20);
-        g_reserves[pick].at = NULL;
-        g_reserves[pick].mb = 0;
+        munmap(p, g_reserves[pick].size);
+        memset(&g_reserves[pick], 0, sizeof(g_reserves[pick]));
     }
     for (i = 0; i < RESERVES; i++) left += g_reserves[i].mb;
     pthread_mutex_unlock(&g_reserve_lock);
@@ -8859,6 +8919,7 @@ void *mg_host_reserve_carve(u64 bytes, const char *why)
     if (pick >= 0) {
         at = (u8 *)g_reserves[pick].at;
         mb = g_reserves[pick].mb;
+        if (g_reserves[pick].size > (size_t)mb << 20) munmap(at + ((size_t)mb << 20), g_reserves[pick].size - ((size_t)mb << 20));
         p = at + ((size_t)mb << 20) - (size_t)size;
         rest_mb = (u32)((((u64)mb << 20) - size) >> 20);
         if (mprotect(p, (size_t)size, PROT_READ | PROT_WRITE) != 0) {
@@ -8870,6 +8931,7 @@ void *mg_host_reserve_carve(u64 bytes, const char *why)
         }
         g_reserves[pick].at = rest_mb ? at : NULL;
         g_reserves[pick].mb = rest_mb;
+        g_reserves[pick].size = (size_t)rest_mb << 20;
     }
     for (i = 0; i < RESERVES; i++) left += g_reserves[i].mb;
     pthread_mutex_unlock(&g_reserve_lock);
@@ -8878,6 +8940,38 @@ void *mg_host_reserve_carve(u64 bytes, const char *why)
             (unsigned)mb, why ? why : "an allocation", (unsigned long long)(bytes >> 10), (unsigned)rest_mb, (unsigned)left);
     return p;
 }
+
+bool mg_host_reserve_keep(void *at, size_t size)
+{
+    int i, held = 0, slot = -1;
+    u64 all = size, most;
+    void *p = NULL;
+    pthread_mutex_lock(&g_reserve_lock);
+    for (i = 0; i < RESERVES; i++) {
+        held += g_reserves[i].at != NULL;
+        all += g_reserves[i].size;
+        if (slot < 0 && !g_reserves[i].at) slot = i;
+    }
+    /* (As Windows' has it: no more in all than there are to be, and a place bigger than all that are held instead of them.) */
+    most = (u64)g_reserve_count * ((u64)g_reserve_mb + 8) << 20;
+    if (slot >= 0 && held < (int)g_reserve_count && size >= (size_t)1 << 20 && size <= most && (all <= most || size > all - size)) p = mg_mem_reserve_at(at, size);
+    for (i = 0; i < RESERVES && p && all > most; i++) {
+        if (!g_reserves[i].at) continue;
+        mg_mem_release(g_reserves[i].at, g_reserves[i].size);
+        memset(&g_reserves[i], 0, sizeof(g_reserves[i]));
+    }
+    if (p) {
+        g_reserves[slot].at = p;
+        g_reserves[slot].mb = (u32)(size >> 20);
+        g_reserves[slot].size = size;
+    }
+    pthread_mutex_unlock(&g_reserve_lock);
+    return p != NULL;
+}
+
+/* (The free stretches are not known here: those held stay as they are.) */
+void mg_host_reserve_hold(u64 bytes) { (void)bytes; }
+void mg_host_reserve_test_range(void *lo, void *hi) { (void)lo; (void)hi; }
 
 u32 mg_host_reserve_held(u32 *count)
 {

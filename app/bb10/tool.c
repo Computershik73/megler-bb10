@@ -23,6 +23,7 @@
  *                                         screen"), whose program is the player with these arguments
  *   root <script>                         runs a shell script as root (see root_run) and prints what it printed
  *   same <file> <file>                    whether they have the same bytes: 0; 1 they have not, 2 they are one file by two names
+ *   pack <new ZIP> <folder> <name>...     these files and folders of that folder in one ZIP: all of Megler's logs, for a report
  *   root-check                            whether root is to be had, and how
  *   install <bar>                         installs a BAR through the Application Installer, as root
  *   uninstall <id>                        takes away the installed apps whose id starts <id>. (megler.<package>.)
@@ -37,6 +38,7 @@
  */
 #include "fetch.h"
 #include "untar.h"
+#include "zipout.h"
 #include "update.h"
 #include "player.h"
 
@@ -193,96 +195,6 @@ static void base64(const uint8_t *p, size_t n, char *out, bool url)
         out[o++] = abc[v >> 18]; out[o++] = abc[(v >> 12) & 63]; out[o++] = abc[(v >> 6) & 63];
     }
     out[o] = 0;
-}
-
-/* -------------------------------------------------------------------------------------------------------------- ZIP */
-
-typedef struct zip_entry {
-    char name[256];
-    uint32_t crc, csize, size, offset;
-    uint16_t method;
-} zip_entry;
-
-typedef struct zip_out {
-    FILE *f;
-    zip_entry e[16];
-    int n;
-    bool failed;
-} zip_out;
-
-static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
-static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
-
-/* One file, deflated (as the packager does: method 8), its sizes known before its header. */
-static void zip_add(zip_out *z, const char *name, const uint8_t *data, size_t size)
-{
-    zip_entry *e;
-    uint8_t h[30];
-    uLongf cap = compressBound((uLong)size) + 64;
-    uint8_t *packed = (uint8_t *)malloc(cap);
-    z_stream st;
-    size_t nl = strlen(name);
-    if (z->failed || z->n >= 16 || !packed) { z->failed = true; free(packed); return; }
-    memset(&st, 0, sizeof(st));
-    /* (The player, 8 MB, quickly: at 9 it took the Leap 5 s for each app, for a package that is there for a moment.) */
-    if (deflateInit2(&st, size > 1u << 20 ? 1 : 9, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) { z->failed = true; free(packed); return; }
-    st.next_in = (Bytef *)data;
-    st.avail_in = (uInt)size;
-    st.next_out = packed;
-    st.avail_out = (uInt)cap;
-    if (deflate(&st, Z_FINISH) != Z_STREAM_END) { deflateEnd(&st); z->failed = true; free(packed); return; }
-    e = &z->e[z->n++];
-    snprintf(e->name, sizeof(e->name), "%s", name);
-    e->crc = (uint32_t)crc32(0, data, (uInt)size);
-    e->csize = (uint32_t)st.total_out;
-    e->size = (uint32_t)size;
-    e->method = 8;
-    e->offset = (uint32_t)ftell(z->f);
-    deflateEnd(&st);
-    memset(h, 0, sizeof(h));
-    put32(h, 0x04034b50);
-    put16(h + 4, 20);
-    put16(h + 8, e->method);
-    put16(h + 10, 0);
-    put16(h + 12, 0x21);
-    put32(h + 14, e->crc);
-    put32(h + 18, e->csize);
-    put32(h + 22, e->size);
-    put16(h + 26, (unsigned)nl);
-    if (fwrite(h, 1, 30, z->f) != 30 || fwrite(name, 1, nl, z->f) != nl || fwrite(packed, 1, e->csize, z->f) != e->csize) z->failed = true;
-    free(packed);
-}
-
-static bool zip_finish(zip_out *z)
-{
-    uint32_t start = (uint32_t)ftell(z->f), size = 0;
-    uint8_t h[46], end[22];
-    int i;
-    for (i = 0; i < z->n; i++) {
-        zip_entry *e = &z->e[i];
-        size_t nl = strlen(e->name);
-        memset(h, 0, sizeof(h));
-        put32(h, 0x02014b50);
-        put16(h + 4, 20);
-        put16(h + 6, 20);
-        put16(h + 10, e->method);
-        put16(h + 14, 0x21);
-        put32(h + 16, e->crc);
-        put32(h + 20, e->csize);
-        put32(h + 24, e->size);
-        put16(h + 28, (unsigned)nl);
-        put32(h + 42, e->offset);
-        if (fwrite(h, 1, 46, z->f) != 46 || fwrite(e->name, 1, nl, z->f) != nl) z->failed = true;
-        size += 46 + (uint32_t)nl;
-    }
-    memset(end, 0, sizeof(end));
-    put32(end, 0x06054b50);
-    put16(end + 8, (unsigned)z->n);
-    put16(end + 10, (unsigned)z->n);
-    put32(end + 12, size);
-    put32(end + 16, start);
-    if (fwrite(end, 1, 22, z->f) != 22) z->failed = true;
-    return !z->failed;
 }
 
 /* -------------------------------------------------------------------------------------------------------------- BAR */
@@ -1367,6 +1279,7 @@ int player_tool(int argc, char **argv)
     if (!strcmp(t, "root") && argc >= 3) return tool_root(argv[2]);
     if (!strcmp(t, "root-check")) return tool_root_check();
     if (!strcmp(t, "same") && argc >= 4) return tool_same(argv[2], argv[3]);
+    if (!strcmp(t, "pack") && argc >= 5) return player_pack(argv[2], argv[3], argv + 4, argc - 4);
     if (!strcmp(t, "install") && argc >= 3) return tool_install(argv[2]);
     if (!strcmp(t, "player-put") && argc >= 4) return tool_player_put(argv[2], argv[3]);
     if (!strcmp(t, "uninstall") && argc >= 3) return tool_uninstall(argv[2]);

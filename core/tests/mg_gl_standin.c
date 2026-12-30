@@ -303,13 +303,13 @@ static MG_GLAPI const char *e_QueryString(void *d, int name)
     if (name == 0x3055 && g_blackberry) return BLACKBERRY_EGL_EXTENSIONS;
 #if MG_MOBILE_GRAPHICS
     return name == 0x3055 ? "EGL_KHR_no_config_context EGL_KHR_surfaceless_context EGL_KHR_create_context EGL_ANGLE_query_surface_pointer "
-                            "EGL_ANGLE_surface_d3d_texture_2d_share_handle EGL_KHR_image_base EGL_KHR_gl_texture_2D_image EGL_ANDROID_blob_cache"
+                            "EGL_ANGLE_surface_d3d_texture_2d_share_handle EGL_ANGLE_surface_orientation EGL_KHR_image_base EGL_KHR_gl_texture_2D_image EGL_ANDROID_blob_cache"
            : name == 0x3053 ? "Megler (stand-in)"
                             : "1.5 (stand-in)";
 }
 #else
 #define STANDIN_EGL_EXTENSIONS "EGL_KHR_no_config_context EGL_KHR_surfaceless_context EGL_KHR_create_context EGL_ANGLE_query_surface_pointer " \
-                               "EGL_ANGLE_surface_d3d_texture_2d_share_handle EGL_KHR_image_base EGL_KHR_gl_texture_2D_image EGL_ANDROID_blob_cache"
+                               "EGL_ANGLE_surface_d3d_texture_2d_share_handle EGL_ANGLE_surface_orientation EGL_KHR_image_base EGL_KHR_gl_texture_2D_image EGL_ANDROID_blob_cache"
     if (name == 0x3055) return g_mesa_sharing ? STANDIN_EGL_EXTENSIONS " EGL_KHR_fence_sync" : STANDIN_EGL_EXTENSIONS;
 #undef STANDIN_EGL_EXTENSIONS
     return name == 0x3053 ? "Megler (stand-in)" : "1.5 (stand-in)";
@@ -489,6 +489,9 @@ static MG_GLAPI unsigned e_DestroyContext(void *d, void *ctx)
 }
 /* Surfaces to refuse (mg_gl_standin_refuse_surfaces): how many more, and of what size. */
 static int g_refuse, g_refuse_w, g_refuse_h;
+/* What the next surface leaves as the thread's error (mg_gl_standin_leave_egl_error). */
+static int g_leaves_error;
+void mg_gl_standin_leave_egl_error(int error) { g_leaves_error = error; }
 static MG_GLAPI void *e_CreatePbuffer(void *d, void *c, const int *attribs)
 {
     sb_surface *s = (sb_surface *)calloc(1, sizeof(*s));
@@ -517,6 +520,8 @@ static MG_GLAPI void *e_CreatePbuffer(void *d, void *c, const int *attribs)
     mg_lock_acquire(&g_lock);
     S.stats.surfaces++;
     S.stats.surfaces_alive++;
+    if (g_leaves_error) t_egl_error = g_leaves_error;
+    g_leaves_error = 0;
     mg_lock_release(&g_lock);
     return s;
 }
@@ -1640,10 +1645,19 @@ static MG_GLAPI unsigned e_GetConfigs(void *d, void **configs, int size, int *nu
 static MG_GLAPI void *e_GetCurrentSurface(int which) { (void)which; return t_surf; }
 static MG_GLAPI void *e_GetCurrentDisplay(void) { return t_ctx ? (void *)(mg_addr)0xD15 : NULL; }
 /* A window surface is a surface of the window's size where the window says one, 1 x 1 otherwise: nothing shows it. */
+static const void *g_sized_window;
+static int g_sized_w, g_sized_h;
+void mg_gl_standin_window_size(const void *window, int w, int h)
+{
+    g_sized_window = window;
+    g_sized_w = w;
+    g_sized_h = h;
+}
 static MG_GLAPI void *e_CreateWindowSurface(void *d, void *c, void *window, const int *attribs)
 {
-    (void)window;
-    return e_CreatePbuffer(d, c, attribs);
+    /* (A window says its size itself: the one a test told of.) */
+    const int size[] = { 0x3057, g_sized_w, 0x3056, g_sized_h, 0x3038 };
+    return e_CreatePbuffer(d, c, window && window == g_sized_window ? size : attribs);
 }
 static MG_GLAPI unsigned e_SurfaceThing(void *d, void *s, int a) { (void)d; (void)s; (void)a; return 1; }
 static MG_GLAPI unsigned e_SurfaceAttrib(void *d, void *s, int a, int v) { (void)d; (void)s; (void)a; (void)v; return 1; }

@@ -5,13 +5,14 @@ Android apps on BlackBerry 10 (QNX 8, ARMv7), by the core of
 BlackBerry process, and the core stands in for the Linux kernel, bionic and the system's services. BlackBerry's own Android
 runtime (4.3) is not used.
 
-**State, 2026-12-29.** The library, now 0.1.0.79, installs APKs, each an app of its own on the home screen. What ran on a
+**State, 2026-12-30.** The library, now 0.1.0.86, installs APKs, each an app of its own on the home screen. What ran on a
 BlackBerry Leap with 10.3.3, with the versions up to 0.1.0.50: Google Play with an account signed in, TikTok Lite at 25 to 30
 frames a second, Reddit, AIDA64, Google's Calculator, Android's Settings, a WebView of Chromium's, sound behind other apps,
 notifications in the Hub, BlackBerry's keyboard, its file picker and camera. On a BlackBerry Classic, by
 [vietsman](https://github.com/vietsman): Open Camera, FX File Explorer, Spotify, TextNow, its keys, Back and trackpad. On a
 BlackBerry Passport Google Play Store works with 0.1.0.52 ([mishoang](https://github.com/mishoang)), and Spotify starts and draws;
-what kept Facebook Lite at its logo there, from its second start on, is mended since, and apps scroll by its keyboard from 0.1.0.79 on. The Z10, Z30, Q5 and Q10 have not been tried. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
+what kept Facebook Lite at its logo there, from its second start on, is mended since, and apps scroll by its keyboard from 0.1.0.79 on. Another Passport has
+had more than fifty apps with 0.1.0.84, and what closed them there is mended since. A Z10 and a Q10 have Megler too, by what their owners wrote; nobody has written of a Z30 or a Q5. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
 
 **It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
 root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
@@ -46,9 +47,11 @@ Megler is made by Computershik: [Telegram channel @cmplog](https://t.me/cmplog),
 ## Thanks
 
 - **[vietsman](https://github.com/vietsman)** (Alex Nguyen): Megler on a BlackBerry Classic -- its trackpad, its keys and Back as they are,
-  the torch, pages of a WebView on the graphics processor, an app's private files from a ZIP, a key in a WebView that ended the app
+  the torch, pages of a WebView on the graphics processor and in a window of their own, Alt on the phone's keys, an app's private files from a ZIP,
+  a key in a WebView that ended the app
 - **[mishoang](https://github.com/mishoang)**: what a BlackBerry Passport does, with films of it
 - **[vycandy1995-lgtm](https://github.com/vycandy1995-lgtm)**: how videos play on a BlackBerry Passport, app by app, with the log's numbers
+- the owner of another BlackBerry Passport, who sent the logs of more than fifty apps with a note on each
 
 ## Licence
 

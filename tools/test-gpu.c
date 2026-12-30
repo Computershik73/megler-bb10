@@ -51,6 +51,10 @@ bool player_gfx_text_masks(const uint16_t *text, int count, float x, float y, co
 int screen_create_window_type(screen_window_t *w, screen_context_t c, int type) { (void)c; (void)type; *w = (void *)1; return 0; }
 int screen_create_window_buffers(screen_window_t w, int n) { (void)w; (void)n; return 0; }
 int screen_destroy_window_buffers(screen_window_t w) { (void)w; return 0; }
+int screen_destroy_window(screen_window_t w) { (void)w; return 0; }
+static int g_redraws;
+void megler_redraw(void) { g_redraws++; }
+int t_redraws(void) { return g_redraws; }
 int screen_join_window_group(screen_window_t w, const char *name) { (void)w; (void)name; return 0; }
 int screen_set_window_property_iv(screen_window_t w, int name, const int *value) { (void)w; (void)name; (void)value; return 0; }
 static int g_w, g_h;
@@ -131,6 +135,42 @@ void t_give(void)
     g_out_of_sight = false;
 }
 int t_discard(void *p, size_t n, int how) { (void)how; memset(p, 0, n); return 0; }
+/* The page meant from here on, one of several. */
+static int g_page = 0x40000007;
+void t_page_use(int n) { g_page = 0x40000007 + n; }
+/* A page in a window of its own (gpu.c, gpage): it has a frame of w x h in it; and drawn in the views, where the window is to be seen. False: it has no such window just now. */
+int t_page_drawn(int w, int h)
+{
+    if (!H[1].webview_window || !H[1].webview_window(NULL, g_page, w, h)) return 0;
+    H[1].webview_window_shown(NULL, g_page);
+    return 1;
+}
+/* Its frame in a texture instead: 16 x 16 of one colour (R, G, B, A). */
+int t_page_texture(const void *px)
+{
+    void (*gen)(int, unsigned *) = (void (*)(int, unsigned *))player_egl_resolve("glGenTextures");
+    void (*bind)(unsigned, unsigned) = (void (*)(unsigned, unsigned))player_egl_resolve("glBindTexture");
+    void (*unit)(unsigned) = (void (*)(unsigned))player_egl_resolve("glActiveTexture");
+    void (*get)(unsigned, int *) = (void (*)(unsigned, int *))player_egl_resolve("glGetIntegerv");
+    void (*param)(unsigned, unsigned, int) = (void (*)(unsigned, unsigned, int))player_egl_resolve("glTexParameteri");
+    void (*image)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *) =
+        (void (*)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *))player_egl_resolve("glTexImage2D");
+    unsigned tex = 0;
+    int active = 0, was = 0;
+    get(0x84E0, &active);
+    unit(0x84C0);
+    get(0x8069, &was);
+    gen(1, &tex);
+    bind(0x0DE1, tex);
+    param(0x0DE1, 0x2801, 0x2600), param(0x0DE1, 0x2800, 0x2600), param(0x0DE1, 0x2802, 0x812F), param(0x0DE1, 0x2803, 0x812F);
+    image(0x0DE1, 0, 0x1908, 16, 16, 0, 0x1908, 0x1401, px);
+    bind(0x0DE1, (unsigned)was);
+    unit((unsigned)active);
+    return H[1].texture_frame(NULL, g_page, (void *)(size_t)tex, 16, 16);
+}
+void t_page(void *c, float l, float t, float r, float b, int alpha) { H[1].draw_texture(NULL, c, g_page, l, t, r, b, alpha); }
+int t_show(void *c, int x, int y, int w, int h) { return H[1].present(NULL, c, x, y, w, h); }
+void t_page_gone(void) { H[1].webview_window_gone(NULL, g_page); }
 void t_end(int gpu, void *c) { H[gpu].flush(NULL, c); H[gpu].canvas_free(NULL, c); }
 void t_save(int g, void *c) { H[g].save(NULL, c); }
 void t_layer(int g, void *c, int alpha, int blend) { H[g].save_layer(NULL, c, NULL, alpha, blend); }
