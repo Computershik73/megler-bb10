@@ -112,6 +112,19 @@ Page {
                     orientation: LayoutOrientation.LeftToRight
                 }
                 Button {
+                    text: megler.t("app.clearData")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: {
+                        ask.what = "data";
+                        ask.title = megler.tf("app.clearData.title", { "app": a.label });
+                        ask.body = megler.t("app.clearData.message");
+                        ask.show();
+                    }
+                }
+                Button {
                     text: megler.t("app.clearCache")
                     horizontalAlignment: HorizontalAlignment.Fill
                     layoutProperties: StackLayoutProperties {
@@ -127,19 +140,6 @@ Page {
                 Container {
                     preferredWidth: 16
                     preferredHeight: 1
-                }
-                Button {
-                    text: megler.t("app.clearData")
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    layoutProperties: StackLayoutProperties {
-                        spaceQuota: 1
-                    }
-                    onClicked: {
-                        ask.what = "data";
-                        ask.title = megler.tf("app.clearData.title", { "app": a.label });
-                        ask.body = megler.t("app.clearData.message");
-                        ask.show();
-                    }
                 }
             }
             Button {
