@@ -1978,10 +1978,11 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   It needs a reboot before 0.1.0.85 can be installed there.
 
 
-## 0.1.0.85: the modem's firmware as Build.RADIO, WebView 140 in the root (2026-12-30, kb81, on a Classic)
+## 0.1.0.85: the modem's firmware as Build.RADIO, WebView 140 in the root, the capsule's pictures from the phone (2026-12-30, kb82, on a Classic)
 
-- The 0.1.0.85 BAR on vietsman/megler-bb10 (483,275,583 bytes, sha256 3652a6ee...) carries the radio fix (Build.getRadioVersion /
-  gsm.version.baseband from the modem's firmware, megler_set_radio_version, megler.Native.radioVersion), kb81, library build 85
+- The 0.1.0.85 BAR on vietsman/megler-bb10 (483,258,677 bytes, sha256 c4866588...) carries the radio fix (Build.getRadioVersion /
+  gsm.version.baseband from the modem's firmware, megler_set_radio_version, megler.Native.radioVersion), kb82 (the capsule's pictures
+  from the phone and no key characters in the log, below), library build 85
   (whose update settings name vietsman/megler-bb10), and the Android root rebuilt from 0.1.0.84's with the new framework dex
   (ca567179..., classes2 e1026d55...), the boot image and framework odex compiled on 976e with fw-compile.sh (boot.oat 1b9780c6...,
   boot.vdex 7361322a..., boot.id), and WebView 140.0.7339.15 (AOSP's prebuilt APK, sha1 f898c8c9..., and its odex compiled on 976e
