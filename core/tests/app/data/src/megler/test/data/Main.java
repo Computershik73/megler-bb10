@@ -3593,6 +3593,7 @@ public class Main extends Activity {
         intentMembers();
         intentUris();
         laterBuffers();
+        laterObjects();
         windowFeatures();
         tzdataVersion();
         memoryStats();
@@ -3607,6 +3608,7 @@ public class Main extends Activity {
         bootLoadedClass();
         bootLoadedCollecting();
         dexOpenedTwice();
+        locationForOthers();
         Log.i("DataTest", "done ok=" + ok + " failed=" + failed);
         doneLogged = true;
         if (sOnly) { someAlone(); return; }
@@ -20136,6 +20138,68 @@ public class Main extends Activity {
     }
 
     /*
+     * A request of the passive provider, as Google Play services' network location makes one in every app they run in: it is told of what is found for others and has
+     * nothing found itself. Alone it hears of no new place; beside a request for one a second it hears each. (It had the phone's satellites followed every second
+     * for as long as an app was open.) And while no window of the app's is seen, with no service in the foreground, a place is found every ten minutes at most: none here.
+     * The verdict comes on a thread of its own, after some seventeen seconds.
+     */
+    private void locationForOthers() {
+        step("location-for-others", () -> {
+            class Heard implements android.location.LocationListener {
+                volatile int n;
+
+                @Override
+                public void onLocationChanged(android.location.Location l) { n++; }
+
+                @Override
+                public void onProviderEnabled(String provider) {}
+
+                @Override
+                public void onProviderDisabled(String provider) {}
+
+                @Override
+                public void onStatusChanged(String provider, int status, android.os.Bundle extras) {}
+            }
+            final android.location.LocationManager lm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            final android.os.HandlerThread told = new android.os.HandlerThread("location-for-others");
+            told.start();
+            final Heard passive = new Heard(), active = new Heard();
+            new Thread(() -> {
+                lm.requestLocationUpdates(android.location.LocationManager.PASSIVE_PROVIDER, 0, 0, passive, told.getLooper());
+                // (the newest there is, and the end of what an earlier step asked for)
+                android.os.SystemClock.sleep(2000);
+                int had = passive.n;
+                android.os.SystemClock.sleep(3200);
+                int alone = passive.n - had;
+                lm.requestLocationUpdates(android.location.LocationManager.GPS_PROVIDER, 0, 0, active, told.getLooper());
+                android.os.SystemClock.sleep(3700);
+                int beside = passive.n - had - alone, own = active.n, behind = -1, again = -1;
+                try {
+                    // (As the shell says that no window of the app's is seen, and that one is again.)
+                    java.lang.reflect.Field hidden = Class.forName("megler.AppRunner").getDeclaredField("sPausedByHost");
+                    hidden.setAccessible(true);
+                    hidden.setBoolean(null, true);
+                    android.os.SystemClock.sleep(1700);
+                    int then = active.n;
+                    android.os.SystemClock.sleep(2500);
+                    behind = active.n - then;
+                    hidden.setBoolean(null, false);
+                    android.os.SystemClock.sleep(3700);
+                    again = active.n - then - behind;
+                } catch (ReflectiveOperationException e) {
+                    Log.w("DataTest", "location-for-others: " + e);
+                }
+                lm.removeUpdates(active);
+                lm.removeUpdates(passive);
+                told.quitSafely();
+                Log.i("DataTest", "location-for-others-heard " + (alone == 0 && beside >= 2 && own >= 2 && behind == 0 && again >= 2 ? "ok" : "FAILED") + " alone=" + alone + " beside=" + beside + " own=" + own
+                        + " out of sight=" + behind + " seen again=" + again);
+            }).start();
+            return lm.isProviderEnabled(android.location.LocationManager.PASSIVE_PROVIDER);
+        });
+    }
+
+    /*
      * The phone's own settings, one store for every app's process (android.provider.Settings, "the phone's own settings"):
      * the defaults until set (auto-rotate on, the 24-hour format, Sleep 30 minutes), an app's own write refused as Android
      * refuses it (SecurityException), and what the store says read back through Settings, acted on by the framework --
@@ -21101,6 +21165,36 @@ public class Main extends Activity {
         step("later-buffers", () -> {
             detail = LaterBuffers.all();
             return "8 4 4030201 3 4; 8 4 4030201 3 4; 5 8 5 true 6; 2 8 2 false 3; bc40".equals(detail);
+        });
+    }
+
+    /* toString(), hashCode() and equals(Object) called through an interface that does not declare them (LaterObjects, compiled apart): each class its own, by the interpreter and by
+       compiled code (which the JIT has made of the three calls by then: more classes in turn than it would call by name). */
+    private static final class Name0 implements Named { public String toString() { return "a"; } public int hashCode() { return 10; } public boolean equals(Object o) { return "a".equals(o); } }
+    private static final class Name1 implements Named { public String toString() { return "b"; } public int hashCode() { return 11; } public boolean equals(Object o) { return "b".equals(o); } }
+    private static final class Name2 implements Named { public String toString() { return "c"; } public int hashCode() { return 12; } public boolean equals(Object o) { return "c".equals(o); } }
+    private static final class Name3 implements Named { public String toString() { return "d"; } public int hashCode() { return 13; } public boolean equals(Object o) { return "d".equals(o); } }
+    private static final class Name4 implements Named { public String toString() { return "e"; } public int hashCode() { return 14; } public boolean equals(Object o) { return "e".equals(o); } }
+    private static final class Name5 implements Named { public String toString() { return "f"; } public int hashCode() { return 15; } public boolean equals(Object o) { return "f".equals(o); } }
+    private static final class Name6 implements Named { public String toString() { return "g"; } public int hashCode() { return 16; } public boolean equals(Object o) { return "g".equals(o); } }
+    private static final class Name7 implements Named { public String toString() { return "h"; } public int hashCode() { return 17; } public boolean equals(Object o) { return "h".equals(o); } }
+    private void laterObjects() {
+        step("later-objects", () -> {
+            final Named[] all = { new Name0(), new Name1(), new Name2(), new Name3(), new Name4(), new Name5(), new Name6(), new Name7() };
+            final long ends = android.os.SystemClock.uptimeMillis() + 1500;
+            int calls = 0, wrong = 0;
+            String first = "";
+            do {
+                for (int i = 0; i < 4000; i++) {
+                    final int k = i & 7;
+                    final String mine = String.valueOf((char) ('a' + k)), text = LaterObjects.text(all[k]);
+                    if (mine.equals(text) && LaterObjects.hash(all[k]) == 10 + k && LaterObjects.same(all[k], mine) && !LaterObjects.same(all[k], "z")) continue;
+                    if (wrong++ == 0) first = ", the first at call " + (calls + i) + ": " + mine + " says " + text;
+                }
+                calls += 4000;
+            } while (wrong == 0 && android.os.SystemClock.uptimeMillis() < ends);
+            detail = wrong == 0 ? "each class its own" : wrong + " of " + calls + " were another class'" + first;
+            return wrong == 0 && calls >= 8000;
         });
     }
 
