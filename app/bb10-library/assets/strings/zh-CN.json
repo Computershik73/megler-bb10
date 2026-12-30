@@ -252,7 +252,7 @@
   "app.data.notReadable": "Windows 不允许 Megler 在原位置读取该文件。",
   "app.data.zipUnreadable": "无法读取该 ZIP 文件。",
   "app.data.doneSdcard": {
-    "other": "{n} 个文件（{size}）现已位于 {folder}。此页面上的「从 SD 卡移除」可将其再次移除。"
+    "other": "{n} 个文件（{size}）现在位于 {folder}。同一菜单中的“从 SD 卡移除”可将其再次移除。"
   },
   "app.data.done": {
     "other": "{n} 个文件（{size}）现已位于 {app} 的存储中，其中 {obbs} 个是扩展文件。"
@@ -261,14 +261,17 @@
     "other": "其中 {n} 个是应用的私有文件（设置、数据库），将在 {app} 下次启动时放到位。"
   },
   "app.data.installed": "数据已安装",
-  "app.data.failed": "无法安装数据",
+  "app.data.failed": "无法恢复数据",
   "app.sdcard.nothing.title": "SD 卡上没有内容",
-  "app.sdcard.nothing": "「安装 ZIP 到 SD 卡」没有为 {app} 放入任何内容。",
+  "app.sdcard.nothing": "“解压 ZIP 到 SD 卡”尚未在 SD 卡上放入任何内容。",
   "app.sdcard.files": {
     "other": "{n} 个文件，{size}"
   },
-  "app.sdcard.remove.title": "从 SD 卡移除 {app} 的文件？",
-  "app.sdcard.remove": "将删除「安装 ZIP 到 SD 卡」为它放入的内容，所有应用都将无法再使用这些内容：{list}\n\n如果 {app} 正在运行，请先将其关闭。",
+  "app.sdcard.remove.title": "从 SD 卡移除已解压的文件？",
+  "app.sdcard.remove": "“解压 ZIP 到 SD 卡”放入那里的内容将被删除。\n\n如果正在使用这些文件的应用正在运行，请先将其关闭。",
+  "app.sdcard.done.title": "已解压",
+  "app.sdcard.failed.title": "无法解压 ZIP",
+  "app.sdcard.remove.failed.title": "无法移除文件",
   "app.sdcard.removed.title": "已移除",
   "app.sdcard.removed": {
     "other": "已从 SD 卡移除 {n} 个文件（{size}）。"
@@ -341,9 +344,9 @@
   "app.restore.title": "为 {app} 恢复应用数据？",
   "app.restore.message": "请选择一个包含该应用数据的 ZIP 文件。其私密文件（data/data/{package}/ 或 data/user/0/{package}/）会一直保存到该应用下次启动，然后放入应用的私有文件夹；其中的 .obb 文件会放入 Android/obb/{package}，其余文件放入 Android/data/{package}/files。已有的同名文件会被覆盖。如果该应用正在运行，请先将其关闭。",
   "app.pickZip": "选择 ZIP",
-  "app.sdcardZip": "安装 ZIP 到 SD 卡",
-  "app.sdcardZip.title": "将 ZIP 安装到 SD 卡？",
-  "app.sdcardZip.message": "ZIP 中的文件夹和文件会按原有结构放入 SD 卡（/sdcard，所有应用共享）的此文件夹中；留空则放在其根目录。Megler 会记住此文件夹，以便使用「从 SD 卡移除」。如果 {app} 正在运行，请先将其关闭。",
+  "app.sdcardZip": "解压 ZIP 到 SD 卡",
+  "app.sdcardZip.title": "将 ZIP 解压到 SD 卡？",
+  "app.sdcardZip.message": "其中的文件夹和文件会按 ZIP 中的结构放入 SD 卡的这个文件夹（/sdcard，所有应用共享）；留空：放到根目录。Megler 会记住该文件夹，供“从 SD 卡移除”使用。如果正在使用这些文件的应用正在运行，请先将其关闭。",
   "app.sdcardRemove": "从 SD 卡移除",
   "app.storage": "用户数据 {data}，缓存 {cache}，由应用于 {at} 测得。",
   "app.uninstall.message": "该应用将连同私有文件一起从手机中移除。它在 Android 存储中的内容会保留在共享文件夹中，Megler 也会保留 APK：「安装」可以将其恢复。",

@@ -261,8 +261,8 @@
   "app.data.notReadable": "Windows didn't let Megler read the file where it is.",
   "app.data.zipUnreadable": "The ZIP file could not be read.",
   "app.data.doneSdcard": {
-    "one": "{n} file ({size}) is in {folder} now. Remove from SD Card on this page takes it away again.",
-    "other": "{n} files ({size}) are in {folder} now. Remove from SD Card on this page takes them away again."
+    "one": "{n} file ({size}) is in {folder} now. Remove from SD Card, in the same menu, takes it away again.",
+    "other": "{n} files ({size}) are in {folder} now. Remove from SD Card, in the same menu, takes them away again."
   },
   "app.data.done": {
     "one": "{n} file ({size}), {obbs} of them expansion files, is in {app}'s storage now.",
@@ -273,15 +273,18 @@
     "other": "{n} of them are the app's own (its settings, its databases) and are put in their place when {app} next starts."
   },
   "app.data.installed": "Data Installed",
-  "app.data.failed": "Couldn't Install the Data",
+  "app.data.failed": "Couldn't Restore the Data",
   "app.sdcard.nothing.title": "Nothing on the SD Card",
-  "app.sdcard.nothing": "Install ZIP to SD Card has put nothing there for {app}.",
+  "app.sdcard.nothing": "Unpack ZIP to SD Card has put nothing on the SD card.",
   "app.sdcard.files": {
     "one": "{n} file, {size}",
     "other": "{n} files, {size}"
   },
-  "app.sdcard.remove.title": "Remove {app}'s files from the SD card?",
-  "app.sdcard.remove": "What Install ZIP to SD Card put there for it is deleted, for every app:{list}\n\nIf {app} is open now, close it first.",
+  "app.sdcard.remove.title": "Remove the unpacked files from the SD card?",
+  "app.sdcard.remove": "What Unpack ZIP to SD Card put there is deleted.\n\nIf an app using those files is open now, close it first.",
+  "app.sdcard.done.title": "Unpacked",
+  "app.sdcard.failed.title": "Couldn't Unpack the ZIP",
+  "app.sdcard.remove.failed.title": "Couldn't Remove the Files",
   "app.sdcard.removed.title": "Removed",
   "app.sdcard.removed": {
     "one": "{n} file ({size}) is gone from the SD card.",
@@ -357,9 +360,9 @@
   "app.restore.title": "Restore app data for {app}?",
   "app.restore.message": "Pick a ZIP file of the app's data. Its private files (data/data/{package}/ or data/user/0/{package}/) are kept until the app next starts, then put in its private folder; its .obb files go to Android/obb/{package}, the rest to Android/data/{package}/files. Files already there are written over. If the app is open now, close it first.",
   "app.pickZip": "Pick ZIP",
-  "app.sdcardZip": "Install ZIP to SD Card",
-  "app.sdcardZip.title": "Install a ZIP to the SD card?",
-  "app.sdcardZip.message": "Its folders and files go into this folder of the SD card (/sdcard, shared by every app) as the ZIP has them; empty: the top of it. Megler keeps the folder for Remove from SD Card. If {app} is open now, close it first.",
+  "app.sdcardZip": "Unpack ZIP to SD Card",
+  "app.sdcardZip.title": "Unpack a ZIP to the SD card?",
+  "app.sdcardZip.message": "Its folders and files go into this folder of the SD card (/sdcard, shared by every app) as the ZIP has them; empty: the top of it. Megler keeps the folder for Remove from SD Card. If an app using those files is open now, close it first.",
   "app.sdcardRemove": "Remove from SD Card",
   "app.storage": "User data {data}, cache {cache}, as the app measured them {at}.",
   "app.uninstall.message": "The app goes from the phone, with its private files. What it has in Android's storage stays in the shared folder, and Megler keeps the APK: Install puts it back.",
