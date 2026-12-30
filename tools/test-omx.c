@@ -12,6 +12,8 @@
 
 static void *core_open(const char *name, int how);
 static void *core_sym(void *so, const char *name);
+static char g_folder[64] = "/tmp/test-omx-XXXXXX";       /* where Megler's apps tell each other that the service stands */
+#define STANDS_FOLDER g_folder
 static long g_clock;                     /* seconds added to the clock omx.c sees: what is long need not be waited for */
 static int clock_of(clockid_t id, struct timespec *t);
 #define dlopen core_open
@@ -22,6 +24,7 @@ static int clock_of(clockid_t id, struct timespec *t);
 #undef dlsym
 #undef clock_gettime
 #include <stdarg.h>
+#include <sys/wait.h>
 
 static int g_checks, g_failed;
 static char g_said[64][300];
@@ -40,6 +43,7 @@ static int clock_of(clockid_t id, struct timespec *t)
 /* ------------------------------------------------------------------------------------------------ what omx.c asks of the player */
 
 struct player g_player;
+void player_log_flush(void) { }
 void player_log(const char *fmt, ...)
 {
     va_list ap;
@@ -265,6 +269,109 @@ static void *asks_and_goes(void *arg)
     return NULL;
 }
 
+/* The notes in the folder: how many there are, and whether `pid`'s is. */
+static int notes(int pid, bool *has_it)
+{
+    struct dirent *e;
+    DIR *d = opendir(g_folder);
+    int n = 0, p;
+    *has_it = false;
+    while (d && (e = readdir(d)) != NULL)
+        if (sscanf(e->d_name, "stands-%d", &p) == 1) {
+            n++;
+            *has_it = *has_it || p == pid;
+        }
+    if (d) closedir(d);
+    return n;
+}
+static void note_of(int pid, long up, long long day)
+{
+    char path[200];
+    FILE *f;
+    snprintf(path, sizeof(path), "%s/stands-%d", g_folder, pid);
+    f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "%ld %lld\n", up, day);
+    fclose(f);
+}
+
+/* An app whose thread stands in the service cannot end on the phone, and the others do not ask while it is there. */
+static void others(void)
+{
+    void *ask, *d;
+    bool has_it;
+    pid_t other;
+    int k, state;
+
+    /* It does not answer: said in a note after a while, and taken back when it answers. */
+    as_new();
+    SET(g_get_ms, 1000000);
+    d = has(&ask);
+    CHECK(!d && ask && notes(getpid(), &has_it) == 0, "a note at once");
+    player_omx_unask(ask);
+    __atomic_add_fetch(&g_clock, STANDS_NOTED_S + 1, __ATOMIC_SEQ_CST);
+    d = has(&ask);
+    CHECK(!d && !ask && notes(getpid(), &has_it) == 1 && has_it && said("the other apps are told not to ask it"), "no note while it stands");
+    CHECK(player_omx_stands(), "nothing stands");
+    SET(g_go, true);
+    quiet();
+    CHECK(notes(getpid(), &has_it) == 0 && !player_omx_stands(), "the note is there though it answered");
+    g_stood_until = 0;
+
+    /* Another app's, whose process is there: not asked, an encoder neither. */
+    as_new();
+    other = fork();
+    if (!other) {
+        for (;;) pause();
+    }
+    note_of(other, now_s(), (long long)time(NULL));
+    __atomic_add_fetch(&g_clock, 11, __ATOMIC_SEQ_CST);
+    d = has(&ask);
+    CHECK(!d && !ask && said("does not answer another app") && !player_omx_well(), "asked while another app stands in it");
+    CHECK(player_omx_component(&(OMX_HANDLETYPE){ NULL }, "OMX.qcom.video.encoder.avc", NULL, NULL) != OMX_ErrorNone, "an encoder was asked for");
+    /* It is gone: asked again within ten seconds, and its note is no more. */
+    kill(other, SIGKILL);
+    waitpid(other, &state, 0);
+    d = has(&ask);
+    CHECK(!d && !ask, "looked at the folder again at once");
+    __atomic_add_fetch(&g_clock, 11, __ATOMIC_SEQ_CST);
+    d = has(&ask);
+    CHECK(d && !ask && notes(other, &has_it) == 0, "not asked though the other is gone");
+    if (d) player_omx_close(d);
+    quiet();
+
+    /* A note from before the phone was started again, its number another process' now: by the phone's clock, or by the day's. */
+    for (k = 0; k < 3; k++) {
+        as_new();
+        note_of(getppid(), k == 0 ? now_s() + 100000 : k == 1 ? now_s() - 50 : now_s() - 5000, (long long)time(NULL) - (k == 1 ? 4000 : k == 2 ? 100 : 0));
+        __atomic_add_fetch(&g_clock, 11, __ATOMIC_SEQ_CST);
+        d = has(&ask);
+        CHECK(d && !ask && notes(getppid(), &has_it) == 0, "a note from before the restart is believed, %d", k);
+        if (d) player_omx_close(d);
+        quiet();
+    }
+
+    /* The app ends while it stands: noted at once, for its process is there until it is answered. */
+    other = fork();
+    if (!other) {
+        as_new();
+        SET(g_get_ms, 1000000);
+        d = has(&ask);
+        __atomic_add_fetch(&g_clock, 5, __ATOMIC_SEQ_CST);
+        player_omx_end();
+        player_omx_leave();
+        _exit(notes(getpid(), &has_it) == 1 && has_it && player_omx_stands() ? 7 : 8);
+    }
+    waitpid(other, &state, 0);
+    CHECK(WIFEXITED(state) && WEXITSTATUS(state) == 7, "no note at the app's end: %x", state);
+    as_new();
+    __atomic_add_fetch(&g_clock, 11, __ATOMIC_SEQ_CST);
+    d = has(&ask);
+    CHECK(d && !ask && notes(other, &has_it) == 0, "not asked after an app that has ended after all");
+    if (d) player_omx_close(d);
+    quiet();
+}
+
 int main(void)
 {
     void *ask, *d, *e;
@@ -272,6 +379,7 @@ int main(void)
     double t;
     int k, n;
     strcpy(g_player.data_dir, "/nowhere");
+    if (!mkdtemp(g_folder)) return 1;
 
     /* It answers at once: opened, fed, closed, twenty times, one after another and never two at a time. */
     for (k = 0; k < 20; k++) {
@@ -407,6 +515,8 @@ int main(void)
     quiet();
     CHECK(g_asked_for > 200 && g_had > 60 && g_given - n >= g_had && !stood(), "two at once: asked for %d, had %d, %d given", g_asked_for, g_had, g_given - n);
 
+    others();
+
     /* The app ends with a decoder open, which the phone has back, and with one that stands. */
     as_new();
     e = has(&ask);
@@ -423,6 +533,8 @@ int main(void)
     CHECK(g_freed == n + 1 && g_there == 1, "%d given back at the app's end, %d there", g_freed - n, g_there);
     SET(g_go, true);
     usleep(100000);
+    stands_note(false);
+    CHECK(rmdir(g_folder) == 0, "notes are left in %s", g_folder);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     fflush(stdout);
     _exit(g_failed != 0);

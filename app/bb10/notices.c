@@ -184,7 +184,8 @@ static void show_now(const notice *n)
         }
         r = notification_alert(m);
     } else {
-        if (n->how & (MEGLER_NOTIFICATION_QUIET | MEGLER_NOTIFICATION_SILENT)) {
+        /* (One of usual importance while its app is in front: Android shows no banner of it and sounds it.) */
+        if ((n->how & MEGLER_NOTIFICATION_SILENT) || (n->how & (MEGLER_NOTIFICATION_QUIET | MEGLER_NOTIFICATION_HEARD)) == MEGLER_NOTIFICATION_QUIET) {
             const char *s = silence();
             if (s) notification_message_set_sound_url(m, s);
         }
@@ -203,7 +204,7 @@ static void show_now(const notice *n)
         }
         r = notification_notify(m);
     }
-    player_log("notifications: %s %s%s (%s)", alert ? "an alert" : "one", id, (n->how & MEGLER_NOTIFICATION_QUIET) ? ", quiet" : (n->how & MEGLER_NOTIFICATION_SILENT) ? ", silent" : "",
+    player_log("notifications: %s %s%s (%s)", alert ? "an alert" : "one", id, (n->how & MEGLER_NOTIFICATION_HEARD) ? ", to be heard" : (n->how & MEGLER_NOTIFICATION_QUIET) ? ", quiet" : (n->how & MEGLER_NOTIFICATION_SILENT) ? ", silent" : "",
                r == BPS_SUCCESS ? "given to the Hub" : "not taken");
     notification_message_destroy(&m);
 }

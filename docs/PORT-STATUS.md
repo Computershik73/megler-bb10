@@ -1302,6 +1302,91 @@ another Passport's log Instagram Lite had 116 pictures of 540x960 decoded in 4.1
   `tools/test-codec.sh` has `codec.c` itself do eight films, in plain memory and in a stand-in for the display's, after a flush, twice in a row, and one after another through one decoder as the size changes.
 - **On a phone** `megler-player --tool decode <film.ivf>` says how long a picture takes there, by libvpx and by FFmpeg in one, two and four threads. Not asked of one yet.
 
+## The version after 0.1.0.86 (begun 2026-12-30)
+
+- **An app that the phone ended out of sight comes back on the page it was on**, with what was typed into it, as on Android (`megler.KeptTask`, of the shared core). BlackBerry 10 ends such an app for its memory and tells
+  nobody; a note in the app's data folder, there from the moment it is out of sight until it is seen again, tells the next start (`app/bb10/ended.h`, `tools/ended-test.c`). An app that its user closed, or that was there as
+  the phone was started anew, begins at its first page. Not on a phone yet: whether BlackBerry 10 really says nothing as it ends one (a Passport's logs say so), and what it says as the user closes one from the active frames.
+- **Google Maps stood on its logo for good on a phone signed in to Google** (issue 10; a Passport's two logs of 0.1.0.84, 25 s in one wait until its user closed it). A thread of it asks Google Play services for the number of the user's account, and
+  binds a service for that; the answer comes on the main thread, where the check of Maps' first pages waits for that very thread. Since 2026-12-28 what Google Play services do on an app's main thread waits for the app's first frame ("Cold starts"), so
+  the answer was behind the wait. Where the main thread is found standing in a wait of its own with such answers behind it, a thread of theirs gives them now, as their own process would on Android (`megler.Later`, answer; `Stuck.mainStands`): after a
+  quarter of a second those that are waited for, then the others; and a connection that will be told on the main thread alone is told there after. Without an account Maps never asks, so it had opened in the emulator. The tests' gms-host has the very
+  sequence: 20 s and no answer before, 0.27 s now. (`no-later`: nothing waits for the first frame; `no-answers-elsewhere`.)
+- **YouTube's page of a video was laid out anew at every frame**, some 60 times a second for as long as it was open, a sixth to a third of a Passport's main thread beside the video (a user's log of 0.1.0.84). `View.isInLayout()` said yes from the
+  measuring of a window's views on, and on Android it does so only while they are laid out. YouTube's page asks so each time it is measured: no, and it asks for its layout at once, which the layout that follows settles; yes, and it asks by a task for
+  after it, for good (`megler.ViewRoot`). Seen before and after with YouTube 21.51.370 in the emulator; the data app's step asks-in-measure. The log's line "a window laid out at each of its last 300 frames" names who posts, too.
+- **An app's first seconds after its first frame are its own.** What Google Play services do on its main thread began then with their Application, a second and more of flags, of module configuration and of waiting: in sixty logs of a Passport's apps 15 s
+  of main threads together, the first of their services bound 1.1 to 5.5 s after the first frame, and touches heard after that; the Leap's logs say the same. A thread of theirs makes it now (`megler.Later`, `MicroG.prepare`; the flag no-gms-prepare).
+  To be seen on a phone: "their application made ready before the main thread needs it, in ... ms", and what each of their services takes there ("bound ..., in ... ms on main").
+- **Databases are read in larger pieces** (`core/src/sqlite/mg_sqlite.c`, "Read ahead"). SQLite asks for 4 KB at a time, and a phone's flash answers one question after another, in tens and hundreds of milliseconds each while an app starts. The Leap's
+  logs of 0.1.0.84 have it in one line: "1571 values read in 2632 ms", in others 1.3 to 11 s, for forty pages of Google's settings, which a Passport reads in 0.04 to 0.3; Play Store's own databases ask 500 to 1000 times in twenty seconds. A database of
+  up to 256 KB is read whole with its first page now, a larger one 32 to 128 KB at a time while that pays. Under qemu: 200 KB from end to end 54 questions and 1 now, 3 MB 756 and 29, an ended app's log 81 and 2. Never past a change: the tests' group
+  sqlite_ahead writes and reads by turns with two connections. To be seen on a phone: the log's line "the databases: ... read in ... s and ... pages that came with them", and "values read in".
+- **Three things the main thread stood for** in the phones' logs are done elsewhere or less often: the accounts' file is looked at once in 0.3 s and not at every question (Play Store's start on the Leap: 1.3 s of its main thread under that lock), the
+  collection as memory runs out is the runtime's own thread's (0.5 to 2 s at a time on a Passport), and Google Play services' Application is attached by the thread of theirs that answers bindings (`Accounts.java`, `AppRunner.memoryShort`,
+  `MicroG.attachFirst`). To be seen on a phone: `stuck-ms-300` in misc/megler/flags has the log name every wait of the main thread past 300 ms.
+- **TikTok Lite stood still 20 to 60 s after its start with 0.1.0.86**, for good: the sum of an app's string swaps, by which what its code looked up is kept apart, was a loop without an end in ART (`'\\0'` in a raw string of Python's,
+  tools/android9-art/patch-art.py of the W10M repository), its thread never let a collection end, and the heap filled. Only an app with such a swap, which is TikTok Lite. The flag art-no-kept-lookups goes round it in 0.1.0.86. The JIT's test app
+  goes through the circle of the compiled code with a swap now.
+- **WhatsApp's photos and voice notes**: it sends no file that is on the device /proc/self is on, and every file here said the same one (`mg_libc_io.c`, fill_stat; the data app's step proc-apart). To be seen on a phone.
+- **Vietnamese by Telex** is on by itself where the phone's language is Vietnamese (`keyboard.c`, telex_on). **A page that asks for BarcodeDetector** ended the app (Via): the WebView's code is told its own version of Google Play services.
+- **Chrome on a Z10** closed a few seconds after its start (issue 10, 0.1.0.86): it asked for a configuration of 565, its window is 8888 here, and BlackBerry's EGL makes a context current on surfaces of its own depth alone. Contexts, windows and
+  pbuffers are of one configuration there now (`mg_egl.c`, one_config). Three users' logs have it, with Chrome 101. Why Chrome wants 565 there is not known (such a phone tells it of 2048 MB). The log's first line says how much memory the phone has.
+- **Pages by the graphics chip on a Passport** (the flag webview-gpu there): its EGL lets no context of OpenGL ES 3 share with the window's of 2, so the pages' was refused (vycandy1995-lgtm, issue 8). It is of 2 then (`mg_java_webview.c`, wv_egl). To be seen:
+  "the render thread's context shares with the shell's" after "a context of OpenGL ES 3 does not share", and whether the pages are right.
+- **Files are made lasting every ten seconds at most** (`mg_host_posix.c`, g_sync_gap), as the file system does by itself; each of Megler's processes asked for it every three, and all calls about files wait meanwhile. The flag fsync-gap-3 is as it was.
+- **What the memory's calls take** is in the log on QNX too: "cpu: the memory's calls: ... taken in ... s", with those up to the first frame by themselves.
+- **The camera's picture does not depend on its rate**: BlackBerry's camera takes a viewfinder's settings all or none, and one with a rate it has not (each camera names its own) kept the size, the kind of picture and a window of its own from before, of
+  which an app saw nothing (`camera.c`, c_start). The nearest rate it has is asked for, and where it refuses all the same, each setting by itself. Not seen on a phone; WhatsApp's front camera on a Passport "fails to activate", its log is not here.
+- **How high the keyboard is, every window that fills the screen is told** (`WindowInsets.getInsets(Type.ime())`), as since Android 11, also one that is moved for it and not made smaller. There it is no part of the
+  system's window insets, by which older code lays out (`WindowInsets.meglerIme`, `ViewRoot.insetsWithIme`). Facebook's sign-in is such a window: with 0.1.0.86 one can type there, but its page goes down as the keyboard
+  comes and the window is moved up for the field.
+- **An app's own memory is counted as the phone counts it**: what the process has reserved, `anon_rsv` of /proc/self/vmstat (`mg_host_posix.c`, qnx_reserved). It was the sum of its private writable mappings without those
+  that take memory as they are touched, some 10 MB for every app: in each line of the logs ("the process 10 MB", "10 MB in use of 3072"), and in what an app asks of itself (Debug.getMemoryInfo, mallinfo, getrusage). To be seen
+  on a phone: that the file is an app's to read, and what the numbers are.
+- **Keva, the store of settings of ByteDance's apps, is asked for a name by the core** (`core/src/bionic/mg_keva.c`, `mg_keva_scan.h`): the names are compared where they lie in the store's file, and what the library does with one it does for the one that is
+  asked for alone. TikTok Lite's own store under qemu, by its own classes in an app of ours: a name that a shared store of 3000 has not took 2.5 to 2.7 ms and takes 0.32; those 3000 put there 4.6 to 5 s, and 0.64 to 0.72. Each of some 9,500 answers held
+  against the library's (the flag `keva-check`): none differed. Only that very libkeva.so is taken so, by the sums of five of its functions; another goes its own way, and the log says so. `no-keva-scan`: the library's own way. The tests' group keva has a
+  store of its own making. The log counts ("keva: 1000 times a store was gone through for a name, ... names in all"): so a phone's log says at last how much of it there is.
+- **Android's Settings name the phone's own modem firmware** (Alex Nguyen's 2bcbd1b6 of pull request 6), and so does Build.getRadioVersion.
+- **WebView 140** (`tools/webview-fetch.sh`) beside 128, in the emulator, each without code of its own compiled: 100 of the WebView test app's 103 checks. A page drawn by the processor has boxes that paint only a part of
+  their layer squeezed (18x18 with 36 of 196 pixels of its colour), as 128 has with HitTestOpaqueness on; 128 has a switch for that (`megler/WebViewFlags.java`), and 140 has none any more. A page drawn on the graphics
+  processor has whole boxes, so it is a Passport's pages that would suffer, which are drawn by the processor unless the flag webview-gpu is there. And a wheel's notch over a page in a list scrolls the page and not the
+  list. By their files the two take the same: 2.5 MB of pages
+  the loader writes in, 1.9 of data. Still to be known: what a page takes in each, on a phone.
+
+## 0.1.0.86 (published 2026-12-30, 10:45; not on a phone of ours before)
+
+The core is megler-w10m's branch bb10-next: what Megler for Windows 10 Mobile is to have after 0.1.0.1035 (its after-1031 as of d2075ec8b), merged with this port's. From there, of what a BlackBerry has something of:
+
+- **A process of the app's that has ended** no longer keeps the main thread in its code (WeChat stood still for ever), and a browser's renderer maps none of the app's compiled code, 90 MB of addresses for each of Edge's.
+  Both are ART's (`tools/android9-art/patch-art.py`: MeglerMayLeave, MeglerLeaveWait, MeglerShareCode): its libraries are to be built anew with it, the compiled code stays good.
+- **The time zones are of 2026** (2026f) and not of 2018: `core/timezones`, put into the root by `tools/bb10-android-root.sh`, ICU's own with them.
+- **A Java track is heard once it has been filled**, at the latest a fifth of a second after its first frame; shapes blurred by a BlurMaskFilter are pictures made once; the C library's texts, numbers and times are held against Android's own.
+- **A phone's own apps and settings pages are named by address** (`megler/WindowsApps.java`), Windows' in the core; here they are BlackBerry's (`app/bb10/phonelinks.h`, `tools/phonelinks-test.c`): its thirty pages of settings, its calendar, maps, music, pictures and
+  camera by the addresses of `bps/navigator.h`. Its clock, its calculator, its weather and its contacts have no address that is known: an app hears that nobody has them. To be looked up on a phone: the targets of `sys.clock`, `sys.pim.contacts`, `sys.weather`.
+- **An app is told whether the phone opens a link** (`can_open`): a link of another app's own scheme is nobody's, as on Android, and the app goes on to the page of the web. BlackBerry 10 refused such a link, and the app believed it open.
+- **An app is told what the battery measures** (`look_at_battery`): what goes into it or out of it, what is in it, what it holds and what it held when it was new.
+- **What came later on the evening of 2026-12-29** (after-1031 as of 6e18bc2b8, merged as bb10-next 64fd298e8). Apps find `/proc/mounts`, `mountinfo` and their limits, without which DeepSeek and TapTap ended as they started, and `getdents` by its number. An app may start 191
+  processes of its own in one run where it had 31, and have 4096 descriptors open where it had 1024: a browser goes through them, and showed a black page after the last. What a process of an app's leaves as it ends is given back: its main thread with its stack, its sockets, the
+  place of its libraries. Views nobody sees are not drawn sixty times a second (a7ex-turcan's pull request 178 there), a view in an overlay moves and fades, a page beside a view that moves is shown as it is drawn. A game with no Java code is no longer run, out of sight, where its
+  code was only to be compiled: here the library's compile of such a game ran the game. And a game of Unity's that the engine's own driver runs does not get slower and slower (up to a081ec6c7): the display's offsets were 0, by which Google's frame pacing library in the game
+  drew out its clock with each frame; Hexcellence went from 18 pictures a second to 5 in a minute on an HP Elite x3 and stays at 29 to 30 now. The same code is here; not seen on a BlackBerry.
+
+And this port's own:
+
+- **What is written to a file is seen in the views of it.** On QNX a page of a view that was read stays as it was until msync with MS_INVALIDATE has it read again (Alex Nguyen, pull request 6; `probe/mapview.c` asks a phone). The views are found by their files' numbers and paths, without a
+  descriptor held for each, which the pull request did it with. `mg_tests`: mmap_view_written.
+- **An app just installed has its first code in half the time**: light, quickened and verified alone, and the whole after it (`Compile.cpp`, lightFirst; `megler-player --compile --light`).
+- **A place on the map** (`geo:`, `google.navigation:`) goes to BlackBerry's maps in the words of its own `bb::platform::LocationMapInvoker` and `RouteMapInvoker`, read out of the NDK's libbbplatform.so: the point with its name, the way there, or what is looked for (`phone_map` of
+  `app/bb10/phonelinks.h`; `tools/phonelinks-test.c`, 815 checks). To be tried on the phone: whether the maps take it, and whether they still have maps to show. The log no longer has a letter's address, a number or a place that an app opened, which its reader has no business with.
+- **The letters of the phone's keys as their user has them, and Vietnamese** (issue 8): Screen tells an app what is printed on a key. Settings, Typing: A and Q, Z and W change places, or Y and Z (`input.c`, letter); Telex in fields of plain text (`app/bb10/telex.h`,
+  `tools/telex-test.c`, 4,288,343 checks). BlackBerry's own input method, which does both in its own apps, is another matter (branch imf).
+- **A start reads less, and each app holds less**: the classes, the code and the answers that an app's start needs lie together and ready ("Cold starts", at the end).
+- **All logs are saved in a ZIP** (`app/bb10/zipout.c`, `megler-player --tool pack`; `tools/test-pack.py`): GitHub takes no .tar with an issue.
+- **A library's code run from its translation** goes on there over a call or a return through a register, by a table, where it was an exception each (`core/src/arm/mg_shadow.c`; `no-shadow-ways`, `shadow-stats`): 100 for a hundred calls of the test's, 4,900 and 4,300 before. DroidGuard's reads of
+  its APK come from outside the page, and their `svc` is a trap: two exceptions each are left of four. The trap stays: what the app's process would do for an exit or a vfork of that code is decided there.
+
 ## A Z10's logs: Facebook Lite ended, Google's sign-in failed (0.1.0.82; 2026-12-29)
 
 Three archives of one BlackBerry Z10 (768x1280, two processors), 0.1.0.52 updated to 0.1.0.78. Its settings had gone back and its connections broke off, as above. New were these two:
@@ -1315,9 +1400,8 @@ Three archives of one BlackBerry Z10 (768x1280, two processors), 0.1.0.52 update
   services' own APK, 261 MB, in reads of 8 KB, 31,832 of them, besides ten seconds of the motion sensor; it took 19 to 27 s there, those asked for before (by the sign-in's page, by Play Store) go first, and three of them did. The flash gives
   25 MB a second and the sum took the thread about ten seconds of a processor: one after the other. Now the next piece of a file that is read from one end to the other is read while the last one is worked on (`core/src/host/mg_file_ahead.h`,
   `tools/test-ahead.c`), as Linux does. `probe/aheadbench.c` measures it on a phone. Not asked of one yet.
-- **To be done for the same check**: the library's one page with a system call in it is run from a translation, and each of those reads costs four exceptions, some 35 us of a Leap by the probes: three entries of the page (the call, a call inside it through a register,
-  the return from that) and the `svc` itself, a trap. The call from outside has to be one, as the library sums its own code. The other three do not: an indirect branch could look its place up in a table of the blocks there are, and the `svc` could go to the
-  layer as a patched library's does.
+- **The same check's own exceptions**: the library's one page with a system call in it is run from a translation, and each of those reads costs four exceptions, some 35 us of a Leap by the probes: three entries of the page (the call, a call inside it through a register,
+  the return from that) and the `svc` itself, a trap. Two of them are gone in the version after (above).
 
 ## A video that stood with the phone's decoder (mended in 0.1.0.84; 2026-12-29, not on a Passport yet)
 
@@ -1429,6 +1513,23 @@ with it, and that makes the capital; an app of Screen's has to see to it itself.
 - **Not there**: capitals at the start of a sentence where a field asks for them, words suggested, Chinese and Japanese. All of it is the input method's, and a window of Screen's can be bound to that one (`libinput_client.so.1`,
   `ictrl_open_session`): Qt's plugin for BlackBerry 10 does (qtbase 5.15, src/plugins/platforms/qnx/qqnxinputcontext_imf.cpp), and Passport Tools' terminal has it at work on a Passport (terminal/src/input_method.c).
 
+## Alt, Shift touched twice, and what shows them (2026-12-30; from pull request 6; my own form of it not on a phone yet)
+
+By [vietsman](https://github.com/vietsman) (Alex Nguyen), on a Classic: what its keys say of Alt, and that nothing in an app of Screen's shows what Shift and Alt are at. As it is here now:
+
+- **Alt held.** The keypad's driver sends the key's other character by itself (Alt with W is the symbol '1', the cap still W, NumLock among the modifiers). It is typed as it comes; a keyboard that sends the letter has the character by a table
+  (`kx_alt` in `app/bb10/keytext.h`, BlackBerry 10's own keymap `num_punc.xml`), by the key's place where letters change places.
+- **Alt touched and let go of.** The driver forgets it: neither the release nor the next key says anything of it. It is remembered as Shift is: once for the next key, a second touch before that key for all of them, a third for none.
+- **Shift touched twice** on a key is for all letters however long after the first the second comes (0.1.0.82 to 0.1.0.84 took a slow one for "not after all"). The row on a Passport's screen keeps its half second: what it shows is BlackBerry's.
+- **With no field to type in** a key with Alt is Android's key of the other character, with Shift's meta where that stands above another ('?' over '/'), and the letter after a touch of Shift goes with Shift. A key is let go of as what it was pressed as,
+  though Alt was let go of first (before, KEYCODE_W with Alt's meta).
+- **What shows it** (`app/bb10/capsule.c`): an arrow or ALT in the picture's top right corner, on blue while it is for every key. BlackBerry 10 shows such a sign over apps whose fields its input method types in (input_service, an IMF session) and no
+  others. It is drawn in the window's own frame (`gpu.c`, `capsule_draw`): a window of its own above was made without an error on the Classic and never seen. The pictures are made here. Not on a Passport, whose row shows it, and not on phones
+  without keys.
+
+Tried on a PC: `tools/keytext-test.c` (2,123 cases and a million keys at random), `tools/test-keyboard.sh` (parts alt and alt-azerty: 48 checks). The log says that a key came with Alt or after it, never which. To be looked at on a Classic or a Q10: that the
+sign comes and goes, and what a Q10's Alt says. Sym opens nothing: BlackBerry's keyboard on the screen shows its signs to the system's own apps alone on a phone with keys (pull request 6 has the log).
+
 ## On a BlackBerry Passport, 2026-12-28
 
 By the logs of 0.1.0.51 from a Passport (four cores, Adreno 330 with OpenGL ES 3.0, a screen of 1440x1440 drawn at 1280x1280) and by issue 1 (SQW100-1, 10.3.3.3216). Megler installs from the
@@ -1452,6 +1553,26 @@ Found beside them, by running the WebView's test app whole on ART (until then on
 on every phone, for Chromium asked for a draw functor where pages are drawn in software (`megler.FullPage`).
 
 Still slow there: the first start of an app, before Megler has compiled it (Play Store: 5.6 seconds of processor time to its first picture).
+
+## A web page in a window of its own, and WebView 136 (Alex Nguyen's pull request 6, 2026-12-29; not in a package yet)
+
+**The window.** The WebView's render thread draws a page straight into a child window of its own under the app's and swaps it: no texture, no fence, and nothing of the page for the views' thread to draw. On a BlackBerry Classic the views' showing of a frame went from
+13-18 ms to 5 (Alex Nguyen's measure). As it is here (`gpu.c`, gpage; `mg_java_webview.c`, wv_window; `megler_gfx_host.webview_window`):
+
+- A page lies under the views as a film does, whole, where it was last drawn, and stays there through the frames that draw only another part of the window again. (In the pull request a window that the frame had not drawn was hidden: a cursor beside a page would have
+  blacked it out.)
+- The views' picture has as much taken away there as the page would have covered (DST_OUT): a fade, round corners, a clip of any shape and what lies over the page come out right by themselves. `tools/test-gpu.py` compares 120 such with the page drawn among the views.
+- A texture is wanted only for a page that is turned, or drawn into a layer or a bitmap: the app is asked to draw it again at once, and it has its window again after three drawings that a window would do for.
+- The window of another size (the keyboard opened) is seen as soon as it has a picture; the one before stays until then. The flag `no-webview-direct`: textures only. The flag `shot` has the views alone; a page shows in a picture of the display.
+- **A page over a page** (found by Alex Nguyen on the Classic: Brochure's bar is a WebView with a see-through background over the one with the page). A page that lets what is behind it be seen (`WebView.setBackgroundColor`) never has a window: it is a texture among the
+  views, over whatever is there, another page or the app's own views, which a window under them could not show. And of two pages in one place, or a page and a film, the one drawn first has the window, the other is a texture over it, for as long as they lie so. So no order has
+  to be told to Screen. `tools/test-gpu.py`, "two pages": 60 pairs, 45 of them one over the other.
+- Not taken: a third buffer of the views' own window. It costs 2 to 8.3 MB in every app and gained 0 to 0.4 ms on the page that animates.
+
+**Where a page's frame goes**, by Alex Nguyen's split on the Classic: 1.4 ms to set up, 21 of Chromium's, 1.5 of the swap, of which that thread computes about 4. To be tried: the flag `no-gl-turns`.
+
+**WebView 136.0.7103.129** starts and draws, and V8 is a quarter to a third quicker. The core and `megler.WebViewFlags` know it. It is not in the package: pages drawn by the processor have boxes squeezed to a part of themselves (a layer that paints only part of itself: Chromium's
+HitTestOpaqueness, which `WebViewFlags` turns off in 128 and which 136 has for good; the WebView app's "layers" step, 2 of its 100 checks), and a Passport's pages are drawn so.
 
 ## Updates downloaded in part (2026-12-28, for 0.1.0.53)
 
@@ -1718,12 +1839,26 @@ stood on the stacks before. It runs before the app's threads now.
   asks it of each kind of place an app's files are in; on Linux each shows it at once.
 - **Whether `msync` says ENOMEM of memory that is not there**, as Linux does: megler-w10m's core is to ask it so (`mg_mem_there`). The same probe.
 
-## The storage an app could write and not read (2026-12-30; a Q10's user, 0.1.0.83)
+## What a Z10's owner wrote on the evening of 2026-12-29 (0.1.0.83, issue 10)
 
-"Error or no permission listing files in this folder" in My Boy!, the paid edition and the free one, though its user had let it have the storage. Its log: "permissions: answered READ_EXTERNAL_STORAGE denied, WRITE_EXTERNAL_STORAGE
-granted". Its manifest asks to write the storage alone, and Android's package parser adds the permission to read to such a one; Megler did not. Now the player hands the framework such a manifest with both in it
-(`core/src/apk/mg_manifest_reads.h`): in the player, since a change of the framework has every app's code compiled anew. Of 275 APKs at hand 65 ask so. Under qemu-arm My Boy! Free shows the user's screen with 0.1.0.83's program and lists
-the storage's folders with this one, on the same framework. The rest of what Android adds (the media permissions, Bluetooth's, the notifications' for apps made for older Androids) comes with the next version's framework.
+- **It runs on a Z10 with 10.3.3.3216**: YouTube, Gmail, ZArchiver and the Google app.
+- **Google's sign-in** only turned its spinner in Play Store, and went through by Android's Settings ("Add account"). Asked: whether Google's page came at all.
+- **Chrome closes at once.** Theirs is 101, of 2022. Chrome 159 (32-bit, APKPure) goes through its first page under qemu-arm on this root, and through the whole small web site of the browsers' check: a script, a frame, a worker, a form.
+  OpenGL ES 3 is refused there as on a Z10. So it is something the emulator has not: the log is asked for. The owner of issue 9 says the same of Chrome on a Passport.
+- **Google Maps stands on its logo.** Under qemu it comes to its page of the first start, without an account. The log is asked for.
+- **Play Games asks for newer Google Play services.** Its edition for televisions is told by them, 26.41.31, "Play services is out of date; newer version required"; the one for phones wants an account first. No newer 32-bit edition of the
+  same kind (100300) was on APKPure's list.
+- **Gboard** is installed and cannot be chosen: Megler has the phone's own keyboard alone.
+
+## What a Q10's and a Passport's owners wrote in the night to 2026-12-30 (0.1.0.83)
+
+- **"Error or no permission listing files in this folder"** in My Boy! on a Q10, the paid edition and the free one, though its user had let it have the storage. Its log: "permissions: answered READ_EXTERNAL_STORAGE denied,
+  WRITE_EXTERNAL_STORAGE granted". Its manifest asks to write the storage alone. Android's package parser adds to what a manifest asks for what comes with it (reading with writing, for every app; Android 13's pictures, videos and music with
+  the storage, for a target below 33; Bluetooth's of Android 12 with BLUETOOTH, below 31; and more), and Megler did not: so it is on Windows 10 Mobile too. `megler.ImpliedPermissions` has Android 14's lists. (0.1.0.84 has the storage's part of it in the player, so that no app was compiled anew for it; that is gone here. Of 275 APKs at hand 65 ask to write the storage and not to read it.) Under qemu-arm the free
+  edition shows the user's screen on 0.1.0.84's root and lists the storage's folders on this one.
+- **YouTube's captions** are twice as large as usual on a Passport and cannot be made smaller (issue 8). Their size and style are Android's settings, which Megler answered without: `CaptioningManager` reads them now, every app of Megler's
+  shares them, and YouTube's "Caption size and style" opens the page of Android's Settings that sets them (`megler.Resolver`), not BlackBerry's accessibility settings, which know nothing of them. Under qemu-arm the page opens, and the size chosen there, half, is kept for every app. Not seen on a phone yet. Why so large: the
+  size measured, a line of 88 pixels over a film of 808, is what 5.33 % of the screen's 1440 gives (letters of 77, a line of 90), so it looks as if YouTube goes by the height of its player, which on a square screen is not the film's.
 
 ## Emulators: a console's memory shown at several addresses (2026-12-30; found in the same Q10's logs)
 
@@ -1744,6 +1879,18 @@ On a BlackBerry Leap PPSSPP 2.0.2 boots that program and runs it ("[Boot] Booted
 more (sp = 0 there), and leaves it to sigaltstack and SA_ONSTACK that a fault's handler has a stack. QNX's signals have no stack of their own (SA_ONSTACK: "not supported yet"), so the kernel has nowhere to put one and ends the process. What
 could do it is another process that attends to the faults of such a thread, as a debugger does (/proc/<pid>/as).
 
+## The place asked for every second (2026-12-30; found in the same Q10's logs)
+
+Two logs of Play Store on one phone with one version, 0.1.0.83, out of sight: in one the process takes 0.35 to 0.63 of the two processors, minute after minute, in the other 0.00 to 0.03. The first has "location: a fix every 1 s". Google
+Play services' network location, which they start in every app they run in, asks the passive provider: to be told of what is found for others. Megler counted that as a request for a place every second. So the satellites were on for as long as
+such an app was open, and with each place Google Play services asked for the account's activity controls and their trusted time anew: 968 failed operations and 73,000 lines of log in twelve minutes. The same request is in other
+users' logs of Telegram, Google Photos, Facebook Lite, Zalo and Play Store.
+
+Now a passive request has nothing found for it, as on Android; and an app out of sight with none of its services in the foreground has a place found every ten minutes at most, which is Android's "a few times each hour". In the framework (`megler.LocationService`), and in 0.1.0.84 in the core (`mg_java_location.c`), whose change has no app's code compiled anew.
+A place set by hand in Megler's settings was "found" anew at each look, four times a second; it is found as often as it is asked for.
+
+The data app's step `location-for-others`: a passive request alone hears nothing new in three seconds, beside a request for a place a second each of those; out of sight nothing; seen again, each. Not measured on a phone yet.
+
 ## toString() of another class: Android 9's own fault (2026-12-30; Play Store on the Leap)
 
 Play Store closed 98 seconds after its start, with no network: "access violation executing at pc 50057e40", in five threads. The crash dump, its compiled code and its image taken apart: `bytj.toString()` calls `future.toString()` with
@@ -1753,21 +1900,45 @@ toString() is empty in most classes, and an empty place's record is one for all 
 Now nothing is kept of java.lang.Object's methods (`object_calls_not_kept` in `core/src/artvm/mg_artvm.c`): a few instructions the player puts before `ClassLinker::AddMethodToConflictTable`, so that libart.so stays and no app is compiled anew.
 The data test app's step `later-objects`: 974 of 16000 calls were another class' without it, none with it.
 
-**What is left for the next version's ART:** a place that a method of another interface's has. `Map.toString()` falls on the place of `Map.containsValue()`, `Runnable.hashCode()` on `AutoCloseable.close()`'s, and there the interpreter and the
-compiled code run that method without looking. Of the 157 such calls in Play Store and the classes they can meet, 25764 pairs of a class and a method have an empty place, 964 one that several share, 3785 one with another's method
-(counted in its DEX files). Google's later Androids make ordinary calls of them in the compiler; so will tools/android9-art/patch-art.py, and that has every app compiled anew.
+**And a place that a method of another interface's has:** `Map.toString()` falls on the place of `Map.containsValue()`, `Runnable.hashCode()` on `AutoCloseable.close()`'s, and there the interpreter and the compiled code ran that method without looking.
+Of the 157 such calls in Play Store 55.1.15, which it updates itself to (53.7.23, which the package brings, has none), and the classes they can meet, 25764 pairs of a class and a method have an empty place, 964 one that several share, 3785 one with
+another's method (counted in its DEX files). ART itself is mended since (tools/android9-art/patch-art.py of megler-w10m's core: objectcall, objectfound, objectcalled): the compiler makes virtual calls of them, as later Androids' does, the interpreter does
+not take what is in the place, and nothing is kept of them. The step `later-objects` has a map's toString() too, which gave null in the interpreter. The player's few instructions of 0.1.0.84 are not in this version; every app is compiled anew.
 
-## The place asked for every second (2026-12-30; found in the same Q10's logs)
+## Files, again: what need not be asked of the phone's storage (2026-12-30; from the Leap's logs of 0.1.0.84)
 
-Two logs of Play Store on one phone with one version, 0.1.0.83, out of sight: in one the process takes 0.35 to 0.63 of the two processors, minute after minute, in the other 0.00 to 0.03. The first has "location: a fix every 1 s". Google
-Play services' network location, which they start in every app they run in, asks the passive provider: to be told of what is found for others. Megler counted that as a request for a place every second. So the satellites were on for as long as
-such an app was open, and with each place Google Play services asked for the account's activity controls and their trusted time anew: 968 failed operations and 73,000 lines of log in twelve minutes. The same request is in other
-users' logs of Telegram, Google Photos, Facebook Lite, Zalo and Play Store.
+The storage is one queue for all threads, and while an app starts it stands long. In TikTok Lite's first 45 s (behind the lock screen, its worst) 2,788 files were opened in 37 s of its threads' time, 408 removed or renamed in 15.5 s.
 
-Now a passive request has nothing found for it, as on Android; and an app out of sight with none of its services in the foreground has a place found every ten minutes at most, which is Android's "a few times each hour". In the core, `mg_java_location.c`, from the framework's own list of requests: a change of the framework has every app's code compiled anew. The next version's framework does it itself (`megler.LocationService`), and then this goes.
-A place set by hand in Megler's settings was "found" anew at each look, four times a second; it is found as often as it is asked for.
+- **Journals.** Each write into one of the app's databases made a journal and removed it: 156 of them were opened by then, in 5.4 s, and removed again. Android cuts it to nothing instead, and so does Megler now on BlackBerry 10; that of an own
+  database stays open (`core/src/sqlite/mg_sqlite.c`, "Journals that stay"). A transaction then asks for no file at all. What each way costs is to be measured with `probe/journalcost.c <folder>`; the flag `sqlite-journals-removed` puts it back.
+- **The app's own size.** Each app walks through all of its folders to say what it takes, 25 s after its start, or at once when it goes out of sight; and BlackBerry 10 says that too of an app that starts behind the lock screen. TikTok Lite's took
+  10 s in the middle of such a start, and 144 s beside its videos in another. Now it waits until the app has been out of sight for half a minute, its start is 90 s past and the last time was an hour ago (`core/src/run/mg_storage_use.c`, "When").
+- **The manifest** (0.13 to 0.28 s of the main thread in each start of Play Store and TikTok Lite) and the class loader are begun by threads of their own while the main thread is still at the driver's part (`AppRunner.ahead`).
 
-The data app's step `location-for-others`: a passive request alone hears nothing new in three seconds, beside a request for a place a second each of those; out of sight nothing; seen again, each. Not measured on a phone yet.
+- **The mappings' lock** (the same logs). Which mapping an address lies in was found by a walk along the list of them all, for each fault, mprotect, madvise, munmap and chunk of a write-back: 2.6 s of 35 with
+  the lock held in its start, 1.2 s of 20 while a video ran, up to 84 ms at a stretch. They are kept by their addresses too now (`core/src/bionic/mg_libc_mem.c`, "by their addresses"); the flag `check-regions` compares each answer with the list's.
+- **A thread of TikTok Lite's in libkeva** (Keva, its store of settings) takes 25 to 60 % of a core for minutes in some of its starts (two of eight logs of the Leap's; 5 to 10 % in the others), a quarter to a third of that in Megler's malloc. Read out
+  of libkeva.so (TikTok Lite 48.2.2, by its exported names): a store shared by several processes answers a question after a name it has not by going through all of its names (`Keva::CheckUpdateOffset`, `KevaCheckOffsetVisitor`), and for each of them makes a
+  C++ string, compares and gives it back. So it is on Android too, nothing for eight fast processors and minutes for a Leap's two; what is stored under a new name asks so as well. See "Keva" in the version after 0.1.0.86.
+
+To be looked at on the phone: `cold.sh`'s first frames with 0.1.0.84 and with this one; in the log the line "the files' calls", and what "start: Megler's own part" says of the manifest.
+
+## A Passport whose apps each closed some seconds after their start (2026-12-30; a user's logs of 0.1.0.84, more than fifty apps)
+
+- **The phone had no memory left.** Each app began with 360 to 420 of its 3072 MB free, was told that memory runs short (89 to 29 MB until the phone ends an app) and was ended by the phone 10 to 20 s after its start: Amazon, Crunchyroll,
+  ChatGPT, Discord, Excel, Firefox, Google Maps, Instagram, mail.com, Patreon, Reddit, Snapchat, Spotify, Teams, Temu, WhatsApp, Zoom. YouTube had begun with 942 MB free, and after it was closed there were 423. Crunchyroll took 200
+  more, Netflix began with 155, and the phone stood still. Started anew it had 1.6 GB free with every app.
+- **What kept it: a process that cannot end.** The phone's video service never answered YouTube's first OMX_GetHandle ("another decoder in hand, for 82 s now"), and Crunchyroll's neither. On QNX a thread that waits for a server's answer
+  waits for it through the end of its process, and the process stays with all it has. So an app gives its memory back itself before its end where a thread of its stands in the service (`app/bb10/omx.c`, player_omx_leave), and tells the
+  others by a note in misc/megler/omx (`stands-<process>`): while that process is there nobody asks the service, FFmpeg decodes. The note goes with the process or with the phone's restart. `tools/test-omx.c` has it but for the giving back
+  itself, which is QNX's: not on a phone yet.
+- **Why the service stands** is not known. On this Passport and on another's (issue 8) a decoder that had played for long says OMX_ErrorHardware (80001009) as it is asked to go to Idle, and its closing takes 24 to 38 s; short ones close at once.
+- **Chrome, Brave and Edge closed a tenth of a second after their start**: "the files to run Java are not in …/data/megler/android". Their first activity is declared in the split "chrome" alone. The player asked the core what kind of app it
+  has with the base APK only, was told that it is none of Java's, and gave it no Android root; nor was their code compiled ("ended with 4"). It is asked with the splits now (`apk_report_kept`). So it was with "Chrome closes at once" of
+  issues 9 and 10, by all their signs. In the emulator, which has no player, Chrome 159 always ran.
+- **Telegram 13.4 ended in its start**: "executing at pc 00000000 … called from libEGL.so.1+0x4788". Its native code calls OpenGL ES from the main thread, which has no context current. Android does nothing then; BlackBerry 10's libEGL looks
+  for what was meant and calls a null pointer (eglFaultHandler). The core lets the thread go on with 0 (`core/src/host/mg_gl_lost.h`).
+- Netflix ended once by a call to address 0x10 out of its compiled code: not understood. The two banks' apps end in libloader.so, which guards them. Excel: an InflateException in its command palette as the keyboard opens: to be looked at.
 
 ## Cold starts (2026-12-29, night): what they are made of
 
@@ -1790,6 +1961,58 @@ What a page costs (`probe/coldways.c`, as an app's user, the phone at rest): 0.2
 So there are 15,000 pages at a quarter of a millisecond, and fewer pages is what helps. To be tried on the phone, in this order, each by a flag that is there: the code file not brought in whole (files-ahead-image, no-files-ahead); the
 image compressed (art-image-lz4: 7.7 MB in place of 20.8, read by one and unpacked in some 0.1 s; Google Play services' 6.4 of 25). Then, not begun: the methods a start runs beside each other in the code file (dex2oat puts them so by the
 profile's word, which Megler's notes of what ran do not say of compiled methods), and the DEX files' tables and strings in a compressed file of Megler's own, 21 MB of Play Store's.
+
+### What is done about them (2026-12-29, evening; for the version after 0.1.0.84, not on a phone yet)
+
+What a start reads was taken apart by who asks for each page first (the flag `first-touch-<the end of a file's name>`, tools/first-touch.py). Seven things came of it, all of them in ART (tools/android9-art/patch-art.py of the W10M repository;
+the names in brackets are its edits') and in core/src/artvm/mg_artvm.c:
+
+1. **The images of classes had tables in them that nobody wants there** (`dexcachesusual`). dex2oat keeps what a DEX file's names stand for in whole tables, an entry for each method, field and type; a running app has 1024 of each. The
+   images were written with the whole ones: 7.4 of the 11.4 MB of Play Store's, 14.6 of the 26 of Google Play services', nearly all zeros, read at each start and held by each app for itself. And ART's fast way for a call of an interface's
+   method knows the usual size alone: it never found one of a higher number, and each such call went the long way round. This was so since 0.1.0.4x.
+2. **Google Play services' image has the classes an ordinary start uses** (`profiles/<id>.ran`), 8,600 in place of 21,600. The list before was of starts that did the work of a phone's boot too, which here is done once a day. With 1: 5.1 MB
+   in place of 25.1, in every app that has them in its process.
+3. **What a start runs lies together** (`firstcalls`, `ranfirst`, `ranused`, `randefined`). ART noted only what it interpreted. While an app's first starts are noted each compiled method now has a stub for its entry until its first call,
+   which counts it. A start is over four seconds after the app's first frame, and no sooner than twelve after it began (`startover`); what runs in the half minute after that lies behind it. What ran here is in a profile of its own beside the app's code (`....ran`; the APK's marks tens of thousands of methods as a start's), by which dex2oat lays these methods and the maps of their frames first in the code
+   file and takes the classes of the image; the stamp of the compile says where they lie (`what its starts ran lies at`), and that part of the file is brought into memory ahead, not all of it (the flag `files-ahead-all`: all, as before).
+   Class initializers that ran are compiled too (`ranclinit`).
+4. **What compiled code looks up is kept** (`resolvedkept`): each method, class and string of another place it comes to for the first time, once a start is over and again half a minute later, in `....resolved` beside the code, and put in place as
+   the image is opened the next time. Only what lies in an image is, and only where that image is the same (`imagesum`) at the same place. A start that takes the file gives it another name, and by living to keep it anew gives it its own
+   back: what three starts after each other did not live with, the fourth does without; one that ends in order gives it back too, and after an end on a fault it is all looked up anew. `art-no-kept-lookups`: none; `art-compare-kept-lookups`: what is kept is held against what this start looks up, and the log says what differs.
+5. **The exception types that catch blocks name** are looked up when an exception comes, by their names (`catchtypes`, `catchnames`), not all of them as each class is first used. And what the verifier finds as an app runs is kept with the
+   lookups, but never a refusal (`verdictkept`): Windows 10 Mobile's gain alone, for here an app's code is not verified as it runs (`art-verify`).
+6. **What ART itself looks up is kept as well** (`numberedtype` and the others): it asks for types, methods, fields and strings by their numbers as it resolves a call, makes a class or runs an initializer, and a running app's tables have
+   room for 1024 of each. The answers are in `....resolved` too, a table for each DEX file: 18,600 for Play Store, 8,100 for Google Play services, 4,000 for the framework.
+7. **A call of a superclass' method is bound at its first** (`superbound`). `super.m()` is compiled for the method it comes to, but names the superclass, and where that has the method only from above, ART 9 never found the word to fill: each such
+   call was looked up by name again, for ever. `megler.DecorView.draw` was one, so it was once for each frame of every app, and `SQLiteCursor.finalize` for each cursor. And a class' own static calls while it is initialized go straight to
+   their code (`staticatonce`): 1,579 of them in one class of Play Store's.
+
+What a cold start of Play Store reads up to its first frame, under qemu-arm on a PC, one run each, by the root of the published 0.1.0.84 and by this (`gms-no-boot`, `gms-scan-once`, `art-no-verify`: as on a phone that is signed in), in MB:
+
+| | 0.1.0.84 | now |
+|---|---|---|
+| all | 120.4 | 82.1 |
+| Google Play services' image of classes | 25.1 | 5.1 |
+| Play Store's own | 18.9 | 5.5 |
+| Play Store's code | 14.6 | 12.4 |
+| its APK, that is its DEX files | 14.5 | 11.4 |
+| the boot image's code | 5.0 | 5.9 |
+| Google Play services' APK | 4.1 | 4.7 |
+| the framework's DEX files | 9.7 | 8.9 |
+
+Some 5 MB of both are the PC's harness alone, which reads the names of all libraries in all splits. The two images are each app's own memory: 33 MB less of it in Play Store, 20 in any other app with Google's services in its process. What was looked up at an earlier start was held against what a start looks up:
+9,700 words and 25,000 answers by number in Play Store, and those of nine test apps; none differed. Calls that ART had to look up before the first frame: 3,248 before 6 and 7, 969 with them; types by name 3,138 and 1,500. How much sooner a phone's first frame comes is to be measured on one: such a page cost the Leap 0.2 to 0.8 ms (above).
+
+The framework's own code and the boot image's are laid the same way, by what five apps' starts ran of them (`profiles/framework.ran`), its class initializers among it compiled.
+
+How the profiles are made: run apps with `art-note-gms` (and `gms-no-boot gms-scan-once`, as on a phone that is signed in), or with `art-note-framework`; join `dalvik-cache/arm/gms.ran` or `framework.ran` of their data by
+`class-profile.py --ran <notes> tools/android9-art/profiles <the APK, or the framework's files>`. `art-note-after-<ms>` notes sooner than after 12 seconds, for a test app.
+
+## From pull request 6, by Alex Nguyen (vietsman), 2026-12-29 and 30
+
+What follows, to the end, is of Alex Nguyen's own builds of this port on two Classics (kb76 to kb82), as the pull request has it; the releases 0.1.0.84 and 0.1.0.85 it speaks of are the fork's, not this repository's.
+How each thing is here: a page's window as in "A web page in a window of its own" above; Alt, Shift and their sign as in "Alt, Shift touched twice, and what shows them"; the sign's pictures are the player's own
+drawings and none of the phone's; Build.RADIO is "unknown" for now. WebView 140 is not in the package yet: its memory is to be held against 128's first.
 
 ## WebView presenter windows at the view's whole box, z-ordered by the views' draw order (2026-12-29, on a Classic)
 
@@ -2065,3 +2288,22 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   swipes up on a Classic; then `msg::launchApp` in the same ssh command (the screen relocks after ~20 s). Source:
   `~/Documents/Browser10/engine/tools/bb10-swipe.c`, binaries `engine/build/bb10-swipe` and
   `engine/tools/bb10-display-on`; both copied to 976e's and c1a2's `/var/rootdata`.
+
+## 0.1.0.89 — upstream 0.1.0.86–0.1.0.88 merged into the fork (2026-12-30)
+
+- Upstream main (29cdb94e9..622645722: e7cc8d113, d3e4ff607 0.1.0.86, a3907608a 0.1.0.87, 622645722 0.1.0.88) was merged into fork
+  main; build number is now 89. 18 conflicts: most resolved by taking upstream's version (app/bb10/capsule.c, gpu.c, input.c,
+  keyboard.c, keytext.h, phone.c, player.h, core/framework-overlay/android/os/Build.java and megler/WebViewFlags.java,
+  core/include/megler.h, core/src/bionic/mg_libc_io.c and mg_libc_mem.c, core/src/drivers/mg_java_webview.c, tools/test-keyboard.c,
+  core/tests/app/wvbench). Kept the fork's: player.c belt Back logic, the vietsman update address in LibraryMore.cpp, the
+  vietsman strings, and the fork sections of this file.
+- Upstream now supersedes the fork's capsule work: the player draws its own 72x72 sign (player_capsule_wanted /
+  player_capsule_picture, raster.c) in the GPU window frame, so the fork's capsule_png.h, tools/capsule-png.py and
+  player_capsule_apply() were removed.
+- Other new upstream work: Alt/Shift keys (keys.c, keytext.h), telex.h, phonelinks.h, zipout.c, ended.h, notes.js, GL views in
+  their own Screen windows and WebView windows (mg_java_gl.c, webview_window API), bionic file ids (mg_fd_file_id), ART core
+  0.1.0.1046, and the WebView 136/140 command line classes. The radio version fix is upstream's own now (phone.c strips the
+  modem firmware to the first space).
+- Built from the merged tree: framework dex 8,500,476 bytes (+ classes2 5,046,388; finals 0/0, supertypes 0 of 2910, integrity 0,
+  test-tools 0), player 39,682,416 bytes (540 files, 0 compile failures, LINK_OK), library 4,153,116 bytes, phonewatch 876,948.
+- Not yet done: a 0.1.0.89 BAR/root (needs the merged framework dex and WebView 140), and rebasing library-ui onto the merge.

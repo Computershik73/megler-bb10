@@ -48,13 +48,52 @@ void player_video_read(player_vframe *f, megler_codec_picture *out) { (void)f; (
 bool player_gfx_text_masks(const uint16_t *text, int count, float x, float y, const megler_gfx_paint *paint, void *tf, const float *m, player_glyph_fn fn, player_picture_fn pictures, void *user)
 { (void)text; (void)count; (void)x; (void)y; (void)paint; (void)tf; (void)m; (void)fn; (void)pictures; (void)user; return false; }
 
-int screen_create_window_type(screen_window_t *w, screen_context_t c, int type) { (void)c; (void)type; *w = (void *)1; return 0; }
+/* A window of Screen's: what was last said of it, two numbers of each property. */
+typedef struct my_window { bool there; int said[64][2]; } my_window;
+static my_window g_wins[256];
+int screen_create_window_type(screen_window_t *w, screen_context_t c, int type)
+{
+    static int next;
+    my_window *m = &g_wins[next++ % 256];
+    (void)c;
+    (void)type;
+    memset(m, 0, sizeof(*m));
+    m->there = true;
+    *w = m;
+    return 0;
+}
+int screen_flush_context(screen_context_t c, int flags) { (void)c; (void)flags; return 0; }
+int t_window_there(void *w) { return ((my_window *)w)->there; }
+/* What a window was told: 0 whether it is seen, 1 where, 2 its size, 3 its height among the others, 4 whether it is seen through, 5 its buffers' size, 6 their format (0: 565, 1: with alpha, 2: without). */
+int t_window(void *w, int what, int which)
+{
+    static const int names[] = { SCREEN_PROPERTY_VISIBLE, SCREEN_PROPERTY_POSITION, SCREEN_PROPERTY_SIZE, SCREEN_PROPERTY_ZORDER, SCREEN_PROPERTY_TRANSPARENCY, SCREEN_PROPERTY_BUFFER_SIZE,
+                                 SCREEN_PROPERTY_FORMAT };
+    const int v = ((my_window *)w)->said[names[what]][which];
+    if (what == 4) return v == SCREEN_TRANSPARENCY_SOURCE_OVER;
+    if (what == 6) return v == SCREEN_FORMAT_RGB565 ? 0 : v == SCREEN_FORMAT_RGBA8888 ? 1 : 2;
+    return v;
+}
 int screen_create_window_buffers(screen_window_t w, int n) { (void)w; (void)n; return 0; }
 int screen_destroy_window_buffers(screen_window_t w) { (void)w; return 0; }
+int screen_destroy_window(screen_window_t w) { ((my_window *)w)->there = false; return 0; }
+bool player_capsule_picture(int state, uint32_t *px) { (void)state; (void)px; return false; }
+int player_capsule_wanted(void) { return 0; }
+static int g_redraws;
+void megler_redraw(void) { g_redraws++; }
+int t_redraws(void) { return g_redraws; }
 int screen_join_window_group(screen_window_t w, const char *name) { (void)w; (void)name; return 0; }
-int screen_set_window_property_iv(screen_window_t w, int name, const int *value) { (void)w; (void)name; (void)value; return 0; }
+int screen_set_window_property_iv(screen_window_t w, int name, const int *value)
+{
+    const bool two = name == SCREEN_PROPERTY_POSITION || name == SCREEN_PROPERTY_SIZE || name == SCREEN_PROPERTY_BUFFER_SIZE || name == SCREEN_PROPERTY_SOURCE_SIZE;
+    ((my_window *)w)->said[name][0] = value[0];
+    if (two) ((my_window *)w)->said[name][1] = value[1];
+    return 0;
+}
 static int g_w, g_h;
-bool player_window_shape(screen_window_t win, const int size[2]) { (void)win; g_w = size[0]; g_h = size[1]; return true; }
+static void *g_views;
+void *t_views_window(void) { return g_views; }
+bool player_window_shape(screen_window_t win, const int size[2]) { g_views = win; g_w = g_player.surface_w = size[0]; g_h = g_player.surface_h = size[1]; return true; }
 
 /* EGL with no window to draw into: a surface in memory for it. */
 static EGLDisplay my_display(EGLNativeDisplayType d)
@@ -131,6 +170,59 @@ void t_give(void)
     g_out_of_sight = false;
 }
 int t_discard(void *p, size_t n, int how) { (void)how; memset(p, 0, n); return 0; }
+/* The page meant from here on, one of several. */
+static int g_page = 0x40000007;
+void t_page_use(int n) { g_page = 0x40000007 + n; }
+/* A page in a window of its own (gpu.c, gpage): it has a frame of w x h in it; and drawn in the views, where the window is to be seen. False: it has no such window just now. */
+int t_page_drawn(int w, int h)
+{
+    if (!H[1].webview_window || !H[1].webview_window(NULL, g_page, w, h)) return 0;
+    H[1].webview_window_shown(NULL, g_page);
+    return 1;
+}
+/* Its frame in a texture instead: 16 x 16 of one colour (R, G, B, A). */
+int t_page_texture(const void *px)
+{
+    void (*gen)(int, unsigned *) = (void (*)(int, unsigned *))player_egl_resolve("glGenTextures");
+    void (*bind)(unsigned, unsigned) = (void (*)(unsigned, unsigned))player_egl_resolve("glBindTexture");
+    void (*unit)(unsigned) = (void (*)(unsigned))player_egl_resolve("glActiveTexture");
+    void (*get)(unsigned, int *) = (void (*)(unsigned, int *))player_egl_resolve("glGetIntegerv");
+    void (*param)(unsigned, unsigned, int) = (void (*)(unsigned, unsigned, int))player_egl_resolve("glTexParameteri");
+    void (*image)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *) =
+        (void (*)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *))player_egl_resolve("glTexImage2D");
+    unsigned tex = 0;
+    int active = 0, was = 0;
+    get(0x84E0, &active);
+    unit(0x84C0);
+    get(0x8069, &was);
+    gen(1, &tex);
+    bind(0x0DE1, tex);
+    param(0x0DE1, 0x2801, 0x2600), param(0x0DE1, 0x2800, 0x2600), param(0x0DE1, 0x2802, 0x812F), param(0x0DE1, 0x2803, 0x812F);
+    image(0x0DE1, 0, 0x1908, 16, 16, 0, 0x1908, 0x1401, px);
+    bind(0x0DE1, (unsigned)was);
+    unit((unsigned)active);
+    return H[1].texture_frame(NULL, g_page, (void *)(size_t)tex, 16, 16);
+}
+void t_page(void *c, float l, float t, float r, float b, int alpha) { H[1].draw_texture(NULL, c, g_page, l, t, r, b, alpha); }
+int t_show(void *c, int x, int y, int w, int h) { return H[1].present(NULL, c, x, y, w, h); }
+/* OpenGL views (gpu.c, w_gl_window and the rest). */
+void *t_gl_window(int layer, int w, int h, int red, int alpha) { return H[1].gl_window ? H[1].gl_window(NULL, layer, w, h, red, alpha) : NULL; }
+void t_gl_shown(int layer, void *win) { H[1].gl_window_shown(NULL, layer, win); }
+void t_gl_gone(void *win) { H[1].gl_window_gone(NULL, win); }
+void t_gl_place(int layer, int x, int y, int w, int h, int flags) { H[1].gl_place(NULL, layer, x, y, w, h, flags); }
+/* The views' window as it was last shown, rows from the bottom. */
+void t_shown(void *px, int w, int h)
+{
+    void (*bind)(unsigned, unsigned) = (void (*)(unsigned, unsigned))player_egl_resolve("glBindFramebuffer");
+    void (*get)(unsigned, int *) = (void (*)(unsigned, int *))player_egl_resolve("glGetIntegerv");
+    void (*read)(int, int, int, int, unsigned, unsigned, void *) = (void (*)(int, int, int, int, unsigned, unsigned, void *))player_egl_resolve("glReadPixels");
+    int was = 0;
+    get(0x8CA6, &was);
+    bind(0x8D40, 0);
+    read(0, 0, w, h, 0x1908, 0x1401, px);
+    bind(0x8D40, (unsigned)was);
+}
+void t_page_gone(void) { H[1].webview_window_gone(NULL, g_page); }
 void t_end(int gpu, void *c) { H[gpu].flush(NULL, c); H[gpu].canvas_free(NULL, c); }
 void t_save(int g, void *c) { H[g].save(NULL, c); }
 void t_layer(int g, void *c, int alpha, int blend) { H[g].save_layer(NULL, c, NULL, alpha, blend); }

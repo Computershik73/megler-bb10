@@ -240,7 +240,7 @@ case $op in
     "$P" --tool uninstall megler.$pkg
     rm -f $LIB/$pkg.home $LIB/$pkg.background
     # (Its code compiled ahead of time: src/Compile.cpp.)
-    rm -rf $M/aot/$pkg $M/aot/$pkg.wanted $M/aot/$pkg.framework
+    rm -rf $M/aot/$pkg $M/aot/$pkg.wanted $M/aot/$pkg.framework $M/aot/$pkg.light $M/aot/$pkg.failed
     apps_list
     echo "done: uninstall $pkg"
     ;;
@@ -262,8 +262,9 @@ case $op in
       echo "step: uninstall $pkg"
       "$P" --tool uninstall megler.$pkg
     fi
-    rm -rf $APKS/$pkg.apk $APKS/$pkg.apk.splits $LIB/$pkg.json $LIB/$pkg.png $LIB/$pkg.home $LIB/$pkg.form $LIB/$pkg.background $APPS/$pkg.png \
-      $M/aot/$pkg $M/aot/$pkg.wanted $M/aot/$pkg.framework $STORAGE/put-data/$pkg $M/shared-files/$pkg
+    # (*.arsc: its resource table without the languages nobody asked for, kept beside it by core/src/drivers/mg_java.c.)
+    rm -rf $APKS/$pkg.apk $APKS/$pkg.apk.splits $APKS/$pkg.apk.*.arsc $LIB/$pkg.json $LIB/$pkg.png $LIB/$pkg.home $LIB/$pkg.form $LIB/$pkg.background $APPS/$pkg.png \
+      $M/aot/$pkg $M/aot/$pkg.wanted $M/aot/$pkg.framework $M/aot/$pkg.light $M/aot/$pkg.failed $STORAGE/put-data/$pkg $M/shared-files/$pkg
     apps_list
     echo "done: remove $pkg"
     ;;
@@ -419,9 +420,14 @@ case $op in
     ;;
   save-logs)
     # Every log of Megler's into one archive in Downloads, for a report.
-    out=/accounts/1000/shared/downloads/megler-logs-$(date +%Y%m%d-%H%M%S).tar
-    (cd $M && tar -cf $out logs library settings.ini 2>/dev/null)
-    [ -f $out ] || fail "logs not saved"
+    # (A ZIP: GitHub takes no .tar with an issue. It is in Downloads once it is whole: one that was still being written was sent, cut off after its first eight files.)
+    out=/accounts/1000/shared/downloads/megler-logs-$(date +%Y%m%d-%H%M%S)
+    rm -f $M/.megler-logs.part
+    if "$P" --tool pack $M/.megler-logs.part $M logs library settings.ini 2>/dev/null; then out=$out.zip; else
+      out=$out.tar
+      (cd $M && tar -cf .megler-logs.part logs library settings.ini 2>/dev/null)
+    fi
+    mv $M/.megler-logs.part $out || fail "logs not saved"
     echo "saved: $out"
     echo "done: save-logs -"
     ;;

@@ -27,15 +27,25 @@
 #include "omx.h"
 #include "video.h"
 
+#include <dirent.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__QNXNTO__)
+#include <devctl.h>
+#include <sys/neutrino.h>
+#include <sys/procfs.h>
+#endif
 
 #if defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -79,11 +89,11 @@ bool player_omx_available(void)
     return g_core;
 }
 
-static bool service_stands(void);
+static bool service_stands(void), stands_elsewhere(void);
 
 OMX_ERRORTYPE player_omx_component(OMX_HANDLETYPE *h, const char *name, void *app, OMX_CALLBACKTYPE *cb)
 {
-    return player_omx_available() && !service_stands() ? p_get(h, (OMX_STRING)(uintptr_t)name, app, cb) : OMX_ErrorInsufficientResources;
+    return player_omx_available() && !service_stands() && !stands_elsewhere() ? p_get(h, (OMX_STRING)(uintptr_t)name, app, cb) : OMX_ErrorInsufficientResources;
 }
 void player_omx_component_free(OMX_HANDLETYPE h) { p_free(h); }
 
@@ -874,6 +884,76 @@ static volatile long g_stood_until;            /* now_s, until when nothing is a
 
 static bool service_stands(void) { return now_s() < g_stood_until || (g_asking > 0 && now_s() - g_asking_since >= STANDS_S); }
 
+/*
+ * An app that cannot end. A thread that waits for the answer of a server of QNX's waits for it through the end of its process, and the process stays for as long, with all it has. On a Passport the service
+ * did not answer YouTube's first video at all, nor anybody after it until the phone was started anew (its logs of 0.1.0.84): YouTube was closed and 519 MB of the phone's memory were gone, Crunchyroll
+ * took 200 more the same way, and what was left was too little for any app. Reddit, Instagram, Spotify, Snapchat, Firefox and others were each ended by the phone some ten seconds after their start.
+ *
+ * So the app gives its memory back itself before it ends (player_omx_leave), and it says so to the others, in the folder they share: a note of the process's number, with the time since the phone's start
+ * and the time of day. For as long as that process is there the service does not answer, and nobody asks it: FFmpeg decodes. Where the process is gone, or the phone was started again, the note goes.
+ */
+#ifndef STANDS_FOLDER
+#define STANDS_FOLDER "/accounts/1000/shared/misc/megler/omx"
+#endif
+#define STANDS_NOTED_S 15                      /* it may still come: one was closed after 38 s */
+
+/* (Under g_ask.lock: it is taken back as the last such thread is done.) */
+static void stands_note(bool on)
+{
+    static volatile bool noted;
+    char path[200];
+    FILE *f;
+    if (noted == on) return;
+    noted = on;
+    snprintf(path, sizeof(path), "%s/stands-%d", STANDS_FOLDER, (int)getpid());
+    if (!on) {
+        unlink(path);
+        return;
+    }
+    mkdir(STANDS_FOLDER, 0777);
+    chmod(STANDS_FOLDER, 0777);
+    f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "%ld %lld\n", now_s(), (long long)time(NULL));
+    fclose(f);
+    player_log("omx: the phone's video service has not answered for %ld s: the other apps are told not to ask it", g_asking > 0 ? now_s() - g_asking_since : 0L);
+}
+
+/* Whether another app's process stands in the service. (Looked at again after ten seconds at the soonest.) */
+static bool stands_elsewhere(void)
+{
+    static volatile long looked = -1000;
+    static volatile bool is;
+    const long now = now_s();
+    struct dirent *e;
+    bool any = false;
+    DIR *d;
+    if (now - looked < 10) return is;
+    looked = now;
+    d = opendir(STANDS_FOLDER);
+    while (d && (e = readdir(d)) != NULL) {
+        char path[400];
+        long long day = 0;
+        long up = 0;
+        int pid = 0, n = 0;
+        FILE *f;
+        if (sscanf(e->d_name, "stands-%d", &pid) != 1 || pid <= 0 || pid == (int)getpid()) continue;
+        snprintf(path, sizeof(path), "%s/%s", STANDS_FOLDER, e->d_name);
+        f = fopen(path, "r");
+        if (f) {
+            n = fscanf(f, "%ld %lld", &up, &day);
+            fclose(f);
+        }
+        /* (The phone was started again where its clock says less than it did, or where more or less time has passed by it than by the day's.) */
+        if (n != 2 || now < up || llabs((long long)time(NULL) - day - (now - up)) > 300 || (kill(pid, 0) != 0 && errno == ESRCH)) unlink(path);
+        else any = true;
+    }
+    if (d) closedir(d);
+    if (any && !is) player_log("omx: the phone's video service does not answer another app, which cannot end for it: it is not asked, FFmpeg decodes");
+    is = any;
+    return any;
+}
+
 static void asked_free(asked *a)
 {
     free((void *)(uintptr_t)a->fmt.config);
@@ -893,7 +973,7 @@ static bool asked_over(asked *a, omx_decoder *d)
 {
     a->d = d;
     a->over = true;
-    g_asking--;
+    if (--g_asking <= 0) stands_note(false);
     pthread_cond_broadcast(&g_ask.cond);
     return a->left;
 }
@@ -957,6 +1037,7 @@ void *player_omx_ask(const megler_codec_format *fmt, bool first)
         if (first) player_log("omx: the phone's H.264 decoder failed %d times in a row, and is not asked for %ld s: FFmpeg decodes", g_bad ? g_bad : 1, g_bad_until - now_s());
         return NULL;
     }
+    if (g_asking <= 0 && stands_elsewhere()) return NULL;
     if (g_asking > 0) {
         bool idle = false;
         if (first && !service_stands()) {
@@ -966,6 +1047,9 @@ void *player_omx_ask(const megler_codec_format *fmt, bool first)
         }
         if (!idle) {
             if (first) player_log("omx: the phone's video service has another decoder in hand, for %ld s now: FFmpeg decodes", now_s() - g_asking_since);
+            pthread_mutex_lock(&g_ask.lock);
+            if (g_asking > 0 && now_s() - g_asking_since >= STANDS_NOTED_S) stands_note(true);
+            pthread_mutex_unlock(&g_ask.lock);
             return NULL;
         }
     }
@@ -1021,7 +1105,7 @@ void player_omx_unask(void *ask)
 bool player_omx_well(void)
 {
     const long now = now_s();
-    return now >= g_bad_until && now >= g_refused_until && now >= g_stood_until && !g_ending && !g_unread && g_asking <= 0 && player_omx_available();
+    return now >= g_bad_until && now >= g_refused_until && now >= g_stood_until && !g_ending && !g_unread && g_asking <= 0 && player_omx_available() && !stands_elsewhere();
 }
 
 /*
@@ -1068,6 +1152,9 @@ void player_omx_end(void)
     int i;
     /* (One that is being closed is no more among them, and is the phone's to have back too.) */
     for (i = 0; i < 20 && g_asking > 0 && !service_stands(); i++) usleep(50000);
+    pthread_mutex_lock(&g_ask.lock);
+    if (g_asking > 0) stands_note(true);       /* (this process is not gone until it is answered: player_omx_leave) */
+    pthread_mutex_unlock(&g_ask.lock);
     if ((!g_all && !player_omxenc_any()) || __sync_lock_test_and_set(&g_ending, true)) return;
     sem_init(&over, 0, 0);
     if (pthread_create(&thread, NULL, end_main, &over) != 0) return;
@@ -1077,6 +1164,36 @@ void player_omx_end(void)
     t.tv_nsec %= 1000000000l;
     if (sem_timedwait(&over, &t) == 0) player_log("omx: the phone's decoders given back, the app ending");
     else player_log("omx: the phone's decoders not given back in a second and a half: the app ends all the same");
+}
+
+/*
+ * The very last thing the process does, before its _exit: where a thread of ours stands in the service, and the process so cannot end, its memory goes back to the phone first. Every other thread is held
+ * where it is, none goes on from here. What is left is the code of the player and its libraries, the threads' stacks and what the phone's drivers mapped by its place in the machine. The files of shared
+ * memory are closed, for such memory is there as long as one is open; those of other servers are not: to close one is to ask its server, who may be the one that does not answer.
+ */
+bool player_omx_stands(void) { return g_asking > 0; }
+
+void player_omx_leave(void)
+{
+#if defined(__QNXNTO__)
+    static procfs_mapinfo maps[6000];          /* (not of the heap, which goes too) */
+    const int room = (int)(sizeof(maps) / sizeof(maps[0]));
+    int fd, i, n = 0;
+    if (g_asking <= 0) return;
+    player_log("omx: a thread of the app stands in the phone's video service: the app's memory is given back before its end");
+    player_log_flush();
+    fd = open("/proc/self/as", O_RDONLY);
+    if (fd < 0 || ThreadCtl(_NTO_TCTL_THREADS_HOLD, 0) == -1) return;
+    if (devctl(fd, DCMD_PROC_MAPINFO, maps, sizeof(maps), &n) != EOK) return;
+    for (i = 3; i < 4096; i++) {
+        struct _server_info of;
+        if (i != fd && ConnectServerInfo(0, i, &of) == i && of.pid == SYSMGR_PID) close(i);
+    }
+    for (i = 0; i < n && i < room; i++) {
+        if ((maps[i].flags & (MAP_ELF | MAP_STACK | MAP_PHYS)) || (uint64_t)(uintptr_t)&fd - maps[i].vaddr < maps[i].size) continue;
+        munmap((void *)(uintptr_t)maps[i].vaddr, (size_t)maps[i].size);
+    }
+#endif
 }
 
 static void close_decoder(omx_decoder *d)

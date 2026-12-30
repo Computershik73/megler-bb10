@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A WebView and nothing else (tools/build-test-app.sh): one android.webkit.WebView filling the window, loading a page
-     from the network, for measuring the WebView's drawing without an app's own views around it. -->
+<!-- A WebView and nothing else (tools/build-test-app.sh): one android.webkit.WebView filling the window, for
+     measuring the WebView's drawing without an app's own views around it. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="megler.test.wvbench" android:versionCode="1" android:versionName="1.0">
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="28" />
     <uses-permission android:name="android.permission.INTERNET" />

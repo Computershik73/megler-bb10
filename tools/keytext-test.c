@@ -143,6 +143,28 @@ static void cases(void)
     IS(kx_alt('0') == '0' && kx_alt('$') == '$' && kx_alt('W') == '1' && kx_alt(' ') == 0 && kx_alt('1') == 0);
 }
 
+/* Alt: what its keys have beside their letters, and what it is remembered for. */
+static void alt(void)
+{
+    static const char keys[] = "qwertyuiopasdfghjklzxcvbnm", have[] = "#123()_-+@*456/:;'\"789?!,.";
+    size_t i;
+    for (i = 0; keys[i]; i++) IS(kx_alt((unsigned char)keys[i]) == (unsigned char)have[i] && kx_alt((unsigned char)keys[i] - 32u) == (unsigned char)have[i]);
+    IS(!have[i] && !kx_alt(' ') && !kx_alt('1') && !kx_alt('$') && !kx_alt(0xE9) && !kx_alt(0) && !kx_alt(0xF0E9));
+#define ALT(down) (T += 50, keytext_alt(&K, down, false, T))
+    /* Touched once, twice, three times; told of again while it is held. */
+    fresh(true); ALT(true); IS(K.alt == KX_ONCE); keytext_alt(&K, true, true, T); ALT(false); IS(K.alt == KX_ONCE); keytext_alt_done(&K); IS(K.alt == KX_SMALL);
+    fresh(true); ALT(true); ALT(false); ALT(true); ALT(false); IS(K.alt == KX_ALL); keytext_alt_done(&K); IS(K.alt == KX_ALL); ALT(true); ALT(false); IS(K.alt == KX_SMALL);
+    /* Held for what was typed: nothing is left of it. */
+    fresh(true); ALT(true); keytext_alt_done(&K); keytext_alt_done(&K); ALT(false); IS(K.alt == KX_SMALL);
+    fresh(true); ALT(true); ALT(false); ALT(true); keytext_alt_done(&K); ALT(false); IS(K.alt == KX_SMALL);
+    /* Another field; and one that Alt was touched for just before. */
+    fresh(true); ALT(true); ALT(false); T += 5000; keytext_field(&K, T); IS(K.alt == KX_SMALL);
+    fresh(true); ALT(true); ALT(false); T += 500; keytext_field(&K, T); IS(K.alt == KX_ONCE);
+    /* No phone's own keys: nothing. */
+    fresh(false); ALT(true); ALT(false); IS(K.alt == KX_SMALL);
+#undef ALT
+}
+
 static void held(void)
 {
     bool in;
@@ -239,6 +261,7 @@ static void at_random(void)
 int main(void)
 {
     cases();
+    alt();
     held();
     alphabets();
     at_random();

@@ -28,6 +28,7 @@
  * <data>/flags/tap holds "x y" lines, each a tap made and the file removed ("swipe ...", "back" and "stacks" lines too).
  */
 #include "player.h"
+#include "ended.h"
 #include "host/mg_heap_qnx.h"
 #include "host/mg_host.h"
 
@@ -295,6 +296,21 @@ static void start_again(void)
     player_log_flush();
 }
 
+/* What the app's next run is to know of this one's end (ended.h): not of a run out of sight for another app's request, which has no page, nor of one that compiles. */
+static bool g_ended_noted;
+
+static long up_s(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec;
+}
+
+static void ended_is(int what)
+{
+    if (g_ended_noted) ended_note(g_player.data_dir, what, up_s(), (long long)time(NULL));
+}
+
 static void MEGLER_CB on_exit_app(void *user, int status, const char *reason)
 {
     (void)user;
@@ -303,8 +319,10 @@ static void MEGLER_CB on_exit_app(void *user, int status, const char *reason)
     if (!pthread_equal(pthread_self(), g_main_loop)) player_installs_settle();
     player_omx_end();
     player_log_flush();
+    ended_is(ENDED_NO_NOTE);
     if (!g_background) start_again();
     mg_files_settle();
+    player_omx_leave();
     _exit(status < 0 ? 1 : status & 0xff);
 }
 
@@ -375,6 +393,7 @@ static void *term_main(void *arg)
     player_omx_end();
     player_log_flush();
     mg_files_settle();
+    player_omx_leave();
     _exit(128 + SIGTERM);
 }
 
@@ -408,14 +427,54 @@ static void mkdirs(const char *path)
  * The APK's report (megler_apk_report), kept in the data folder for as long as the APK is the same file (its size and its
  * time): the report reads every DEX file of the APK -- AIDA64's 18 MB took 0.55 to 1.1 s on the Leap at every start --
  * and the player wants only what kind of app it is. A malloc'd string, or NULL.
+ *
+ * At an app's first start it is the library's, which made it as it took the app in (megler-lib.sh, library/<package>.json beside the APK's folder): Reddit's code was read for 0.7 s, YouTube's for 1.5,
+ * Play Store's for 1.5 to 4, before anything of them ran.
  */
-static char *apk_report_kept(const char *apk)
+static char *report_of_library(const char *apk, const struct stat *st)
 {
-    char path[1100], head[1300], *report = NULL;
-    struct stat st;
+    static const char folder[] = "/apks/";
+    const char *slash = strrchr(apk, '/');
+    const size_t n = strlen(apk);
+    char path[1100], *text = NULL;
+    struct stat own;
+    FILE *f;
+    if (!slash || n < 5 || strcmp(apk + n - 4, ".apk") || slash + 1 - apk < (int)sizeof(folder) - 1 || strncmp(slash + 1 - (sizeof(folder) - 1), folder, sizeof(folder) - 1)) return NULL;
+    snprintf(path, sizeof(path), "%.*s/library/%.*s.json", (int)(slash + 1 - (sizeof(folder) - 1) - apk), apk, (int)(n - 4 - (size_t)(slash + 1 - apk)), slash + 1);
+    /* (No older than the APK: another version's.) */
+    if (stat(path, &own) != 0 || own.st_size < 20 || own.st_size > 256 * 1024 || own.st_mtime < st->st_mtime) return NULL;
+    f = fopen(path, "rb");
+    if (!f) return NULL;
+    text = (char *)malloc((size_t)own.st_size + 1);
+    if (text) {
+        size_t got = fread(text, 1, (size_t)own.st_size, f);
+        while (got && (text[got - 1] == '\n' || text[got - 1] == '\r')) got--;
+        text[got] = 0;
+        if (strncmp(text, "{\"ok\":true,", 11) || text[got - 1] != '}') {
+            free(text);
+            text = NULL;
+        }
+    }
+    fclose(f);
+    if (text) player_log("%s: the library's report (%u bytes)", apk, (unsigned)strlen(text));
+    return text;
+}
+
+/*
+ * And that of the app with its splits: an app's first activity may be declared in one of them alone, as Chrome's, Brave's and Edge's are in the split "chrome". By the base alone those were no Java apps,
+ * were given no Android root, and closed a tenth of a second after their start (a Passport's logs of 0.1.0.84; "Chrome closes at once" of issues 9 and 10). A report kept from before, of the base alone, is
+ * right where it says Java.
+ */
+static char *apk_report_kept(const char *apk, const char *splits)
+{
+    char path[1100], head[1400], alone[1300], *report = NULL;
+    struct stat st, more;
     FILE *f;
     if (stat(apk, &st) != 0) return NULL;
-    snprintf(head, sizeof(head), "%lld %lld %s\n", (long long)st.st_size, (long long)st.st_mtime, apk);
+    if (!splits || !splits[0] || stat(splits, &more) != 0 || !S_ISDIR(more.st_mode)) splits = NULL;
+    snprintf(alone, sizeof(alone), "%lld %lld %s\n", (long long)st.st_size, (long long)st.st_mtime, apk);
+    snprintf(head, sizeof(head), "%s", alone);
+    if (splits) snprintf(head, sizeof(head), "%lld %lld %lld %s\n", (long long)st.st_size, (long long)st.st_mtime, (long long)more.st_mtime, apk);
     snprintf(path, sizeof(path), "%s/apk-report.json", g_player.data_dir);
     f = fopen(path, "rb");
     if (f) {
@@ -423,15 +482,18 @@ static char *apk_report_kept(const char *apk)
         size_t n = fread(kept, 1, sizeof(kept) - 1, f);
         fclose(f);
         kept[n] = 0;
-        if (!strncmp(kept, head, strlen(head))) {
-            report = strdup(kept + strlen(head));
+        if (!strncmp(kept, head, strlen(head))) report = strdup(kept + strlen(head));
+        else if (splits && !strncmp(kept, alone, strlen(alone)) && strstr(kept, "\"engine\":\"java\"")) report = strdup(kept + strlen(alone));
+        if (report) {
             player_log("%s: the report kept from before (%u bytes)", apk, (unsigned)strlen(report));
             return report;
         }
     }
-    player_log("start: reading the APK");
-    {
-        char *made = megler_apk_report(apk);
+    report = report_of_library(apk, &st);
+    if (!report) {
+        char *made;
+        player_log("start: reading the APK");
+        made = splits ? megler_apk_report_splits(apk, splits) : megler_apk_report(apk);
         if (!made) return NULL;
         player_log("%s: %s", apk, made);
         report = strdup(made);
@@ -694,8 +756,8 @@ static void log_from_start(const char *apk)
         if (!fgets(version, sizeof(version), f)) version[0] = 0;
         fclose(f);
     }
-    player_log("Megler %s, %s: %d MB of the phone's memory free at the start, the APK %d MB", version[0] ? version : "?", package, stat("/proc", &proc) == 0 ? (int)(proc.st_size >> 20) : -1,
-               stat(apk, &app) == 0 ? (int)(app.st_size >> 20) : -1);
+    player_log("Megler %s, %s: %d MB of the phone's memory free at the start (it has %d MB), the APK %d MB", version[0] ? version : "?", package, stat("/proc", &proc) == 0 ? (int)(proc.st_size >> 20) : -1,
+               (int)(mg_mem_physical() >> 20), stat(apk, &app) == 0 ? (int)(app.st_size >> 20) : -1);
     log_write();
 }
 
@@ -956,7 +1018,7 @@ static void in_front(bool now) { player_in_front(g_front_name, now); }
 
 static void win_shown(void)
 {
-    static int said = -1, shown = -1;
+    static int said = -1, shown = -1, noted;
     if (g_background) return;
     /* (MEGLER_SHOWN in the environment, which only a run over SSH has: the app goes on with the screen locked, to be measured with nobody at the phone.) */
     if (shown < 0) shown = getenv("MEGLER_SHOWN") != NULL;
@@ -967,6 +1029,8 @@ static void win_shown(void)
         player_log("navigator: the window %s%s: the app %s", g_win_state == NAVIGATOR_WINDOW_FULLSCREEN ? "in front" : g_win_state == NAVIGATOR_WINDOW_THUMBNAIL ? "a thumbnail" : "out of sight",
                    g_locked ? ", the screen locked" : "", paused ? "stopped" : focused ? "resumed" : "paused");
     said = now;
+    if (paused != noted) ended_is(paused ? ENDED_OUT_OF_SIGHT : ENDED_NO_NOTE);
+    noted = paused;
     in_front(focused != 0);
     megler_set_paused(paused != 0);
     megler_set_focused(focused != 0);
@@ -1006,7 +1070,7 @@ static int density_of(int across) { return across >= 1000 ? 480 : across >= 650 
  * (now or already), 1 failed, 3 it is being compiled already, or runs (--in-place), 4 there is nothing to compile, 5 ended from outside, 6 an app is in front of its user, to
  * which it gives way (aot.c; with --beside <package> not to that one: an app store waits for the app it installed) and which the phone has not the memory for beside it. With --more others are
  * to be compiled after it: its code is not looked into the phone's memory for a start of the app (2 to 5 s of the flash, and 70 MB that the next compile has a use for). --in-place: in the
- * folder the app's code is in. --second: another compile is under way, which began before.
+ * folder the app's code is in. --second: another compile is under way, which began before. --light: its first code alone, quickened and verified, in half the time (the core's flag art-aot-light).
  */
 static volatile int g_compile_result = -1;
 static char g_compile_said[600];
@@ -1037,7 +1101,7 @@ static int compile_main(megler_run_config *run, const char *package, const char 
     struct sched_param p;
     struct flock all;
     char name[256];
-    int policy, said = -1, fd, seconds;
+    int policy, said = -1, fd, seconds, late = 0;
     bool away;
     if (player_other_in_front(beside, name, sizeof(name))) return 6;
     if (!player_code_next(package, in_place, code, sizeof(code))) {
@@ -1069,8 +1133,14 @@ static int compile_main(megler_run_config *run, const char *package, const char 
         const int now = megler_compile_progress();
         if (now >= 0 && now / 10 != said) printf("step: compile %s %d\n", package, said = now / 10);
         away = player_other_in_front(beside, name, sizeof(name));
-        /* (Once the compiler itself is at work: before that it has what other processes wait for -- the system's libraries' records --, and at the very end it is as good as done.) */
-        if (away && !g_compile_left && g_compile_result < 0 && now >= 1 && (now >= 97 || player_compile_rests(package, beside, in_place, second ? 500 : 300, &g_compile_left))) away = false;
+        /*
+         * (Once the compiler itself is at work: before that it has what other processes wait for -- the system's libraries' records --, and at the very end it is as good as done: for four
+         * seconds. TikTok Lite's last split said 97 for seven minutes on the Leap, and went on beside Play Store, whose first frame came after half a minute.)
+         */
+        if (away && !g_compile_left && g_compile_result < 0 && now >= 1) {
+            if (now >= 97 && late < 4000) late += 200, away = false;
+            else if (player_compile_rests(package, beside, in_place, second ? 500 : 300, &g_compile_left)) late = 0, away = false;
+        }
         if (g_compile_ended && g_compile_result < 0) {
             printf("compiled: %s ended before it was\n", package);
             log_write();
@@ -1151,7 +1221,7 @@ int main(int argc, char **argv)
     int density = 0, i, quit = 0;             /* (0: by the screen, density_of) */
     char *report, package[256], label[256], held[32];
     static char code[1100];
-    bool java, compile = false, more = false, in_place = false, second = false;
+    bool java, compile = false, more = false, in_place = false, second = false, light = false;
 
     if (argc > 1 && !strcmp(argv[1], "--tool")) return player_tool(argc - 1, argv + 1);
     g_main_loop = pthread_self();
@@ -1179,6 +1249,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--beside") && i + 1 < argc) beside = argv[++i];
         else if (!strcmp(argv[i], "--in-place")) in_place = true;
         else if (!strcmp(argv[i], "--second")) second = true;
+        else if (!strcmp(argv[i], "--light")) light = true;
         else if (!strcmp(argv[i], "--more")) more = true;
         else if (!apk) apk = argv[i];
     }
@@ -1187,6 +1258,16 @@ int main(int argc, char **argv)
         return 2;
     }
     mkdirs(g_player.data_dir);
+    if (compile && light) {
+        /* (A flag of this process alone: its data folder is its own, and goes with it.) */
+        char flag[1200];
+        int fd;
+        snprintf(flag, sizeof(flag), "%s/flags", g_player.data_dir);
+        mkdirs(flag);
+        snprintf(flag, sizeof(flag), "%s/flags/art-aot-light", g_player.data_dir);
+        fd = open(flag, O_WRONLY | O_CREAT, 0664);
+        if (fd >= 0) close(fd);
+    }
     snprintf(log_path, sizeof(log_path), "%s/player.log", g_player.data_dir);
     g_log_file = fopen(log_path, "w");
     log_quietly();
@@ -1203,7 +1284,7 @@ int main(int argc, char **argv)
         cfg.storage_dir = storage;
         cfg.log = core_log;
         if (!root || !megler_init(&cfg)) return 1;
-        report = apk_report_kept(apk);
+        report = apk_report_kept(apk, splits);
         report_string(report, "package", package, sizeof(package));
         if (!report || !strstr(report, "\"engine\":\"java\"")) {
             printf("compiled: %s has no code of its own\n", package);
@@ -1273,7 +1354,7 @@ int main(int argc, char **argv)
     player_phone_begin();
     mg_egl_set_provider(player_egl_resolve);
 
-    report = apk_report_kept(apk);
+    report = apk_report_kept(apk, splits);
     java = report && strstr(report, "\"engine\":\"java\"") != NULL;
     if (java && root) megler_android_root_ahead(root);
     report_string(report, "package", package, sizeof(package));
@@ -1338,6 +1419,12 @@ int main(int argc, char **argv)
     run.audio = player_audio_host();
     run.sensors = player_sensor_host();
     run.on_exit = on_exit_app;
+    if (!g_background) {
+        /* (A run for another app's request says nothing of it, and leaves the note as it is.) */
+        run.ended_unseen = ended_how(g_player.data_dir, up_s(), (long long)time(NULL));
+        g_ended_noted = true;
+        if (run.ended_unseen == MEGLER_ENDED_UNSEEN) player_log("the phone ended the app while it was out of sight: it comes back on the page it was on");
+    }
     term_begin();
     if (java) {
         run.android_root = root;
@@ -1404,7 +1491,6 @@ int main(int argc, char **argv)
         int got;
         player_devices_apply();
         player_keyboard_apply();
-        player_capsule_apply();
         player_installs_apply();
         if (g_away) {
             g_away = false;
@@ -1481,6 +1567,7 @@ int main(int argc, char **argv)
                 quit = 1;
             } else if (code == NAVIGATOR_EXIT) {
                 player_log("navigator: exit");
+                ended_is(ENDED_CLOSED);
                 player_installs_leave();
                 player_log_flush();                     /* (the navigator waits a moment, and no longer) */
                 megler_stop();
@@ -1525,5 +1612,11 @@ int main(int argc, char **argv)
         }
     }
     player_omx_end();
+    if (player_omx_stands()) {
+        player_log_flush();
+        mg_files_settle();
+        player_omx_leave();
+        _exit(0);
+    }
     return 0;
 }

@@ -84,6 +84,8 @@ public:
     Q_INVOKABLE void answerGooglePlay(bool wanted);
     Q_INVOKABLE void chooseGoogleServices(const QString &chosen, const QString &before);
     Q_INVOKABLE bool googleServicesInstalled() const;
+    /* Whether the phone has keys of its own (a Passport, a Classic, a Q10, a Q5). */
+    Q_INVOKABLE bool phoneHasKeys() const;
 
     /* An app's permissions (the W10M shell's PermissionsScreen): the groups its manifest asks for, and what is kept. */
     Q_INVOKABLE QVariantList permissionsOf(const QString &package) const;
@@ -257,6 +259,7 @@ private:
         QProcess *process;                           /* 0: none under way */
         QString package, folder;
         int percent;
+        bool light;                                  /* its first code alone (lightFirst) */
         qint64 needs;                                /* of the phone's memory, at the most */
         QElapsedTimer since;
     } m_compiles[COMPILES];
@@ -266,6 +269,7 @@ private:
     bool roomForAnother(const QString &package) const;
     bool inPlace(const QString &package) const;
     int failed(const QString &package, bool once) const;
+    bool lightFirst(const QString &package) const;
     void clearCompiled() const;
     void readCompile(int which);
     QStringList m_toCompile, m_notCompiled;

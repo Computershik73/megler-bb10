@@ -7,13 +7,14 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 /**
- * One WebView filling the window, and nothing else: a page from the network, for measuring the WebView's drawing (the
+ * One WebView filling the window, and nothing else, for measuring the WebView's drawing (the
  * player's log: gpu: 10 s, gfx: the render thread, java: frames, webview: draw functor N drawn/asked) without an app's own
- * views around it. The page is the first line of the app's flags/wvbench-url file, or the default below.
+ * views around it. The page is the first line of the app's flags/wvbench-url file, or the animation the app brings
+ * (assets/anim.html).
  */
 public class Main extends Activity {
     private static final String T = "WVBench";
-    private static final String DEFAULT_URL = "http://192.168.0.100:8137/anim.html";
+    private static final String DEFAULT_URL = "file:///android_asset/anim.html";
     private WebView web;
 
     private String url() {

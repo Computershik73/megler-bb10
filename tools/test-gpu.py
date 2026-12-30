@@ -5,7 +5,7 @@ round corners within one another, layers and pictures, each drawn there and by t
 
     python3 tools/test-gpu.py [a folder to work in] [a folder with FreeType's headers]
 """
-import ctypes as C, ctypes.util, math, os, random, subprocess, sys
+import ctypes as C, ctypes.util, math, os, random, subprocess, sys, time
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -298,6 +298,159 @@ for n in range(int(os.environ.get('GIVEN', '60'))):
     if not np.array_equal(got[0], got[1]) or not np.array_equal(got[0], got[2]): wrong += 1
 bad += wrong
 print('windows drawn again after their pictures were given back: %d, %d differ' % (n + 1, wrong))
+
+# OpenGL views (gpu.c, w_gl_window): each surface an app draws on is a window of Screen's, where the views have it, seen from its first frame on; the views let it be seen there and nowhere else.
+T.t_gl_window.restype = T.t_views_window.restype = P
+ABOVE, TRANSLUCENT, OVERLAY = 1, 2, 4
+told = lambda w: tuple(T.t_window(P(w), k, i) for k, i in ((0, 0), (1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (4, 0)))
+views = int(T.t_window(P(T.t_views_window()), 3, 0))
+def gl(what, ok, more=''):
+    global bad
+    if not ok: print('  WRONG OpenGL views: %s %s' % (what, more)); bad += 1
+def shown_as():
+    px = np.zeros((H, W, 4), np.uint8)
+    T.t_shown(px.ctypes.data_as(P), W, H)
+    return px[::-1]
+c = Canvas(1)
+first = T.t_gl_window(0, 160, 120, 8, 8)
+gl('a window is given', bool(first))
+gl('of the size asked for, with alpha, not seen yet', (T.t_window(P(first), 5, 0), T.t_window(P(first), 5, 1), T.t_window(P(first), 6, 0), T.t_window(P(first), 0, 0)) == (160, 120, 1, 0))
+T.t_gl_place(0, 10, 20, 80, 60, 0)
+c.color(0xFF908070), c.rect(10, 20, 90, 80, 0, 1, 0), c.rect(120, 100, 150, 130, 0, 1, 0), T.t_show(c.c, 0, 0, 0, 0)
+gl('placed before it has a frame it is not seen', T.t_window(P(first), 0, 0) == 0)
+T.t_gl_shown(0, P(first))
+gl('seen with its first frame, where the view is, under the views', told(first)[:5] == (1, 10, 20, 80, 60) and told(first)[5] < views and not told(first)[6], told(first))
+px = shown_as()
+gl('the views let it be seen there', not px[20:80, 10:90, 3].any(), int(px[20:80, 10:90, 3].max()))
+px[20:80, 10:90, 3] = 255
+gl('and nowhere else', (px[..., 3] == 255).all())
+T.t_gl_place(0, 30, 40, 100, 50, 0)
+gl('moved with the views, not before them', told(first)[1:5] == (10, 20, 80, 60))
+T.t_show(c.c, 0, 0, 0, 0)
+gl('moved', told(first)[:5] == (1, 30, 40, 100, 50), told(first))
+second = T.t_gl_window(0, 100, 50, 5, 0)
+gl('another of the layer waits for its frame, of 16 bits', told(first)[0] == 1 and told(second)[0] == 0 and T.t_window(P(second), 6, 0) == 0)
+T.t_gl_shown(0, P(second))
+gl('and takes the first one\'s place', told(first)[0] == 0 and told(second)[:5] == (1, 30, 40, 100, 50), (told(first), told(second)))
+T.t_gl_gone(P(first))
+gl('one given up is hidden, and there for a moment more', told(first)[0] == 0 and T.t_window_there(P(first)) == 1)
+over = T.t_gl_window(1, 40, 40, 8, 8)
+T.t_gl_place(1, 0, 0, 40, 40, ABOVE | TRANSLUCENT), T.t_gl_shown(1, P(over)), T.t_show(c.c, 0, 0, 0, 0)
+gl('one over the views is over them, and seen through', told(over)[0] == 1 and told(over)[5] > views and told(over)[6], told(over))
+gl('and the views are whole under it', (shown_as()[:40, :30, 3] == 255).all())
+media = T.t_gl_window(2, 40, 40, 8, 0)
+T.t_gl_place(2, 30, 40, 40, 40, OVERLAY), T.t_gl_shown(2, P(media)), T.t_show(c.c, 0, 0, 0, 0)
+gl('a media overlay lies between the others and the views', told(second)[5] < told(media)[5] < views, (told(second), told(media), views))
+T.t_gl_place(0, 0, 0, 0, 0, 0)
+gl('a layer that shows nothing any more is hidden at once', told(second)[0] == 0)
+T.t_gl_place(0, 10, 20, 80, 60, 0), T.t_gl_shown(0, P(second)), T.t_show(c.c, 0, 0, 0, 0)
+gl('and seen again', told(second)[:5] == (1, 10, 20, 80, 60), told(second))
+time.sleep(2.1)
+T.t_show(c.c, 0, 0, 0, 0)
+gl('the one given up is gone two seconds later', T.t_window_there(P(first)) == 0 and T.t_window_there(P(second)) == 1)
+for k, w in ((0, second), (1, over), (2, media)): T.t_gl_place(k, 0, 0, 0, 0, 0), T.t_gl_gone(P(w))
+T.t_show(c.c, 0, 0, 0, 0)
+gl('and the views are whole again', (shown_as()[..., 3] == 255).all())
+c.end()
+print('OpenGL views in windows of their own: tried')
+
+# A page in a window of its own under the views' (gpu.c, page_let_through): what is seen, the views' picture over the page's, is what the page drawn among them would look like -- faded, cut by
+# clips of any shape, with other views over it.
+class PageCanvas(Canvas):
+    def page(self, l, t, r, b, color, alpha): T.t_page(self.c, F(l), F(t), F(r), F(b), alpha)
+class PageDrawn(Canvas):
+    n = 1000
+    def page(self, l, t, r, b, color, alpha):
+        im = np.zeros((16, 16, 4), np.uint8)
+        im[...] = [color & 255, color >> 8 & 255, color >> 16 & 255, 255]
+        PageDrawn.n += 1             # (a picture is known by its number)
+        self.bitmap(im, PageDrawn.n, (0, 0, 16, 16), (l, t, r, b), alpha << 24, 0)
+wrong, worst = 0, []
+c = Canvas(1)
+if not T.t_page_drawn(128, 128): print('  WRONG no window for a page'); bad += 1
+c.end()
+for n in range(int(os.environ.get('PAGES', '120'))):
+    l, t, r, b = box()
+    color, alpha = R.randrange(1 << 24), R.choice((255, 255, 255, 180, 60))
+    # (An edge that comes to lie in the middle of a pixel is on either side of it: a line of them, scene 69 with these numbers.)
+    if n % 4 == 1: l, t, r, b = (v + (v % 4 == 2) for v in (l, t, r, b))
+    behind, over = [o for o in scene(0) if o[0] != 'm'][:5], [o for o in scene(0) if o[0] != 'm'][:4]
+    clip = R.choice((None, rounded(*box(), 12), figure(), [0, l + 7, t + 5, 1, r - 9, t + 5, 1, r - 9, b - 11, 1, l + 7, b - 11, 4]))
+    ops = [('color', 0xFF908070)] + behind + [('restore',)] * max(0, sum(o[0] in ('save', 'layer', 'blur') for o in behind) - sum(o[0] == 'restore' for o in behind)) + [('save',)]
+    if clip: ops.append(('clip', clip))
+    if n % 4 == 1: ops.append(('m', [1.25, 0, -11, 0, 1.25, 4]))
+    ops += [('page', l, t, r, b, color, alpha), ('restore',), ('m', [1, 0, 0, 0, 1, 0])] + over
+    ops += [('restore',)] * max(0, sum(o[0] in ('save', 'layer', 'blur') for o in over) - sum(o[0] == 'restore' for o in over))
+    ref = PageDrawn(1)
+    for op in ops: getattr(ref, op[0])(*op[1:])
+    ref = ref.end().astype(int)
+    seen = PageCanvas(1)
+    for op in ops: getattr(seen, op[0])(*op[1:])
+    seen = seen.end().astype(int)
+    under = np.array([color & 255, color >> 8 & 255, color >> 16 & 255])
+    seen = seen[..., :3] + (under * (255 - seen[..., 3:4]) + 127) // 255
+    d = np.abs(ref[..., :3] - seen).max(axis=2)
+    far = int((d > 6).sum())
+    worst.append((far, round(float(d.mean()), 2), n))
+    wrong += far > 150
+worst.sort(reverse=True)
+if T.t_redraws(): print('  WRONG a page asked to be drawn again where a window does'); bad += 1
+bad += wrong
+print('pages under the views: %d, %d differ from the page drawn among them; the worst (pixels far off, the average, which): %s' % (n + 1, wrong, worst[:4]))
+# Turned, a window is no place for it: the app is asked to draw it again, and it gets no window until it has been drawn upright some times.
+c = PageCanvas(1)
+c.m([0.9, -0.3, 40, 0.3, 0.9, 0]), c.page(20, 20, 90, 90, 0x808080, 255)
+if T.t_redraws() != 1 or T.t_page_drawn(128, 128): print('  WRONG a turned page: asked again %d times' % T.t_redraws()); bad += 1
+c.end(), T.t_page_gone()
+
+# Two pages: a window each where they lie apart; where one lies over the other the later drawn is asked for again and is a picture among the views, whose order is then what is seen.
+def two(ops, windows):
+    c = PageCanvas(1)
+    for op in ops:
+        if op[0] == 'page': T.t_page_use(op[7])
+        getattr(c, op[0])(*(op[1:7] if op[0] == 'page' else op[1:]))
+    out = c.end().astype(int)
+    under = np.zeros(out.shape[:2] + (3,), int)
+    for op in ops:
+        if op[0] == 'page' and op[7] in windows: under[op[2]:op[4], op[1]:op[3]] = [op[5] & 255, op[5] >> 8 & 255, op[5] >> 16 & 255]
+    return out[..., :3] + (under * (255 - out[..., 3:4]) + 127) // 255
+wrong, over_each_other, asked = 0, 0, T.t_redraws()
+for n in range(int(os.environ.get('PAGES', '120')) // 2):
+    boxes = [[int(v) for v in box()] for _ in range(2)]
+    colors = [R.randrange(1 << 24) for _ in range(2)]
+    a, b = boxes
+    meet = a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+    over_each_other += meet
+    between = [o for o in scene(0) if o[0] in ('round', 'path')][:3]
+    ops = [('color', 0xFF908070), ('page', *a, colors[0], 255, 0)] + between + [('page', *b, colors[1], 255, 1)] + between[:1]
+    for k in range(2):
+        T.t_page_use(k)
+        if not T.t_page_drawn(128, 128): print('  WRONG scene %d: page %d has no window' % (n, k)); bad += 1
+    seen = two(ops, (0, 1))
+    if T.t_redraws() - asked != meet: print('  WRONG scene %d: %d pages asked for again, %d over another' % (n, T.t_redraws() - asked, meet)); bad += 1
+    asked = T.t_redraws()
+    if meet:
+        T.t_page_use(1)
+        if T.t_page_drawn(128, 128): print('  WRONG scene %d: a window for a page over a page' % n); bad += 1
+        px = np.zeros((16, 16, 4), np.uint8)
+        px[...] = [colors[1] >> 16 & 255, colors[1] >> 8 & 255, colors[1] & 255, 255]
+        for _ in range(4):               # (it stays a picture for as long as it lies there)
+            if not T.t_page_texture(px.ctypes.data): print('  WRONG scene %d: the page is not taken as a texture' % n); bad += 1
+            seen = two(ops, (0,))
+        if T.t_page_drawn(128, 128): print('  WRONG scene %d: a window again for a page over a page' % n); bad += 1
+    ref = PageDrawn(1)
+    for op in ops: getattr(ref, op[0])(*(op[1:7] if op[0] == 'page' else op[1:]))
+    d = np.abs(ref.end().astype(int)[..., :3] - seen).max(axis=2)
+    wrong += int((d > 6).sum()) > 150
+    if meet:                             # by itself it has its window again after a while
+        for _ in range(3): two([('page', *b, colors[1], 255, 1)], ())
+        T.t_page_use(1)
+        if not T.t_page_drawn(128, 128): print('  WRONG scene %d: no window for the page by itself' % n); bad += 1
+    asked = T.t_redraws()
+for k in range(2): T.t_page_use(k), T.t_page_gone()
+T.t_page_use(0)
+bad += wrong
+print('two pages: %d, %d of them one over the other, %d differ from the pages drawn among the views' % (n + 1, over_each_other, wrong))
 
 
 def drawn(*ops):

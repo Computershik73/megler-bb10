@@ -93,6 +93,33 @@ Page {
             }
             Label { text: megler.t("bb10.timezone.footer"); multiline: true; textStyle.base: SystemDefaults.TextStyles.SubtitleText }
 
+            // What a letter of the phone's keys is (app/bb10/input.c, player_key_norm), and Vietnamese by Telex (app/bb10/telex.h).
+            Header { title: megler.t("bb10.typing") }
+            DropDown {
+                id: letters
+                property string cur: megler.setting("megler.letters")
+                visible: megler.phoneHasKeys()
+                title: megler.t("bb10.typing.letters")
+                options: [
+                    Option { text: megler.t("bb10.typing.letters.printed"); value: "printed"; selected: letters.cur == "" },
+                    Option { text: megler.t("bb10.typing.letters.azerty"); description: megler.t("bb10.typing.letters.azerty.detail"); value: "azerty"; selected: letters.cur == value },
+                    Option { text: megler.t("bb10.typing.letters.qwertz"); description: megler.t("bb10.typing.letters.qwertz.detail"); value: "qwertz"; selected: letters.cur == value }
+                ]
+                onSelectedValueChanged: if (page.ready && selectedValue) megler.setSetting("megler.letters", selectedValue == "printed" ? "" : selectedValue)
+            }
+            DropDown {
+                id: vietnamese
+                // (Not said: Telex where the phone's language is Vietnamese; keyboard.c, telex_on.)
+                property string cur: megler.setting("megler.vietnamese") != "" ? megler.setting("megler.vietnamese") : (megler.phoneLocale().substring(0, 2) == "vi" ? "telex" : "off")
+                title: megler.t("bb10.typing.vietnamese")
+                options: [
+                    Option { text: megler.t("bb10.typing.vietnamese.off"); value: "off"; selected: vietnamese.cur == value },
+                    Option { text: "Telex"; description: megler.t("bb10.typing.vietnamese.telex.detail"); value: "telex"; selected: vietnamese.cur == value }
+                ]
+                onSelectedValueChanged: if (page.ready && selectedValue) megler.setSetting("megler.vietnamese", selectedValue)
+            }
+            Label { text: megler.t("bb10.typing.footer"); multiline: true; textStyle.base: SystemDefaults.TextStyles.SubtitleText }
+
             Header { title: megler.t("bb10.density") }
             DropDown {
                 id: density
