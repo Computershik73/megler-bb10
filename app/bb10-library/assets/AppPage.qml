@@ -26,7 +26,7 @@ Page {
     }
     actions: [
         ActionItem {
-            title: megler.t("bb10.open")
+            title: a.home ? megler.t("bb10.open") : megler.t("install.button")
             imageSource: "asset:///images/open.png"
             ActionBar.placement: ActionBarPlacement.Signature
             enabled: a.runnable == true
@@ -36,7 +36,7 @@ Page {
             title: megler.t("bb10.home")
             imageSource: "asset:///images/home.png"
             ActionBar.placement: ActionBarPlacement.OnBar
-            enabled: a.runnable == true
+            enabled: a.runnable == true && a.home != true
             onTriggered: megler.installHome(pkg)
         },
         ActionItem {
