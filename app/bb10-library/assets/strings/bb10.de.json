@@ -43,7 +43,7 @@
  "bb10.ota.inPart": "(nur was sich darin geändert hat, wird heruntergeladen)",
  "bb10.ota.noRoom": "Auf dem Telefon sind {free} frei: Für die Datei und ihre Installation durch BlackBerry 10 werden {needed} gebraucht",
  "bb10.folders.footer": "Die Ordner des Telefons, die jede Android-App in ihrem Speicher findet, /sdcard: Was Sie hier ausschalten, sieht eine App nicht. In den eigenen Einstellungen einer App lässt sich anderes wählen. Gilt ab dem nächsten Start der App. Eine Speicherkarte ist der Ordner SD Card.",
- "bb10.updates.footer": "Neue Versionen von Megler kommen aus seinen Veröffentlichungen auf GitHub (Computershik73/megler-bb10): Dieser Megler nimmt das BAR namens Megler-BB10-<Version>.bar und prüft es gegen den SHA-256, den GitHub angibt.",
+ "bb10.updates.footer": "Neue Versionen von Megler kommen aus seinen Veröffentlichungen auf GitHub (vietsman/megler-bb10): Dieser Megler nimmt das BAR namens Megler-BB10-<Version>.bar und prüft es gegen den SHA-256, den GitHub angibt.",
  "bb10.permission.default": "Wie voreingestellt (gefragt wird, wenn die App sie braucht)",
  "bb10.permission.everyTime": "Jedes Mal fragen",
  "bb10.permissions.choose": "Wählen Sie eine App: Was sie darf, steht in ihren App-Einstellungen unter „Berechtigungen“.",

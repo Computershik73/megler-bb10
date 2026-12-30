@@ -43,7 +43,7 @@
  "bb10.ota.inPart": "(seul ce qui a changé est téléchargé)",
  "bb10.ota.noRoom": "Le téléphone a {free} de libre : il faut {needed} pour le fichier et pour que BlackBerry 10 l'installe",
  "bb10.folders.footer": "Les dossiers du téléphone que toute application Android trouve dans son stockage, /sdcard : ce que vous désactivez ici, aucune application ne le voit. Les paramètres propres à une application peuvent en décider autrement. Dès le prochain démarrage de l'application. Une carte mémoire est le dossier SD Card.",
- "bb10.updates.footer": "Les nouvelles versions de Megler viennent de ses publications sur GitHub (Computershik73/megler-bb10) : ce Megler prend le BAR nommé Megler-BB10-<version>.bar et le vérifie avec le SHA-256 que donne GitHub.",
+ "bb10.updates.footer": "Les nouvelles versions de Megler viennent de ses publications sur GitHub (vietsman/megler-bb10) : ce Megler prend le BAR nommé Megler-BB10-<version>.bar et le vérifie avec le SHA-256 que donne GitHub.",
  "bb10.permission.default": "Par défaut (demandé quand l'application en a besoin)",
  "bb10.permission.everyTime": "Toujours demander",
  "bb10.permissions.choose": "Choisissez une application : ses autorisations sont dans ses Paramètres de l'appli, sous « Autorisations ».",

@@ -43,7 +43,7 @@
  "bb10.ota.inPart": "(chỉ tải về phần đã thay đổi)",
  "bb10.ota.noRoom": "Điện thoại còn trống {free}: cần {needed} cho tệp này và để BlackBerry 10 cài đặt nó",
  "bb10.folders.footer": "Các thư mục của điện thoại mà mọi ứng dụng Android thấy trong bộ nhớ của nó, /sdcard: thư mục nào bạn tắt ở đây thì ứng dụng không thấy. Cài đặt riêng của ứng dụng có thể chọn khác. Áp dụng từ lần khởi động tới của ứng dụng. Thẻ nhớ là thư mục SD Card.",
- "bb10.updates.footer": "Các phiên bản Megler mới lấy từ các bản phát hành của nó trên GitHub (Computershik73/megler-bb10): Megler này lấy BAR có tên Megler-BB10-<phiên bản>.bar và đối chiếu với SHA-256 mà GitHub cung cấp.",
+ "bb10.updates.footer": "Các phiên bản Megler mới lấy từ các bản phát hành của nó trên GitHub (vietsman/megler-bb10): Megler này lấy BAR có tên Megler-BB10-<phiên bản>.bar và đối chiếu với SHA-256 mà GitHub cung cấp.",
  "bb10.permission.default": "Theo mặc định (hỏi khi ứng dụng cần)",
  "bb10.permission.everyTime": "Luôn hỏi",
  "bb10.permissions.choose": "Chọn một ứng dụng: quyền của nó nằm trong Cài đặt ứng dụng, mục “Quyền”.",

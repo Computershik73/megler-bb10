@@ -43,7 +43,7 @@
  "bb10.ota.inPart": "（只下载其中有变化的部分）",
  "bb10.ota.noRoom": "手机可用空间为 {free}：该文件以及 BlackBerry 10 安装它需要 {needed}",
  "bb10.folders.footer": "每个 Android 应用在其存储 /sdcard 中都能找到的手机文件夹：在此关闭的文件夹，应用将看不到。应用可以在自己的设置中另行选择。从应用下次启动起生效。存储卡对应文件夹 SD Card。",
- "bb10.updates.footer": "Megler 的新版本来自其在 GitHub 上的发布（Computershik73/megler-bb10）：此 Megler 会获取名为 Megler-BB10-<版本>.bar 的 BAR，并用 GitHub 提供的 SHA-256 进行校验。",
+ "bb10.updates.footer": "Megler 的新版本来自其在 GitHub 上的发布（vietsman/megler-bb10）：此 Megler 会获取名为 Megler-BB10-<版本>.bar 的 BAR，并用 GitHub 提供的 SHA-256 进行校验。",
  "bb10.permission.default": "默认（应用需要时询问）",
  "bb10.permission.everyTime": "每次都询问",
  "bb10.permissions.choose": "请选择一个应用：它的权限在其「应用设置」的「权限」中。",
