@@ -874,13 +874,16 @@ static bool window_fit(int w, int h)
 }
 
 /* The child window over the app's, with an EGL window surface: made once. */
+/* The windows of the app's group, from the bottom: a page's, a film's, an OpenGL view's; a media overlay's; the views'; an OpenGL view's over them. */
+enum { UNDER_Z = 1, OVERLAY_Z = 2, VIEWS_Z = 3, OVER_Z = 4 };
+
 static bool window_make(int w, int h)
 {
     static const EGLint config_attribs[] = { EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
                                              EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE };
     static const EGLint context_attribs[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
     char group[64];
-    int usage = SCREEN_USAGE_OPENGL_ES2, format = SCREEN_FORMAT_RGBA8888, size[2] = { w, h }, z = 2, visible = 1, i;
+    int usage = SCREEN_USAGE_OPENGL_ES2, format = SCREEN_FORMAT_RGBA8888, size[2] = { w, h }, z = VIEWS_Z, visible = 1, i;
     const int premultiplied = SCREEN_PRE_MULTIPLIED_ALPHA, touched = SCREEN_SENSITIVITY_ALWAYS;
     EGLint n = 0;
     if (!gl_load()) return false;
@@ -972,13 +975,20 @@ static bool soft_wanted(void);
  */
 static pthread_mutex_t g_ahead_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_ahead_over = PTHREAD_COND_INITIALIZER;
-static bool g_ahead_now;
-static int g_ahead_size[2];
+static bool g_ahead_now, g_ahead_there, g_ahead_asked;
+static pthread_t g_ahead_thread;
+static int g_ahead_size[2], g_ahead_raised;
+static int g_first_waited = -1;              /* ms the app's first frame waited for all that; -1: there was none yet; -2: said */
 
 static void *ahead_main(void *arg)
 {
     const long long t0 = now_us();
     (void)arg;
+    pthread_mutex_lock(&g_ahead_lock);
+    g_ahead_thread = pthread_self();
+    g_ahead_there = true;
+    if (g_ahead_asked) pthread_setschedprio(pthread_self(), g_ahead_raised);
+    pthread_mutex_unlock(&g_ahead_lock);
     if (!soft_wanted()) {
         const bool ok = window_make(g_ahead_size[0], g_ahead_size[1]);
         if (g_ctx != EGL_NO_CONTEXT) p_eglMakeCurrent(g_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -987,7 +997,7 @@ static void *ahead_main(void *arg)
         else g_failed = true;
     }
     pthread_mutex_lock(&g_ahead_lock);
-    g_ahead_now = false;
+    g_ahead_now = g_ahead_there = false;
     pthread_cond_broadcast(&g_ahead_over);
     pthread_mutex_unlock(&g_ahead_lock);
     return NULL;
@@ -1017,11 +1027,24 @@ void player_gpu_ahead(int w, int h)
     pthread_attr_destroy(&a);
 }
 
-static void ahead_wait(void)
+/*
+ * The first frame is there and what it is shown with is not: that thread goes on a step above who waits for it, for nobody lends a priority to what a condition is waited for. A step below the
+ * app's main thread as it is made, it had no turn while the app's other threads worked on: Play Store's first frame was drawn 3.0 s after its start on the Leap and seen after 8.2, once after 37.
+ */
+static void ahead_wait(bool frame)
 {
+    const long long t0 = now_us();
+    struct sched_param p;
+    int policy;
     pthread_mutex_lock(&g_ahead_lock);
+    if (g_ahead_now && !g_ahead_asked && pthread_getschedparam(pthread_self(), &policy, &p) == 0) {
+        g_ahead_asked = true;
+        g_ahead_raised = p.sched_priority + 1;
+        if (g_ahead_there) pthread_setschedprio(g_ahead_thread, g_ahead_raised);
+    }
     while (g_ahead_now) pthread_cond_wait(&g_ahead_over, &g_ahead_lock);
     pthread_mutex_unlock(&g_ahead_lock);
+    if (frame && g_first_waited == -1) g_first_waited = (int)((now_us() - t0) / 1000);
 }
 
 static void videos_none(void);
@@ -4059,14 +4082,14 @@ static gpage *page_of(int id, bool make)
     return room;
 }
 
-static screen_window_t page_window(int w, int h)
+/* A window of w x h in the app's group for OpenGL ES to draw into, under the views, opaque and not seen yet; `what` it is for. */
+static screen_window_t gl_child_window(int w, int h, int format, int usage, const char *what)
 {
-    const int usage = SCREEN_USAGE_OPENGL_ES2, format = SCREEN_FORMAT_RGBA8888, size[2] = { w, h }, z = 1, hidden = 0, untouched = SCREEN_SENSITIVITY_NEVER,
-              opaque = SCREEN_TRANSPARENCY_NONE;
+    const int size[2] = { w, h }, z = UNDER_Z, hidden = 0, untouched = SCREEN_SENSITIVITY_NEVER, opaque = SCREEN_TRANSPARENCY_NONE;
     screen_window_t win = NULL;
     char group[64];
     if (screen_create_window_type(&win, g_player.ctx, SCREEN_CHILD_WINDOW) != 0) {
-        player_log("gpu: no window for a page (errno %d)", errno);
+        player_log("gpu: no window for %s (errno %d)", what, errno);
         return NULL;
     }
     snprintf(group, sizeof(group), "megler-%d", (int)getpid());
@@ -4080,13 +4103,15 @@ static screen_window_t page_window(int w, int h)
     screen_set_window_property_iv(win, SCREEN_PROPERTY_SENSITIVITY, &untouched);
     screen_set_window_property_iv(win, SCREEN_PROPERTY_VISIBLE, &hidden);
     if (screen_create_window_buffers(win, 3) != 0) {
-        player_log("gpu: the buffers of a page's window of %dx%d refused (errno %d)", w, h, errno);
+        player_log("gpu: the buffers of a window of %dx%d for %s refused (errno %d)", w, h, what, errno);
         screen_destroy_window(win);
         return NULL;
     }
-    player_log("gpu: a page has a window of its own, %dx%d", w, h);
+    player_log("gpu: %s has a window of its own, %dx%d", what, w, h);
     return win;
 }
+
+static screen_window_t page_window(int w, int h) { return gl_child_window(w, h, SCREEN_FORMAT_RGBA8888, SCREEN_USAGE_OPENGL_ES2, "a page"); }
 
 /* megler_gfx_host.webview_window: the window the page's next frame of width x height is to be drawn into; NULL: a texture. (The WebView's render thread; it has let go of its surface on one of another size.) */
 static void *MEGLER_CB w_webview_window(void *user, int id, int width, int height)
@@ -4524,8 +4549,189 @@ static void in_window(const gcan *c, const int *box, int *out)
     out[3] = box[3] * g_player.surface_h / c->h;
 }
 
+/*
+ * OpenGL ES views (megler_gfx_host.gl_window, gl_place): each surface an app draws on is a window of Screen's in the app's group, under the views' or over it, and Screen puts them together. The
+ * views have nothing there (a SurfaceView keeps its place clear), so their picture is shown with its alpha in that place. Up to 0.1.0.87 every frame was read back and put together with the
+ * views in memory, and the views were drawn by base from the app's first OpenGL surface on.
+ *
+ * A place is said by the thread that shows the views, before it does, and takes effect as they are shown; a window is seen from its first frame on, and the one a layer had before goes then. A
+ * window that was given up is hidden at once and destroyed two seconds later: EGL's surface on it may be current on its thread still, and is only then let go of.
+ */
+#define GLAYERS 8
+#define GLWINDOWS 12
+typedef struct glwindow {
+    screen_window_t win;
+    int layer;
+    bool alpha;
+    bool shown;                              /* the layer's newest that has a frame */
+    long long gone;                          /* given up then; 0: in use */
+} glwindow;
+static glwindow g_glwindows[GLWINDOWS];
+static struct { int at[4], flags; bool on, put; } g_glayers[GLAYERS];
+static int g_glayers_of[2];                  /* the size of the views' picture their places are in */
+static pthread_mutex_t g_glayers_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void glwindow_seen(glwindow *w, int seen) { screen_set_window_property_iv(w->win, SCREEN_PROPERTY_VISIBLE, &seen); }
+
+/* (The lock held, as in the next two.) A layer's window where the layer is, and no other of its; or none of them where it shows nothing. */
+static void glayer_put(int k)
+{
+    const int *a = g_glayers[k].at, flags = g_glayers[k].flags, cw = g_glayers_of[0] ? g_glayers_of[0] : g_player.surface_w, ch = g_glayers_of[1] ? g_glayers_of[1] : g_player.surface_h;
+    int i;
+    g_glayers[k].put = true;
+    for (i = 0; i < GLWINDOWS; i++) {
+        glwindow *w = &g_glwindows[i];
+        if (!w->win || w->gone || w->layer != k) continue;
+        if (w->shown && g_glayers[k].on) {
+            const int pos[2] = { a[0] * g_player.surface_w / cw, a[1] * g_player.surface_h / ch },
+                      size[2] = { a[2] * g_player.surface_w / cw - pos[0], a[3] * g_player.surface_h / ch - pos[1] },
+                      z = flags & MEGLER_GL_ABOVE ? OVER_Z : flags & MEGLER_GL_OVERLAY ? OVERLAY_Z : UNDER_Z,
+                      through = (flags & MEGLER_GL_ABOVE) && (flags & MEGLER_GL_TRANSLUCENT) && w->alpha ? SCREEN_TRANSPARENCY_SOURCE_OVER : SCREEN_TRANSPARENCY_NONE,
+                      premultiplied = SCREEN_PRE_MULTIPLIED_ALPHA;
+            screen_set_window_property_iv(w->win, SCREEN_PROPERTY_POSITION, pos);
+            screen_set_window_property_iv(w->win, SCREEN_PROPERTY_SIZE, size);
+            screen_set_window_property_iv(w->win, SCREEN_PROPERTY_ZORDER, &z);
+            screen_set_window_property_iv(w->win, SCREEN_PROPERTY_ALPHA_MODE, &premultiplied);
+            screen_set_window_property_iv(w->win, SCREEN_PROPERTY_TRANSPARENCY, &through);
+            glwindow_seen(w, 1);
+        } else {
+            glwindow_seen(w, 0);
+        }
+    }
+}
+
+static void glwindows_bury(bool all)
+{
+    const long long now = now_us();
+    int i;
+    for (i = 0; i < GLWINDOWS; i++)
+        if (g_glwindows[i].win && g_glwindows[i].gone && (all || now - g_glwindows[i].gone > 2000000)) {
+            screen_destroy_window(g_glwindows[i].win);
+            memset(&g_glwindows[i], 0, sizeof(g_glwindows[i]));
+        }
+}
+
+/* megler_gfx_host.gl_window (the thread that makes the app's surface). */
+static void *MEGLER_CB w_gl_window(void *user, int layer, int width, int height, int red, int alpha)
+{
+    const int format = red <= 5 ? SCREEN_FORMAT_RGB565 : alpha > 0 ? SCREEN_FORMAT_RGBA8888 : SCREEN_FORMAT_RGBX8888;
+    screen_window_t win = NULL;
+    int i, room = -1;
+    (void)user;
+    ahead_wait(false);
+    /* (Its frames are seen through the views' picture alone, which this has to draw.) */
+    if (g_failed || g_ctx == EGL_NO_CONTEXT || !g_prog_present_holes || layer < 0 || layer >= GLAYERS || width <= 0 || height <= 0 || width > 4096 || height > 4096) return NULL;
+    pthread_mutex_lock(&g_glayers_lock);
+    glwindows_bury(false);
+    for (i = 0; i < GLWINDOWS && room < 0; i++)
+        if (!g_glwindows[i].win) room = i;
+    if (room >= 0) win = gl_child_window(width, height, format, SCREEN_USAGE_OPENGL_ES2 | SCREEN_USAGE_OPENGL_ES3, "an OpenGL view");
+    if (win) {
+        g_glwindows[room].win = win;
+        g_glwindows[room].layer = layer;
+        g_glwindows[room].alpha = format == SCREEN_FORMAT_RGBA8888;
+    }
+    pthread_mutex_unlock(&g_glayers_lock);
+    return win;
+}
+
+/* megler_gfx_host.gl_window_shown (the thread that swapped). */
+static void MEGLER_CB w_gl_window_shown(void *user, int layer, void *window)
+{
+    bool changed = false;
+    int i;
+    (void)user;
+    if (layer < 0 || layer >= GLAYERS) return;
+    pthread_mutex_lock(&g_glayers_lock);
+    for (i = 0; i < GLWINDOWS; i++) {
+        glwindow *w = &g_glwindows[i];
+        if (w->win != (screen_window_t)window || w->gone || w->shown) continue;
+        w->shown = changed = true;
+    }
+    if (changed) {
+        for (i = 0; i < GLWINDOWS; i++)
+            if (g_glwindows[i].win && g_glwindows[i].layer == layer && g_glwindows[i].win != (screen_window_t)window) g_glwindows[i].shown = false;
+        glayer_put(layer);
+        screen_flush_context(g_player.ctx, 0);
+    }
+    pthread_mutex_unlock(&g_glayers_lock);
+}
+
+/* megler_gfx_host.gl_window_gone. */
+static void MEGLER_CB w_gl_window_gone(void *user, void *window)
+{
+    int i;
+    (void)user;
+    pthread_mutex_lock(&g_glayers_lock);
+    for (i = 0; i < GLWINDOWS; i++) {
+        glwindow *w = &g_glwindows[i];
+        if (!w->win || w->win != (screen_window_t)window || w->gone) continue;
+        /* (One that is seen stays until the layer's next has a frame, where there is one: glayer_put hides it then. It is destroyed later in any case.) */
+        glwindow_seen(w, 0);
+        w->shown = false;
+        w->gone = now_us();
+        screen_flush_context(g_player.ctx, 0);
+    }
+    pthread_mutex_unlock(&g_glayers_lock);
+}
+
+/* megler_gfx_host.gl_place: before the views are shown with the place for it; or at once, where the layer shows nothing any more. */
+static void MEGLER_CB w_gl_place(void *user, int layer, int x, int y, int width, int height, int flags)
+{
+    (void)user;
+    if (layer < 0 || layer >= GLAYERS) return;
+    pthread_mutex_lock(&g_glayers_lock);
+    g_glayers[layer].on = width > 0 && height > 0;
+    g_glayers[layer].put = false;
+    if (g_glayers[layer].on) {
+        g_glayers[layer].at[0] = x;
+        g_glayers[layer].at[1] = y;
+        g_glayers[layer].at[2] = x + width;
+        g_glayers[layer].at[3] = y + height;
+        g_glayers[layer].flags = flags;
+    } else {
+        glayer_put(layer);
+        screen_flush_context(g_player.ctx, 0);
+    }
+    pthread_mutex_unlock(&g_glayers_lock);
+}
+
+/* Before the views are shown: the OpenGL windows put where the views have them now. How many the views are to be seen through for, and where (`holes`, GLAYERS of them, empty ones too). */
+static int glayers_before(const gcan *c, int (*holes)[4])
+{
+    int k, n = 0;
+    pthread_mutex_lock(&g_glayers_lock);
+    if (g_glayers_of[0] != c->w || g_glayers_of[1] != c->h) {
+        g_glayers_of[0] = c->w;
+        g_glayers_of[1] = c->h;
+        for (k = 0; k < GLAYERS; k++) g_glayers[k].put = false;
+    }
+    for (k = 0; k < GLAYERS; k++) {
+        memset(holes[k], 0, sizeof(holes[k]));
+        if (!g_glayers[k].on) continue;
+        if (!g_glayers[k].put) glayer_put(k);
+        if (g_glayers[k].flags & MEGLER_GL_ABOVE) continue;
+        memcpy(holes[k], g_glayers[k].at, sizeof(holes[k]));
+        n++;
+    }
+    glwindows_bury(false);
+    pthread_mutex_unlock(&g_glayers_lock);
+    return n;
+}
+
+/* The views' window goes: nothing is seen under it, until it is shown again. */
+static void glayers_none(void)
+{
+    int i;
+    pthread_mutex_lock(&g_glayers_lock);
+    for (i = 0; i < GLWINDOWS; i++)
+        if (g_glwindows[i].win && !g_glwindows[i].gone) glwindow_seen(&g_glwindows[i], 0);
+    for (i = 0; i < GLAYERS; i++) g_glayers[i].put = false;
+    pthread_mutex_unlock(&g_glayers_lock);
+}
+
 /* Before the views are shown, `part` of them drawn again: the videos they have holes for now are put under them, the window see-through where there is one. */
-static int videos_before(gcan *c, const int *part)
+static int videos_before(gcan *c, const int *part, int (*gl)[4])
 {
     int i, holes = 0;
     for (i = 0; i < 8; i++) {
@@ -4551,7 +4757,7 @@ static int videos_before(gcan *c, const int *part)
         v->drawn = v->holed = false;
         if (v->under) holes++;
     }
-    holes += pages_before(c, part);
+    holes += pages_before(c, part) + glayers_before(c, gl);
     if (holes && !g_see_through) {
         const int over = SCREEN_TRANSPARENCY_SOURCE_OVER;
         screen_set_window_property_iv(g_child, SCREEN_PROPERTY_TRANSPARENCY, &over);
@@ -4591,6 +4797,7 @@ static void videos_none(void)
         memset(&g_videos[i], 0, sizeof(g_videos[i]));
     }
     pages_none();
+    glayers_none();
 }
 
 bool player_gpu_videos(void) { return g_window != NULL && g_prog_video != 0; }
@@ -4685,7 +4892,7 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
 {
     gcan *c = C;
     bool ok = false;
-    if (!c->tried) ahead_wait();
+    if (!c->tried) ahead_wait(true);
     pthread_mutex_lock(&g_lock);
     if (!c->g && !c->tried && !g_failed && !g_window) {
         c->tried = true;
@@ -4706,11 +4913,11 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
     if (c->g && g_window == c && current() && (c->g->pic.fbo || picture_again(c))) {
         float pos[8] = { -1, 1, 1, 1, -1, -1, 1, -1 }, uv[8] = { 0, 0, 1, 0, 0, 1, 1, 1 }, col[4] = { 1, 1, 1, 1 };
         long long t0 = now_us(), t1;
-        int part[4] = { x, y, x + width, y + height }, holes, i;
+        int part[4] = { x, y, x + width, y + height }, gl[GLAYERS][4], holes, i;
         if (width <= 0 || height <= 0) part[0] = part[1] = 0, part[2] = c->w, part[3] = c->h;
         batch_flush();
         tiling_end();
-        holes = videos_before(c, part);
+        holes = videos_before(c, part, gl);
         g_frame_new = true;
         if (g_timing < 0) {
             struct stat st;
@@ -4755,6 +4962,18 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
             st_box(in);
             p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
+        for (i = 0; holes && i < GLAYERS; i++) {
+            const int all[4] = { 0, 0, c->w, c->h };
+            int o[4], in[4];
+            memcpy(o, gl[i], sizeof(o));
+            box_and(o, all);
+            if (box_empty(o)) continue;
+            in[0] = o[0] * g_cw / c->w, in[2] = o[2] * g_cw / c->w;
+            in[1] = g_ch - o[3] * g_ch / c->h, in[3] = g_ch - o[1] * g_ch / c->h;
+            st_prog(g_prog_present_holes);
+            st_box(in);
+            p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
         capsule_draw();
         if (g_timing) {
             long long f0 = now_us();
@@ -4776,6 +4995,11 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
         g_said.swap_ms += (double)(now_us() - t1) / 1000.0;
         g_said.show_ms += (double)(now_us() - t0) / 1000.0;
         g_said.frames++;
+        if (ok && g_first_waited != -2) {
+            /* (The core's "startup: the first frame" is when it was drawn; this line's time is when it could be seen.) */
+            player_log("gpu: the app's first frame is on the screen; it waited %d ms for what it is shown with", g_first_waited < 0 ? 0 : g_first_waited);
+            g_first_waited = -2;
+        }
         if (ok && g_covers) {
             g_covers = false;
             player_window_covered();
@@ -4845,6 +5069,12 @@ megler_gfx_host player_gpu_host(megler_gfx_host base)
     h.webview_window = h.gl_share_context ? w_webview_window : NULL;
     h.webview_window_shown = w_webview_window_shown;
     h.webview_window_gone = w_webview_window_gone;
+    if (!soft_wanted()) {
+        h.gl_place = w_gl_place;
+        h.gl_window = w_gl_window;
+        h.gl_window_shown = w_gl_window_shown;
+        h.gl_window_gone = w_gl_window_gone;
+    }
     h.draw_canvas = w_draw_canvas;
     /* (The GPU's picture is never read back by it, and base's canvases draw into the memory.) */
     h.canvas_discard = w_canvas_free;

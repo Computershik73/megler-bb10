@@ -5,7 +5,7 @@ round corners within one another, layers and pictures, each drawn there and by t
 
     python3 tools/test-gpu.py [a folder to work in] [a folder with FreeType's headers]
 """
-import ctypes as C, ctypes.util, math, os, random, subprocess, sys
+import ctypes as C, ctypes.util, math, os, random, subprocess, sys, time
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -298,6 +298,61 @@ for n in range(int(os.environ.get('GIVEN', '60'))):
     if not np.array_equal(got[0], got[1]) or not np.array_equal(got[0], got[2]): wrong += 1
 bad += wrong
 print('windows drawn again after their pictures were given back: %d, %d differ' % (n + 1, wrong))
+
+# OpenGL views (gpu.c, w_gl_window): each surface an app draws on is a window of Screen's, where the views have it, seen from its first frame on; the views let it be seen there and nowhere else.
+T.t_gl_window.restype = T.t_views_window.restype = P
+ABOVE, TRANSLUCENT, OVERLAY = 1, 2, 4
+told = lambda w: tuple(T.t_window(P(w), k, i) for k, i in ((0, 0), (1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (4, 0)))
+views = int(T.t_window(P(T.t_views_window()), 3, 0))
+def gl(what, ok, more=''):
+    global bad
+    if not ok: print('  WRONG OpenGL views: %s %s' % (what, more)); bad += 1
+def shown_as():
+    px = np.zeros((H, W, 4), np.uint8)
+    T.t_shown(px.ctypes.data_as(P), W, H)
+    return px[::-1]
+c = Canvas(1)
+first = T.t_gl_window(0, 160, 120, 8, 8)
+gl('a window is given', bool(first))
+gl('of the size asked for, with alpha, not seen yet', (T.t_window(P(first), 5, 0), T.t_window(P(first), 5, 1), T.t_window(P(first), 6, 0), T.t_window(P(first), 0, 0)) == (160, 120, 1, 0))
+T.t_gl_place(0, 10, 20, 80, 60, 0)
+c.color(0xFF908070), c.rect(10, 20, 90, 80, 0, 1, 0), c.rect(120, 100, 150, 130, 0, 1, 0), T.t_show(c.c, 0, 0, 0, 0)
+gl('placed before it has a frame it is not seen', T.t_window(P(first), 0, 0) == 0)
+T.t_gl_shown(0, P(first))
+gl('seen with its first frame, where the view is, under the views', told(first)[:5] == (1, 10, 20, 80, 60) and told(first)[5] < views and not told(first)[6], told(first))
+px = shown_as()
+gl('the views let it be seen there', not px[20:80, 10:90, 3].any(), int(px[20:80, 10:90, 3].max()))
+px[20:80, 10:90, 3] = 255
+gl('and nowhere else', (px[..., 3] == 255).all())
+T.t_gl_place(0, 30, 40, 100, 50, 0)
+gl('moved with the views, not before them', told(first)[1:5] == (10, 20, 80, 60))
+T.t_show(c.c, 0, 0, 0, 0)
+gl('moved', told(first)[:5] == (1, 30, 40, 100, 50), told(first))
+second = T.t_gl_window(0, 100, 50, 5, 0)
+gl('another of the layer waits for its frame, of 16 bits', told(first)[0] == 1 and told(second)[0] == 0 and T.t_window(P(second), 6, 0) == 0)
+T.t_gl_shown(0, P(second))
+gl('and takes the first one\'s place', told(first)[0] == 0 and told(second)[:5] == (1, 30, 40, 100, 50), (told(first), told(second)))
+T.t_gl_gone(P(first))
+gl('one given up is hidden, and there for a moment more', told(first)[0] == 0 and T.t_window_there(P(first)) == 1)
+over = T.t_gl_window(1, 40, 40, 8, 8)
+T.t_gl_place(1, 0, 0, 40, 40, ABOVE | TRANSLUCENT), T.t_gl_shown(1, P(over)), T.t_show(c.c, 0, 0, 0, 0)
+gl('one over the views is over them, and seen through', told(over)[0] == 1 and told(over)[5] > views and told(over)[6], told(over))
+gl('and the views are whole under it', (shown_as()[:40, :30, 3] == 255).all())
+media = T.t_gl_window(2, 40, 40, 8, 0)
+T.t_gl_place(2, 30, 40, 40, 40, OVERLAY), T.t_gl_shown(2, P(media)), T.t_show(c.c, 0, 0, 0, 0)
+gl('a media overlay lies between the others and the views', told(second)[5] < told(media)[5] < views, (told(second), told(media), views))
+T.t_gl_place(0, 0, 0, 0, 0, 0)
+gl('a layer that shows nothing any more is hidden at once', told(second)[0] == 0)
+T.t_gl_place(0, 10, 20, 80, 60, 0), T.t_gl_shown(0, P(second)), T.t_show(c.c, 0, 0, 0, 0)
+gl('and seen again', told(second)[:5] == (1, 10, 20, 80, 60), told(second))
+time.sleep(2.1)
+T.t_show(c.c, 0, 0, 0, 0)
+gl('the one given up is gone two seconds later', T.t_window_there(P(first)) == 0 and T.t_window_there(P(second)) == 1)
+for k, w in ((0, second), (1, over), (2, media)): T.t_gl_place(k, 0, 0, 0, 0, 0), T.t_gl_gone(P(w))
+T.t_show(c.c, 0, 0, 0, 0)
+gl('and the views are whole again', (shown_as()[..., 3] == 255).all())
+c.end()
+print('OpenGL views in windows of their own: tried')
 
 # A page in a window of its own under the views' (gpu.c, page_let_through): what is seen, the views' picture over the page's, is what the page drawn among them would look like -- faded, cut by
 # clips of any shape, with other views over it.

@@ -301,7 +301,7 @@ void Library::onReleases(int code, QProcess::ExitStatus status)
         args["size"] = QString::number(size / 1048576.0, 'f', 1) + " MB";
         m_otaState = tf("ota.summary.found", args);
         /* (This Megler's package says of what blocks its files are: what changed is downloaded, most likely a small part of that.) */
-        emit otaOffer(best, args["size"].toString() + (m_otaDigest.isEmpty() || !QFile::exists(installedPackage() + "/blocks.map") ? QString() : " " + t("bb10.ota.inPart")), notes.left(1500));
+        emit otaOffer(best, args["size"].toString() + (m_otaDigest.isEmpty() || !QFile::exists(installedPackage() + "/blocks.map") ? QString() : " " + t("bb10.ota.inPart")), notes.left(40000));
     }
     log("library: updates: " + m_otaState);
     emit otaChanged();

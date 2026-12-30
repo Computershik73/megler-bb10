@@ -19,6 +19,7 @@
 #include "../elf/mg_elf.h"
 #include "../mg_core.h"
 #include "../ndk/mg_egl.h"
+#include "../run/mg_run.h"
 #include "mg_fd.h"
 
 /* --------------------------------------------------------------- the paths
@@ -1370,6 +1371,11 @@ static void map_files_list(void (*add)(const char *name, void *user), void *user
  * texture found no room at about 1 GB in use. Only Chrome is told: other apps hear what the phone is (the owner's choice,
  * 2026-11-24).
  *
+ * Such a phone's Chrome keeps the pictures of its pages in 8 MB, whatever the screen (GetGpuMemoryPolicy; it counts on tiles
+ * of 16 bits a pixel, which Android has had none of since 8.0). A BlackBerry Passport's screen of 1440x1440 is 8.3 MB: the
+ * tiles past the limit were never drawn, and its pages were in pieces, with what had been there before in the rest (a user's
+ * film of 0.1.0.87 for BlackBerry 10; on a Leap, whose screen is 3.7 MB, with a limit of 2). It is told four screens of it.
+ *
  * And every other browser made of Chromium (Edge, Brave, Vivaldi, ...) has its renderer in a process of its own so
  * (mg_chromium_command_line), with Chrome's --in-process-gpu, --renderer-process-limit=1 and --disable-site-isolation-for-policy but
  * not its low-end mode: a single process fails Chromium's own checks. Microsoft Edge's renderer, on a thread of the browser's,
@@ -1400,17 +1406,40 @@ static bool chrome_itself(const char *package)
         || !strcmp(package, "com.chrome.canary");
 }
 
+/* (The flags chromium-arg-<word>: a switch more for the browser each, to try what one of Chromium's own does: chromium-arg-show-fps-counter.) */
+static void chromium_arg(const char *rest, void *user)
+{
+    char *said = (char *)user;
+    const size_t at = strlen(said);
+    if (at + strlen(rest) + 4 < 600) snprintf(said + at, 600 - at, " --%s", rest);
+}
+
+/* The memory Chrome may take for its pages' pictures (above), in MB: four screens of them, 8 at the least and 64 at the most; 8, its own limit, where no size is known. */
+static int page_pictures_mb(void)
+{
+    mg_surface s;
+    i64 mb;
+    memset(&s, 0, sizeof(s));
+    mg_run_surface(&s);
+    if (s.width <= 0 || s.height <= 0) return 8;
+    mb = ((i64)s.width * s.height * 4 * 4 + (1 << 20) - 1) >> 20;
+    return mb < 8 ? 8 : mb > 64 ? 64 : (int)mb;
+}
+
 /* What the file says to the app of this package; for the caller to free. */
 char *mg_chromium_command_line(const char *package)
 {
+    char more[600] = "";
     const int level = mg_egl_angle_level_ahead();
     const char *depth = level > 0 && level < 0xA100 ? NO_DEPTH_TEXTURES : "";
     /* (The flag no-ref-guard, to try: megler.WebViewFlags says what it leaves out.) */
     const char *guard = sizeof(void *) == 4 && mg_flag("no-ref-guard") ? " --disable-features=PartitionAllocBackupRefPtr" : "";
     /* The renderer in a process of its own (above): every app's, but where the flag says otherwise. */
     const char *own = mg_flag("chromium-single-process") ? "--single-process --in-process-gpu" : "--in-process-gpu --renderer-process-limit=1 --disable-site-isolation-for-policy";
-    if (!chrome_itself(package)) return mg_sprintf("chrome %s%s%s\n", own, depth, guard);
-    return mg_sprintf("chrome %s --enable-low-end-device-mode%s%s%s\n", own, mg_flag("chrome-msaa") ? "" : " --gpu-rasterization-msaa-sample-count=0", depth, guard);
+    mg_flags_each("chromium-arg-", chromium_arg, more);
+    if (!chrome_itself(package)) return mg_sprintf("chrome %s%s%s%s\n", own, depth, guard, more);
+    return mg_sprintf("chrome %s --enable-low-end-device-mode --force-gpu-mem-available-mb=%d%s%s%s%s\n", own, page_pictures_mb(),
+                      mg_flag("chrome-msaa") ? "" : " --gpu-rasterization-msaa-sample-count=0", depth, guard, more);
 }
 
 /*
@@ -2180,6 +2209,10 @@ typedef struct epoll_item {
     bool disarmed;                 /* reported once with EPOLLONESHOT */
 } epoll_item;
 
+/* (app_log_written) */
+#define APP_LOG_FILE "/files/Logs/whatsapp.log"
+#define APP_LOG_STEP "companion/registration/"
+
 typedef struct gobj {
     int type;
     /* Its holds: the descriptors that name it, the calls under way on it, a shared mapping's (mg_fd_hold). Changed atomically
@@ -2193,6 +2226,7 @@ typedef struct gobj {
     bool sqlite;                   /* OBJ_FILE: SQLite locks it (its lock bytes at 1 GB: db_locked), whatever its name */
     u8 flock;                      /* OBJ_FILE, OBJ_DIRFD: its lock by flock: 0 none, 1 shared, 2 exclusive (g_flock) */
     bool nameless;                 /* OBJ_FILE: its name was unlinked, or given to another file, while it was open: fstat says no links */
+    bool app_log;                  /* OBJ_FILE: a log of the app's own whose steps are said in Megler's too (app_log_written) */
     u8 *mem;
     size_t mem_size;
     u64 pos;
@@ -3127,6 +3161,10 @@ static int g_open(const char *path, int flags, int mode)
             ino_path(g, G_IN_OPEN, 0, o->type == OBJ_DIRFD);
         }
     }
+    if (o->type == OBJ_FILE && (flags & 3)) {
+        const size_t p = strlen(path), w = sizeof(APP_LOG_FILE) - 1;
+        o->app_log = p > w && !strcmp(path + p - w, APP_LOG_FILE);
+    }
     fd = fd_new(o);
     if (fd < 0) {
         /* (A named pipe's end goes as one closed: its pipe counted it.) */
@@ -3975,11 +4013,43 @@ static gssize g_read(int fd, void *buf, size_t n)
     return r;
 }
 
+/*
+ * WhatsApp says of a phone that could not be linked by its QR code that something went wrong, and nothing in Megler's log says what: its own log
+ * names every step ("companion/registration/pair-success/invalid state"), in the app's data, where a phone's user does not get at it. Those names, and
+ * nothing else of it, are said here too: a user's log of 0.1.0.86 for BlackBerry 10 has such a refusal, and another's one that was well at the third try.
+ */
+
+bool mg_app_log_step(const char *log, size_t n, size_t *at, char *out, size_t cap)
+{
+    const size_t w = sizeof(APP_LOG_STEP) - 1;
+    size_t i, k = 0;
+    for (i = *at; i + w <= n; i++) {
+        if (log[i] != 'c' || memcmp(log + i, APP_LOG_STEP, w)) continue;
+        while (i < n && k + 1 < cap && k < 100 && log[i] >= ' ' && log[i] < 127 && log[i] != '=') out[k++] = log[i++];
+        out[k] = 0;
+        while (i < n && log[i] != '\n') i++;
+        *at = i;
+        return true;
+    }
+    *at = n;
+    return false;
+}
+
+static void app_log_written(const char *log, size_t n)
+{
+    static volatile i32 said;
+    size_t at = 0;
+    char step[128];
+    while (said < 80 && mg_app_log_step(log, n, &at, step, sizeof(step)))
+        if (mg_atomic_add(&said, 1) <= 80) mg_info("the app's own log: %s", step);
+}
+
 static gssize g_write(int fd, const void *buf, size_t n)
 {
     i32 r;
     WITH_FD(fd, o, -1)
     r = obj_write(o, buf, mg_rw_count(n), false, 0);
+    if (o->app_log && r > 0) app_log_written((const char *)buf, (size_t)r);
     fd_put(o);
     return r;
 }

@@ -14524,7 +14524,7 @@ static void test_compat_profiles(void)
     static megler_codec_host host;
     char model[64];
     const char *from, *to, *why;
-    int i;
+    int i, swaps = 0;
     bool swapped = false;
     say("compatibility profiles: TikTok Lite's where the phone decodes no H.265 on its graphics processor, and nowhere else");
     host = *mg_codec_standin();
@@ -14540,7 +14540,11 @@ static void test_compat_profiles(void)
     CHECK(!strcmp(model, "Redmi Note 7S"));
     for (i = 0; mg_dvm_string_swap_at(i, &from, &to, &why); i++)
         if (!strcmp(from, "x-tt-lite-enable-h265")) swapped = !strcmp(to, "x-tt-lite-enable-h26x") && strstr(why, "TikTok Lite") != NULL;
+        else if (!strcmp(from, "force_first_video_soft_decode") || !strcmp(from, "cold_start_force_soft_decode_num"))
+            /* (A name of the same length that no setting has.) */
+            swaps += strcmp(from, to) != 0 && strlen(from) == strlen(to) && strstr(why, "TikTok Lite") != NULL;
     CHECK(swapped);
+    CHECK(swaps == 2);
     /* Another app, a phone that decodes H.265 there, one whose shell cannot say: nothing. */
     mg_java_compat_decide("com.zhiliaoapp.musically", false, 21);
     CHECK(mg_java_compat_sdk() == 0 && !mg_java_compat_name());
@@ -18035,6 +18039,48 @@ static void test_library(mg_lib *lib, const char *what, const char *scratch)
                 free(line);
             }
             if (on) mg_path_remove(flag, NULL);
+            free(flags);
+            free(flag);
+        }
+        /* The steps of WhatsApp's linking out of its own log: their names alone, none of what is said after a "=", nor of any other line. */
+        {
+            static const char log[] = "2026-12-30 18:29:25.120 LL_I D [77:Conn] companion/registration/start\n2026-12-30 18:29:26 LL_I I x/msg from 79001234567\n"
+                                      "2026-12-30 18:29:27 LL_E E companion/registration/complete/signedDeviceIdentity=c2VjcmV0 more\n"
+                                      "LL_E E [1:main] companion/registration/pair-success/invalid state\r\nlast companion/registration/res";
+            static const char *const steps[] = { "companion/registration/start", "companion/registration/complete/signedDeviceIdentity", "companion/registration/pair-success/invalid state",
+                                                 "companion/registration/res" };
+            char step[128];
+            size_t at = 0, k;
+            for (k = 0; k < MG_COUNT(steps); k++) CHECK(mg_app_log_step(log, sizeof(log) - 1, &at, step, sizeof(step)) && !strcmp(step, steps[k]));
+            CHECK(!mg_app_log_step(log, sizeof(log) - 1, &at, step, sizeof(step)));
+        }
+        /* Chrome's memory for its pages' pictures by the screen: a BlackBerry Passport's square one, a Leap's, a small one and a large one's; no other browser is told, and a flag's word comes last. */
+        {
+            static const struct { int w, h; const char *says; } screens[] = {
+                { 1440, 1440, " --force-gpu-mem-available-mb=32 " }, { 720, 1280, " --force-gpu-mem-available-mb=15 " },
+                { 480, 800, " --force-gpu-mem-available-mb=8 " }, { 2160, 3840, " --force-gpu-mem-available-mb=64 " },
+            };
+            char *flags = mg_sprintf("%s/flags", data && *data ? data : "."), *flag = mg_sprintf("%s/chromium-arg-force-gpu-mem-available-mb=3", flags);
+            mg_surface was;
+            mg_run_surface(&was);
+            for (size_t i = 0; i < MG_COUNT(screens); i++) {
+                char *line, *other;
+                mg_run_surface_start(screens[i].w, screens[i].h, 320, 0);
+                line = mg_chromium_command_line("com.android.chrome");
+                other = mg_chromium_command_line("com.example.browser");
+                CHECK(strstr(line, screens[i].says) != NULL && !strstr(other, "gpu-mem"));
+                free(line);
+                free(other);
+            }
+            if (data && *data) {
+                char *line;
+                mg_file_write_all(flag, "", 0);
+                line = mg_chromium_command_line("com.android.chrome");
+                CHECK(strstr(line, "=64 ") && strstr(line, " --force-gpu-mem-available-mb=3\n"));
+                free(line);
+                mg_path_remove(flag, NULL);
+            }
+            mg_run_surface_start(was.width, was.height, was.density_dpi, was.rotation);
             free(flags);
             free(flag);
         }

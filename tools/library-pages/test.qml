@@ -2,6 +2,7 @@
 import QtQuick 2.9
 import bb.cascades 1.3
 import "store.js" as Store
+import "pages/notes.js" as Notes
 
 Things {
     id: root
@@ -41,6 +42,7 @@ Things {
         function t(k) { return k; }
         function tf(k, m) { return k; }
         function tn(k, n, m) { return k; }
+        function languageName() { return "ru"; }
         function phoneLocale() { return "ru-RU"; }
         function googleServicesInstalled() { return true; }
         function phoneHasKeys() { return true; }
@@ -245,5 +247,17 @@ Things {
         check("an app's settings, where its permissions are asked for", q.count() == 2 && q.at(1).pkg == "a.b" && q.at(1).ready == true);
         megler.askPermissions("a.b");
         check("and no second page over the first", q.count() == 2);
+        news();
+    }
+
+    // A release's text for the update's dialog: the user's language where the notes have it, no marks of Markdown.
+    function news() {
+        var notes = "## Megler 1.2 for BlackBerry 10\r\n\r\n**Good** news, see [the page](https://a.b/c).\r\n\r\n### What is new\r\n- One `flag`\r\n- Two\r\n\r\n---\r\n\r\n### По-русски\r\n\r\n**Хорошие** новости.\r\n\r\n#### Что нового\r\n- Раз\r\n";
+        var en = "Good news, see the page.\n\nWHAT IS NEW\n\u2022 One flag\n\u2022 Two", ru = "Хорошие новости.\n\nЧТО НОВОГО\n\u2022 Раз";
+        check("a release's text in Russian", Notes.plain(notes, "ru", 1500) === ru);
+        check("and in English for every other language", Notes.plain(notes, "en", 1500) === en && Notes.plain(notes, "vi", 1500) === en);
+        check("English where it has no Russian part", Notes.plain("Plain *text*, 2 - 1", "ru", 1500) === "Plain *text*, 2 - 1" && Notes.plain("", "ru", 1500) === "");
+        check("a long one cut where a line ends", Notes.plain(notes, "en", 45) === "Good news, see the page.\n\nWHAT IS NEW\n\u2026");
+        check("the update's dialog opens with it", (function () { megler.otaOffer("1.2", "3 MB", notes); return true; })());
     }
 }

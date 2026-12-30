@@ -262,7 +262,8 @@ case $op in
       echo "step: uninstall $pkg"
       "$P" --tool uninstall megler.$pkg
     fi
-    rm -rf $APKS/$pkg.apk $APKS/$pkg.apk.splits $LIB/$pkg.json $LIB/$pkg.png $LIB/$pkg.home $LIB/$pkg.form $LIB/$pkg.background $APPS/$pkg.png \
+    # (*.arsc: its resource table without the languages nobody asked for, kept beside it by core/src/drivers/mg_java.c.)
+    rm -rf $APKS/$pkg.apk $APKS/$pkg.apk.splits $APKS/$pkg.apk.*.arsc $LIB/$pkg.json $LIB/$pkg.png $LIB/$pkg.home $LIB/$pkg.form $LIB/$pkg.background $APPS/$pkg.png \
       $M/aot/$pkg $M/aot/$pkg.wanted $M/aot/$pkg.framework $M/aot/$pkg.light $M/aot/$pkg.failed $STORAGE/put-data/$pkg $M/shared-files/$pkg
     apps_list
     echo "done: remove $pkg"

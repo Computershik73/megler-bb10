@@ -1101,7 +1101,7 @@ static int compile_main(megler_run_config *run, const char *package, const char 
     struct sched_param p;
     struct flock all;
     char name[256];
-    int policy, said = -1, fd, seconds;
+    int policy, said = -1, fd, seconds, late = 0;
     bool away;
     if (player_other_in_front(beside, name, sizeof(name))) return 6;
     if (!player_code_next(package, in_place, code, sizeof(code))) {
@@ -1133,8 +1133,14 @@ static int compile_main(megler_run_config *run, const char *package, const char 
         const int now = megler_compile_progress();
         if (now >= 0 && now / 10 != said) printf("step: compile %s %d\n", package, said = now / 10);
         away = player_other_in_front(beside, name, sizeof(name));
-        /* (Once the compiler itself is at work: before that it has what other processes wait for -- the system's libraries' records --, and at the very end it is as good as done.) */
-        if (away && !g_compile_left && g_compile_result < 0 && now >= 1 && (now >= 97 || player_compile_rests(package, beside, in_place, second ? 500 : 300, &g_compile_left))) away = false;
+        /*
+         * (Once the compiler itself is at work: before that it has what other processes wait for -- the system's libraries' records --, and at the very end it is as good as done: for four
+         * seconds. TikTok Lite's last split said 97 for seven minutes on the Leap, and went on beside Play Store, whose first frame came after half a minute.)
+         */
+        if (away && !g_compile_left && g_compile_result < 0 && now >= 1) {
+            if (now >= 97 && late < 4000) late += 200, away = false;
+            else if (player_compile_rests(package, beside, in_place, second ? 500 : 300, &g_compile_left)) late = 0, away = false;
+        }
         if (g_compile_ended && g_compile_result < 0) {
             printf("compiled: %s ended before it was\n", package);
             log_write();
