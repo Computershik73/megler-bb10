@@ -2058,3 +2058,10 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   after-update pass (`megler.afterUpdate.done`): `megler-player --tool swipe`/`tap` cannot inject touches from ssh
   (`touch: no input provider context (errno 1)`: the input-provider ability belongs to an app navigator starts), so the library
   is launched by sending `msg::launchApp` to `/pps/system/navigator/control` in a loop until the phone is unlocked.
+
+- Unlocking a locked phone from ssh (BLAC-2's method): root can inject touches with a `SCREEN_WINDOW_MANAGER_CONTEXT`
+  (`screen_inject_event(display, event)`), not `SCREEN_INPUT_PROVIDER_CONTEXT` (errno 1 outside a navigator-started app).
+  `/var/rootdata/bb10-display-on on` wakes the display (idle timeout 3600 s) and `/var/rootdata/bb10-swipe 360 700 360 150`
+  swipes up on a Classic; then `msg::launchApp` in the same ssh command (the screen relocks after ~20 s). Source:
+  `~/Documents/Browser10/engine/tools/bb10-swipe.c`, binaries `engine/build/bb10-swipe` and
+  `engine/tools/bb10-display-on`; both copied to 976e's and c1a2's `/var/rootdata`.
