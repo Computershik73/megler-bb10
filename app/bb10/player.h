@@ -249,7 +249,7 @@ enum { PLAYER_CAPSULE_W = 74, PLAYER_CAPSULE_H = 84 };
 void player_capsule_state(int state);      /* any thread */
 void player_capsule_apply(void);           /* the main loop */
 int player_capsule_want(void);             /* what to show now: PLAYER_CAPSULE_*; any thread */
-const unsigned char *player_capsule_png(int state, int *n);   /* its picture (capsule_png.h's); NULL for none */
+const unsigned char *player_capsule_png(int state, int *n);   /* its picture: the phone's own (capsule.c) or Megler's drawn stand-in (capsule_png.h); NULL for none */
 void player_capsule_gpu(void);             /* the GPU's window draws it in its own frame now (gpu.c): no window of its own */
 /* keyboard.c: the screen kept on while the app asks (megler_display_host), or under the flag keep-awake. */
 megler_display_host player_display_host(void);

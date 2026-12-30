@@ -1,6 +1,8 @@
 /*
- * The capsule BlackBerry 10 shows while a keyboard's Shift or Alt is in use: the system's own pictures of it (sys.dialogservice's
+ * The capsule BlackBerry 10 shows while a keyboard's Shift or Alt is in use: the phone's own pictures of it (sys.dialogservice's
  * images/keyboard/shift.png, shift_locked.png, alt.png and alt_locked.png, as dialogservice draws them for input_service's KeyboardIndicator),
+ * read from the phone at run time (cap_phone_thread: the app cannot read that folder, so the root helper copies them once into
+ * Megler's shared folder), or Megler's own drawn stand-ins (capsule_png.h, tools/capsule-png.py) where the phone's cannot be read,
  * in the top right corner of the app's picture. The system shows its own only for an app that types through input_service's input method
  * (an IMF session, as a Cascades app does); a Java app here types through the player (keyboard.c), so the player shows it: the GPU's window
  * draws it in its own frame (gpu.c), where no other window of the app's can cover it; and where the app is drawn in pixels (the flag
@@ -9,6 +11,7 @@
 #include "player.h"
 #include "capsule_png.h"
 #include "png.h"
+#include "untar.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -70,11 +73,63 @@ static const struct { const unsigned char *png; int n; } k_pics[] = {
     [PLAYER_CAPSULE_ALT_LOCKED] = { cap_alt_locked_png, (int)sizeof(cap_alt_locked_png) },
 };
 
+static const char *const k_phone_names[] = { NULL, "shift", "shift_locked", "alt", "alt_locked" };
+static unsigned char g_phone_png[4][4096];
+static int g_phone_n[4];
+static bool g_phone_ready;
+static pthread_mutex_t g_phone_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool g_phone_started;
+
+/* The phone's own pictures, copied once into Megler's shared folder by the root helper and read from there. Any thread. */
+static void *cap_phone_thread(void *unused)
+{
+    static const char dir[] = "/accounts/1000/shared/misc/megler/capsule";
+    static const char from[] = "/apps/sys.dialogservice/native/assets/images/keyboard";
+    char path[600];
+    int i, got = 0;
+    (void)unused;
+    for (i = 1; i <= 4; i++) {
+        struct stat st;
+        snprintf(path, sizeof(path), "%s/%s.png", dir, k_phone_names[i]);
+        if (stat(path, &st) != 0 || st.st_size < 100 || st.st_size > (off_t)sizeof(g_phone_png[0])) break;
+    }
+    if (i <= 4) {
+        char script[700];
+        snprintf(script, sizeof(script), "D=%s; S=%s; mkdir -p $D; for n in shift shift_locked alt alt_locked; do cat $S/$n.png > $D/$n.png && chmod 644 $D/$n.png; done", dir, from);
+        player_root(script);
+    }
+    for (i = 1; i <= 4; i++) {
+        FILE *f;
+        snprintf(path, sizeof(path), "%s/%s.png", dir, k_phone_names[i]);
+        if (!(f = fopen(path, "rb"))) continue;
+        g_phone_n[i - 1] = (int)fread(g_phone_png[i - 1], 1, sizeof(g_phone_png[0]), f);
+        fclose(f);
+        if (g_phone_n[i - 1] < 100) g_phone_n[i - 1] = 0;
+        else got++;
+    }
+    pthread_mutex_lock(&g_phone_lock);
+    g_phone_ready = got == 4;
+    pthread_mutex_unlock(&g_phone_lock);
+    player_log("capsule: the phone's own pictures: %d of 4 read%s", got, got == 4 ? "" : " (Megler's own drawn ones are used)");
+    return NULL;
+}
+
 const unsigned char *player_capsule_png(int state, int *n)
 {
+    const unsigned char *png;
+    int count = 0;
     if (state <= PLAYER_CAPSULE_NONE || state >= (int)(sizeof(k_pics) / sizeof(k_pics[0]))) return NULL;
-    if (n) *n = k_pics[state].n;
-    return k_pics[state].png;
+    pthread_mutex_lock(&g_phone_lock);
+    if (g_phone_ready && g_phone_n[state - 1] > 0) {
+        png = g_phone_png[state - 1];
+        count = g_phone_n[state - 1];
+    } else {
+        png = k_pics[state].png;
+        count = k_pics[state].n;
+    }
+    pthread_mutex_unlock(&g_phone_lock);
+    if (n) *n = count;
+    return png;
 }
 
 static const char *cap_name(int state)
@@ -125,8 +180,10 @@ static bool cap_post(int state)
     int stride = 0, rect[4] = { 0, 0, PLAYER_CAPSULE_W, PLAYER_CAPSULE_H }, visible = 1, y;
     if (!g_cap_win && !cap_make()) return false;
     if (g_cap_decoded != state) {
+        int n = 0;
+        const unsigned char *png = player_capsule_png(state, &n);
         memset(g_cap_px, 0, sizeof(g_cap_px));
-        if (!player_png_decode(k_pics[state].png, (size_t)k_pics[state].n, g_cap_px, PLAYER_CAPSULE_W, PLAYER_CAPSULE_H, PLAYER_CAPSULE_W * 4)) {
+        if (!png || !player_png_decode(png, (size_t)n, g_cap_px, PLAYER_CAPSULE_W, PLAYER_CAPSULE_H, PLAYER_CAPSULE_W * 4)) {
             player_log("capsule: the picture of %d was not read", state);
             return false;
         }
@@ -152,6 +209,11 @@ void player_capsule_apply(void)
 {
     int want;
     bool gpu;
+    if (!g_phone_started) {
+        pthread_t t;
+        g_phone_started = true;
+        if (pthread_create(&t, NULL, cap_phone_thread, NULL) == 0) pthread_detach(t);
+    }
     if (g_cap_failed) return;
     {
         /* (The flag flags/capsule-test: each capsule shown for two seconds, again and again while the flag is there, for a look at them and the log.) */

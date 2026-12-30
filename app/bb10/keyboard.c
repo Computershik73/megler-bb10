@@ -551,7 +551,7 @@ void player_keyboard_screen(screen_event_t sev)
                 static bool said;
                 if (!said) {
                     said = true;
-                    player_log("keys: a key came with Alt, and goes as Android's key %d of its other character", key);
+                    player_log("keys: a key came with Alt, and goes as Android's key of its other character");
                 }
                 if (flags & KEY_DOWN) {
                     alt_used = true;
@@ -621,7 +621,7 @@ void player_keyboard_screen(screen_event_t sev)
             static int told;
             if (told < 10) {
                 told++;
-                player_log("keys: Alt typed U+%04X (the key came as sym 0x%x, cap 0x%x, modifiers 0x%x)", c, (unsigned)sym, (unsigned)cap, (unsigned)mods);
+                player_log("keys: Alt typed its other character (the key's modifiers 0x%x)", (unsigned)mods);
             }
             alt_used = true;
             if (alt_next == 1) alt_next = 0;

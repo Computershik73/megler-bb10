@@ -2002,3 +2002,19 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   `root-check`, `tap`, `keep-awake`) left on 976e made Megler open Brochure every time it started (`library: open
   ca.brewberry.brochure (asked)`). Removed on both phones.
 
+## The capsule's pictures from the phone, Megler's own drawn fallback, and no key characters in the log (2026-12-30, kb82)
+
+- Upstream objected to BlackBerry's own capsule pictures (sys.dialogservice's images/keyboard/shift.png, shift_locked.png, alt.png,
+  alt_locked.png) being bundled: `app/bb10/capsule_png.h` held their bytes. The player now reads the phone's own pictures at run
+  time: the app cannot read `/apps/sys.dialogservice/native/assets/images/keyboard/` (dialog_service's, mode 640), so a thread
+  started by `player_capsule_apply` (`cap_phone_thread` in `capsule.c`) has the root helper copy them once into
+  `/accounts/1000/shared/misc/megler/capsule/` (mode 644) and reads them from there; its log line is `capsule: the phone's own
+  pictures: 4 of 4 read`.
+- The bundled fallback is now Megler's own drawing (`tools/capsule-png.py` -> `app/bb10/capsule_png.h`): the same 74x84 box, a
+  rounded square in the phone's colours (black at 80% or #0092cc at 80%) with an up arrow for Shift or the letters ALT for Alt
+  drawn by the script. Nothing of BlackBerry's is in the tree or the package; where the phone's pictures cannot be read the log
+  says `capsule: the phone's own pictures: N of 4 read (Megler's own drawn ones are used)` and the drawn ones are shown.
+- No key's character goes into the log: `keyboard.c` logged `keys: Alt typed U+%04X (the key came as sym 0x%x, cap 0x%x, ...)`
+  (the typed character itself, up to ten times) and `keys: a key came with Alt, and goes as Android's key %d ...` (the key code,
+  which names the character). They now say only `keys: Alt typed its other character (the key's modifiers 0x%x)` and `keys: a key
+  came with Alt, and goes as Android's key of its other character`; `shift_said`'s lines never had a letter in them.
