@@ -1928,3 +1928,52 @@ goes to Android as that character's key and its release matches it (`alt_sym`/`a
 (`13 checks, 0 failed`; the whole harness passes). The 19:56 Brochure log on 976e shows the user's Alt holds and taps
 (`capsule: alt shown`/`hidden`, `keys: a key came with Alt, and types its other character` at 351696 ms). kb79 (`d5f9c0d9...`) is deployed
 to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1a2.
+
+## 0.1.0.84 from this fork, and an update that updates the apps (2026-12-29, on a Classic)
+
+- The library's update check now reads this fork's releases (`LibraryMore.cpp`: vietsman/megler-bb10, not the upstream repository;
+  build 84, 5cc2afe05). Release v0.1.0.84 on vietsman/megler-bb10 carries `Megler-BB10-0.1.0.84.bar` (479,755,024 bytes, cksum
+  2376949671), built from upstream 0.1.0.83's BAR with the library and the player rebuilt from the merged tree (upstream 0.1.0.84's
+  video fix, 29cdb94e9, with this fork's keyboard and name changes).
+- The user's own update from inside the library left the apps' players behind: every app has its own copy of `native/megler-player`
+  under `/apps/megler.*`, and only the library's own copy was new. The library now looks at every app's player after an update: it
+  compares the copy with the new one (sha256), replaces the stale ones, and logs what it found and did. On 976e the 21:43 launch after
+  installing 0.1.0.84 logged `library: after the update to 0.1.0.84: 5 app(s) to be looked at (all): ca.brewberry.brochure
+  com.android.settings com.aurora.store com.whatsapp org.bb2droid.hwtest`, each app `same:`, then `library: after the update: 5 app(s)
+  have all of it with the new player, 0 made again` and `after the update: done`; `megler.afterUpdate.done=0.1.0.84` in settings.ini
+  keeps it from running again. All 9 `/apps/megler.*/native/megler-player` on 976e were then the new kb80 build.
+- Removing `megler.ota.last` from `$M/settings.ini` and relaunching the library made the next check log `library: updates: Megler
+  0.1.0.84 is the newest for BB10, asked GitHub at 03:46` (the new URL, GitHub answered).
+
+## BlackBerry 10's own name where an app is told what cannot run (2026-12-29, kb80, on a Classic)
+
+- WhatsApp's page, opened on the phone, said "Windows 10 Mobile is a 32-bit system and cannot run it". The sentence comes from the core
+  (`mg_base.h`: `MG_SYSTEM_NAME`, `MG_SYSTEM_32BIT`), which named the system the code was written for. On `__QNXNTO__` they are now
+  "BlackBerry 10" and "BlackBerry 10 is a 32-bit system" (0c22f1ad6). kb80 (`830b7c1c...`) was deployed to the 9 app dirs on 976e.
+
+## Aurora Store downloaded WhatsApp's arm64-v8a split: Build.RADIO was empty (2026-12-29, framework dex + kb81, on a Classic)
+
+- The apk Aurora downloaded was 32-bit only in name: Play served the phone `com.whatsapp.apk.splits/config.arm64_v8a` (with xxhdpi and
+  i18n splits), which a 32-bit BlackBerry 10 cannot run. Aurora's own log had said why: `Active device spoof is invalid, disabling it ...
+  missing required key: Build.RADIO`. gplayapi's `DeviceRegistry.parse` requires a non-empty `Build.RADIO` for the device config
+  Aurora sends to Play; the framework's `Build.getRadioVersion()` returned `""`, so Aurora threw this device's profile away and fell
+  back to its bundled one (Pixel 9a: arm64-v8a, 420 dpi), and Play chose the 64-bit split for that.
+- The authentic value is the phone's modem firmware. BlackBerry 10's radio service publishes it in PPS
+  (`/pps/services/radioctrl/modem0/status_public`, `radio_device_info.modem_fw_version`:
+  `M8960A-AAAATCZM-6.1.02149  1  [Feb 04 2016 04:00:00]`); the BB10 Android runtime's own `build.cfg` has no radio property.
+  `phone.c`'s `tell_cellular` reads it (and logs `phone: the modem's firmware is %s`), and `megler_set_radio_version`
+  (`mg_api.c`; `mg_java.c`'s `g_radio_version` and the sysprop `gsm.version.baseband`) hands it to Java. `megler.Native.radioVersion()`
+  is the new native method; `Build.getRadioVersion()` returns it, and `SystemProperties` answers `gsm.version.baseband` with it;
+  before the shell has said anything it is `"unknown"`, never empty (4a69f32d6 made it "unknown" first; the PPS value replaces that).
+- Deployed to 976e: the framework dex rebuilt from this tree (`megler-framework.dex` ca567179..., `megler-framework-classes2.dex`
+  e1026d55...) and compiled on the phone with `fw-compile.sh` into `oat/arm/megler-framework*.odex/.vdex`, the boot image
+  (`boot.oat` 1b9780c6..., `boot.vdex` 7361322a..., `boot.art`) and `boot.id` rewritten; kb81 (`97e98afb...`) to all 9 app dirs.
+  Aurora's log then showed `player: phone: the modem's firmware is M8960A-AAAATCZM-6.1.02149  1  [Feb 04 2016 04:00:00]`, ART started
+  on the new images, and no `Active device spoof is invalid`, `missing required key: Build.RADIO` or `UnsatisfiedLinkError`
+  (the new framework with the old player threw `No implementation found for java.lang.String megler.Native.radioVersion()` until
+  kb81 was in place, so the dex and the player ship together).
+- c1a2 could not take the update: its library 0.1.0.49 process (309010609) is stuck in the kernel (`/proc/309010609/as` answers
+  `Server fault on msg pass`, it ignores kill -9, and its log has stood at `inbox -` since 2026-12-28 19:42), so the installer's
+  `msg::terminateDname` to navigator is answered `res: err` and the transaction ends `failure 500 /pps/system/navigator/control`.
+  It needs a reboot before 0.1.0.85 can be installed there.
+
