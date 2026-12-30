@@ -1606,6 +1606,107 @@ The first evening since 0.1.0.53 that the phone's screen could be used. What it 
 the phone locked; `flags/tap` taps, swipes and types in it. The screen itself is read by `--tool shot` at a priority of 25 (`on -p 25`): at 10 it took up to a minute beside a playing video. The flag `say-views-<s>` writes the trees of the
 app's windows into its log. At night `backlight` says 0.000 for a lit screen: the power key would lock it.
 
+**Where Play Store's start goes now**, by ART's own samples (the flag art-trace-<from>-<to>): 0.35 s its main thread waits for the Google Services Framework's provider, which adds up a digest of its whole table as it is made, on
+Android once in a process of its own; 0.17 s one read of a drawable out of an APK, not yet understood; 0.07 s Google Play services' resource table cut; ICU's units and number formats made anew at each start, 0.1 s of another core.
+
+## The WebView brought up to 136.0.7103.129 (2026-12-28 evening, on a Classic)
+
+(136 was tried first; 140.0.7339.15 replaced it and is the WebView the fork's main carries -- see the 140 section below.)
+
+The phone's WebView was 128.0.6613.88 (Android 15). The newest AOSP WebView that is a drop-in for our Android 15 overlay is **136.0.7103.129** (Android 16 QPR1): its `classes.dex` calls no framework API the overlay lacks, and its `libwebviewchromium.so` imports no symbol Megler lacks beyond `AInputEvent_release`. 133.0.6943.137 is an equally clean fallback; 140.0.7339.15 adds `DisplayManager.getDisplayTopology`, `DisplayTopology.getAbsoluteBounds`, `AconfigPackage.load`/`getBooleanFlagValue`, `AAudioStreamBuilder_setDeviceId`, `AAudioStream_getDeviceId` and a V8 TLS guard symbol; 145.0.7632.218 adds `SelectionActionMenuClient` + `WebViewDelegate.getSelectionActionMenuClient`, `AccessibilityEvent.setTextChangeTypes`, `TextAttribute.isTextSuggestionSelected`, `Context.updateServiceBindings`, `AIBinder_*`, `AParcel_*`, `AStatus_*`, `ANativeService_*`, `pthread_gettid_np` and `libbinder_ndk.so`. The draw functor ABI (`draw_fn.h`) is byte-identical from 128 to 145, the plat_support natives are the same, `WebViewChromiumFactoryProviderForT` is present in all, minSdk 26, targetSdk 35, armeabi-v7a, and DT_NEEDED is the same for 128 to 140.
+
+The 136 APK is 90,519,040 bytes, SHA-1 `f1a1dcf3c9259dfaa5504db3e6131896a8f2150c`, git blob `5b91211ceb4fb87097ed6ee448a9ffe3899649e1`, from `android16-qpr1-release` commit `9037cdbb9b19590479b79e27c6693110381ce7ff`, folder `136.0.7103.129/arm`. The 133 fallback is 89,518,935 bytes, SHA-1 `01742984f2260b6d8b9ae347822b7ccaf2416aec`, blob `484fe29b3eaabf646716fb52d586d3f481d5d506`, `android16-release` commit `57206b62c3d8fded926bef051a219147e61c1dc1`. `tools/webview-fetch.sh` fetches 136.0.7103.129.
+
+What changed for it:
+
+- `core/src/ndk/mg_ndk.c`: `AInputEvent_release` is a no-op (Megler's events are its own structs; 136's library calls it to release events).
+- `core/framework-overlay/megler/WebViewFlags.java`: the command-line hook is a table of known classes now (`COMMAND_LINE`): 136's obfuscated CommandLine class is `WV.Yd`, its instance in static field `d`, `a(String,String)` appendSwitchWithValue, `b(String)` getSwitchValue; 128's was `WV.id` with `c()`, `b`, `d`. `flags()` handles 136 (only `show-composited-layer-borders` and `webview-verbose-logging`; `HitTestOpaqueness` is gone in 136) and 128 (with upstream's `!guardless()`).
+- On the phone: the 136 APK is at `$M/android/app/webview/webview.apk`; the old 128 APK and its oat are kept as `$M/webview-128.apk.bak` and `$M/webview-128-oat.bak`. Brochure with the 136 WebView and the old framework loaded it (`libwebviewchromium.so at 41d4e000 (76928 KB)`, 12,018 ms to load before its constructors, three weak imports nobody provides: `OPENSSL_memory_alloc`/`free`/`get_size`), the GPU path worked, but the log said the switches were not put on its command line (the class was known for 128 alone) and the developer-mode flags were checked against 128 — hence the WebViewFlags change.
+
+The framework from the merged tree (0.1.0.78 + the WebView 136 update) is 8,564,608 and 4,043,176 bytes (7,562 classes, 3,508 sources; left out: `megler/IntegrityProfile.java`, `megler/KeyboxAttestation.java`, `megler/Monkey.java`); compiled on the phone: `megler-framework.odex` 9,376,168, `.vdex` 8,618,936, `.art` 1,028,096; `megler-framework-classes2.odex` 6,521,256, `.vdex` 4,104,804, `.art` 471,040; `boot.id` rewritten with the new SHA-256s.
+
+## The WebView's pages drawn straight into the window (item 2, 2026-12-28 night, on a Classic)
+
+The WebView's render thread used to draw Chromium's functor into a pbuffer texture and hand the texture's name to the shell, which drew it as a quad (the shared-context handoff of PR #5). Now the render thread draws straight into a Screen child window of its own (a "presenter", z-order 1, under the shell's window, RGBA8888, SCREEN_USAGE_OPENGL_ES2|WRITE, sensitivity never, 3 buffers, the view's size) and swaps it; the shell's window cuts a transparent hole where the view is drawn (an alpha-0 quad, as the video hole is) and positions the presenter at the view's place. No texture, no fence, no texture_frame handoff.
+
+What changed:
+
+- `core/include/megler.h`: `megler_gfx_host` gains `webview_window(user, id, width, height)` and `webview_window_gone(user, id)`.
+- `core/src/drivers/mg_java_webview.c`: `wv_functor` gains `dsurf`, `dw`, `dh`; `wv_egl` resolves `create_window_surface` through `mg_egl_host_native("eglCreateWindowSurface")` (the host's own EGL function, not the core's override that takes an `mg_nwindow *`) and `swap` through `mg_egl_host("eglSwapBuffers")`; `wv_prepare` binds FBO 0 when direct; `wv_draw` creates the window surface on the presenter's Screen window, makes it current, draws, and swaps, skipping the fence/texture_frame path; `wv_releases` destroys the surface and tells the host the window is gone. The flag `no-webview-direct` turns it off.
+- `core/src/ndk/mg_egl.c`/`mg_egl.h`: `mg_egl_host_native(name)` returns the host's own EGL function (bypassing the core's overrides).
+- `app/bb10/gpu.c`: `gpresenter` table (`g_presenters[8]`), `w_webview_window`/`w_webview_window_gone`, `presenters_after`/`presenters_none`, `presenters_shot` (composites the presenter's buffer into the shot), and in `w_draw_texture` the hole cut plus the presenter's position/size/visibility; when the view cannot be drawn direct (not upright, transparent, complex, rounded, clipped, or the window is lost) it falls back to the texture path in the same frame.
+
+Verified on the phone (Brochure, Classic): `gpu: the WebView's direct window made, 768x768` / `768x704`; `webview: slow frame 1: setup 104.7 ms, Chromium 28.2 ms, swap 5.0 ms`; `webview: draw functor 1 drawn 1 times, 137984 us each (the last 720x720 of a 768x768 direct window)`; steady state `gpu: 10 s: 33 frames, 5.1 ms showing each (3.2 of it the swap)` and `gfx: the render thread, 5.5 s: 21 frames ... 0.7 ms drawing the lists and 5.3 ms showing each` (the texture path was 13-18 ms showing each); the composited shot shows the Brochure start page and the whatismybrowser page with the right colours and upright.
+
+## 128.0.6613.88 against 136.0.7103.129 (2026-12-28 night, on a Classic)
+
+Same phone (720x720), same player (direct rendering), same framework, same page (`v8e.html`), warm launches:
+
+| Metric | 128.0.6613.88 | 136.0.7103.129 | Better |
+|---|---|---|---|
+| `libwebviewchromium.so` load (warm) | 188 ms | 137 ms | lower |
+| Startup to first frame (warm) | 2.54 s | 2.32 s | lower |
+| First draw, functor 1 (720x720) | 79.6 ms | 73.5 ms | lower |
+| First draw, functor 2 (720x690) | 33.2 ms | 33.2 ms | lower |
+| `gpu: 10 s` showing each | 5.8 ms (4.1 swap), 65 frames | 6.2 ms (4.7 swap), 55 frames | lower |
+| Render thread: drawing lists / showing each | 0.8 ms / 10.9 ms | 0.6 ms / 5.8 ms | lower |
+| Java frame work (draw traversal) | 78.5 ms avg (24.5 ms traversal) | 35.3 ms avg (23.7 ms traversal) | lower |
+| V8 `shaHoisted` best | 31,250/s | 41,322/s | higher |
+| V8 `shaPerCall` best | 888/s | 1,134/s | higher |
+| Tile-memory warnings | 0 | 0 | lower |
+
+Steady-state drawing is the same on both (the 5-6 ms showing-each is the direct-window swap, not the WebView version); startup and first draw are within noise; 136 is the faster JS engine here (about 30% on the hoisted benchmark, 28% on the per-call one). The earlier 136 load-time regression (16 s) was the missing compiled oat, not the version: with its oat 136 loads in 137 ms warm.
+
+The 128 WebView's compiled oat was stale: with it, 128 died on `Array resource ID #0x2100003` (its compiled `WV.zo.<init>` called `obtainTypedArray` with `0x02100003`); with the oat removed, 128 runs from the APK's dex (its R class IDs are `0x7F10xxxx`, package `0x7F`, which the framework resolves). 136 was restored on the phone with its oat then; 140 since, 2026-12-29.
+
+## The shell's window given three buffers: showing each at 128's cost (2026-12-28 late, on a Classic)
+
+The shell's window (`g_child`, the canvas the app draws into and presents) had two buffers; with two, the swap waited for the compositor to finish with the buffer being replaced. `app/bb10/gpu.c` now asks for three (`screen_create_window_buffers(g_child, 3)` in `window_make` and `window_fit`), so the present can move on while the compositor still reads the previous buffer.
+
+Measured on the same Classic (720x720), same player, same framework, on a steady CSS animation page (`anim.html`, 25 s after launch) and on the V8 page (`v8e.html`):
+
+| `gpu: 10 s` showing each | 128.0.6613.88 | 136.0.7103.129 before | 136.0.7103.129 after |
+|---|---|---|---|
+| Steady animation page | 2.8 ms (1.8 swap), 341 frames | 3.3 ms (2.1 swap), 291 frames | 2.9-3.3 ms (1.9-2.1 swap), 288-307 frames |
+| V8 page | 3.6 ms (2.4 swap), 53 frames | 6.2 ms (4.7 swap), 55 frames | 4.5-4.6 ms (2.7-3.3 swap), 42-43 frames |
+
+With three buffers 136's showing-each is equal to 128's on the steady page (2.9 vs 2.8 ms) and better than the previous 136 measurement (6.2 ms on the V8 page, 3.3 ms on the animation page). The `webview-gpu-full` flag was tried and made no difference (288 frames, 3.2 ms); it was removed. 136's animation frame rate was first measured at 29-31 fps against 128's 34 fps; that was a measurement artifact (the window included the page load) — with the tap at 14 s both measure 341 frames in 10 s (see the next section).
+
+## The WebView's own cost on 136, and a WebView-only test app (2026-12-28 late, on a Classic)
+
+The 3-buffer section's "136's animation frame rate is 29-31 fps against 128's 34 fps" was a measurement artifact: the 10 s window included the page load, because the tap at 12 s came before the start page was ready (the AdBlocker start page takes about 7 s). With the tap at 14 s, 136 (no flags) measures `gpu: 10 s: 341 frames, 2.9 ms showing each (1.9 of it the swap)` = 34.1 fps, the same 341 frames as 128's run; steady state `gfx: the render thread, 5.0 s: 171 frames` (34.2 fps) and `java: frames 5.0 s: 171 drawn, 27.4 ms each (draw traversal 23.4)`. 136 is equal to 128 on the animation page.
+
+Where a draw's time goes, measured on 136 (Brochure, animation page): `webview: draw functor 2 drawn 300 times, 23749 us each (setup 1416, Chromium 20815, swap 1517)`; the UI thread waited 22-23 ms per ask (`webview: draw functor 2 asked ... the UI thread waited ... us each`). The WebView RenderThread's own CPU is low (about 4 ms per draw): Chromium's `draw_gl` is mostly waiting for the renderer's frame, not drawing. A frame is about 30 ms: the UI thread's frame work (27.4-27.9 ms, draw traversal 23.4-24.0 ms, dominated by the WebFunctors.draw wait) plus about 2 ms; the shell's render thread is only 0.6-0.7 ms drawing lists and 2.9 ms showing each.
+
+What changed:
+
+- `core/src/drivers/mg_java_webview.c`: `wv_functor` gains `setup_ns`, `chromium_ns`, `swap_ns`; `wv_draw` adds them up and the "draw functor N drawn M times" log (now every 60 draws) prints `(setup, Chromium, swap)`; `W` gains `ask_ns` and `asks`, and `wv_ask` logs every 60 answered asks the UI thread's average wait.
+- `core/framework-overlay/megler/WebViewFlags.java`: `switches()` calls `webviewFlags()`, which reads the app's `<data>/flags/webview-flags` (one switch a line, `name` or `name=value`, a leading `--` stripped, `#` and empty lines skipped) and puts them after the fixed switches. The framework was rebuilt (dex 8,564,608 and 4,043,680 bytes) and compiled on the phone; the log shows the switches on the WebView's command line (bare switches print as `=null` in the log because it prints `getSwitchValue`).
+- `core/tests/app/wvbench/`: **WV Bench**, a test app that is one WebView filling the window (JS on, URL from `<data>/flags/wvbench-url` or `http://192.168.0.100:8137/anim.html`, fullscreen theme, package `megler.test.wvbench`), for measuring the WebView with no shell chrome and no Brochure. A second build with package `wvbench.test` (app id `megler.wvbench.test.testDev_vbench_testa4f7af33`) was made to get a fresh app id.
+
+Switch tests on 136 (Brochure, animation page): `enable-gpu-rasterization ignore-gpu-blocklist num-raster-threads=2 enable-zero-copy` is worse — `draw functor 2 drawn 300 times, 31900 us each (setup 2340, Chromium 27919, swap 1641)`, 147-149 frames/5 s (29.4-29.8 fps), `gpu: 10 s: 298 frames`. `num-raster-threads=4 enable-partial-raster force-gpu-mem-available-mb=128` makes no difference (`Chromium 20840-21465`, `gpu: 10 s: 338 frames`, 171 frames/5 s). GPU rasterization on the Adreno 225 is worse; the flags file was removed afterwards.
+
+WV Bench 2 (package `wvbench.test`, launched by the navigator, fullscreen 720x720 WebView, anim.html, 136): `gpu: 10 s: 292 frames, 3.3 ms showing each (2.1 of it the swap)` (29.2 fps); steady 5 s `gfx: the render thread: 160 frames, 0.6 ms drawing the lists, 2.9 ms showing each` (32 fps); `java: frames 5.0 s: 161 drawn, 28.8 ms each (draw traversal 25.1)`; `draw functor 1 drawn 780 times, 25821 us each (setup 1156, Chromium 23076, swap 1588)`, the UI thread waited 26000 us each. With nothing but the WebView, 136 is 29-32 fps and the whole cost is Chromium's own draw (23 ms); the shell's part is 0.6 ms of lists and 2.9 ms showing. The slight drop against Brochure's 34 fps is the larger surface (720x720 fullscreen against 720x636).
+
+The first WV Bench app id (`megler.megler.test.wvbench.testDev_est_wvbenchc8199cd5`) was blocked by the navigator's permission dialog: it appeared on the first launch, timed out after 30 s, and later launches failed with `unable to send windowState message ... not connected`; the dialog did not reappear after uninstall and reinstall. The fresh app id (`megler.wvbench.test.testDev_vbench_testa4f7af33`) launched with no dialog. The 128 WebView crashed on page load when swapped in for comparison: `Chromium ran out of memory asking for 335593472 bytes (320 MB)` (its OOM trap, breakpoint at pc 5afba358 in `libwebviewchromium.so`); 136 was restored afterwards.
+
+## The WebView updated to 140.0.7339.15, and a view of a file sees descriptor writes (2026-12-29, on a Classic)
+
+140.0.7339.15 (Android 16 QPR1) is the WebView the fork's main carries (128.0.6613.88 is still handled by `WebViewFlags`). It runs on the same framework with no additions (the APIs it adds are not hit by the test pages). Its obfuscated CommandLine class is `WV.su` (static field `d`, `a(String,String)` appendSwitchWithValue, `b(String)` getSwitchValue), in `WebViewFlags.COMMAND_LINE`; with it the switches are put on 140's command line (`the WebView's command line has --force-gpu-mem-available-mb=64 ...`). Its APK is 90,862,891 bytes (SHA-1 `f898c8c95a3cd64119e135802c5fd85f1e388e3a`, blob `47f7baac42e40925e84f859d200e713c6329354c`, `android-16.0.0_r4`, `tools/webview-fetch.sh` fetches it); its dex is compiled with `mg_tests --dex2oat` (`$M/bin/wv-compile.sh`, exit 0, 11.9 s, `webview.odex` 6,623,656, `webview.vdex` 31,070 -- the vdex is small because 140's `classes.dex` is stored uncompressed in the APK). The oat is loaded: the memory census shows `ART's compiled code 15 MB in 4 views of its files` against 9 MB in 3 without it (the mmap line is not logged for the WebView's oat).
+
+Measured on the Classic, same state, back to back (Chromium draw / render-thread frames per 5 s / `gpu: 10 s` frames / Java frame work with draw traversal):
+
+| Metric | 128 dex/JIT | 140 + oat |
+|---|---|---|
+| Chromium draw | 18.2-18.4 ms | 19.1-19.4 ms |
+| Render-thread frames / 5 s | 196-198 | 187-194 |
+| `gpu: 10 s` frames | 392 | 381-382 |
+| Java frame work (traversal) | 23.9-24.2 ms (20.8-21.0) | 24.3-25.0 ms (21.2-22.1) |
+
+140 + oat is about 5% behind 128's dex/JIT on Chromium draw, 3% behind on render-thread frames and 2.5% on the Java side; 136 + oat was about 7% behind. 133.0.6943.137 measured 31.3 ms (an outlier, not a midpoint), so the 128-to-140 difference is not a monotonic renderer/GPU regression a version bisect can isolate; no Chromium switch (~25 tested) closes it.
+
+On QNX a page already faulted into a `MAP_SHARED` mapping does not see a write made through a descriptor (`msync(MS_INVALIDATE)` gives it back to the file's). Megler's read-only views of files are host `mmap`s and were not in the copies mechanism that keeps shared mappings in step with descriptor writes; `mg_tests`' `t_mremap_file` returned -12. Fixed in `core/src/bionic/mg_libc_mem.c`/`mg_libc_io.c`/`mg_fd.h` and `core/src/host/mg_host*.c`: views are registered with the file's copies, a write through a descriptor invalidates the written pages of each view, and `file_remap` names the host-opened descriptor with the guest path. The `mg_tests` suite on a Classic is 22,771 checks, 0 failed (run one at a time: two share `$M/scratch-mg`).
+
 **Where Play Store's start goes**, by ART's own samples (the flag art-trace-<from>-<to>), and what was done about it (core 1067f0317; docs/PERFORMANCE.md of megler-w10m's, "What an app with Google Play services reads of theirs as it
 starts"): its main thread waited 0.2 s for the Google Services Framework's provider, which reads and digests its whole table as it is made, on Android once in a process of its own, and read for 0.24 s what Google Play services are. Under
 qemu the second is a tenth now; not measured on the Leap yet. The "0.17 s one read of a drawable" of the first samples was none: the sampler had not run for 172 ms, both processors busy, and what ran meanwhile was put down to what had
@@ -1689,3 +1790,232 @@ What a page costs (`probe/coldways.c`, as an app's user, the phone at rest): 0.2
 So there are 15,000 pages at a quarter of a millisecond, and fewer pages is what helps. To be tried on the phone, in this order, each by a flag that is there: the code file not brought in whole (files-ahead-image, no-files-ahead); the
 image compressed (art-image-lz4: 7.7 MB in place of 20.8, read by one and unpacked in some 0.1 s; Google Play services' 6.4 of 25). Then, not begun: the methods a start runs beside each other in the code file (dex2oat puts them so by the
 profile's word, which Megler's notes of what ran do not say of compiled methods), and the DEX files' tables and strings in a compressed file of Megler's own, 21 MB of Play Store's.
+
+## WebView presenter windows at the view's whole box, z-ordered by the views' draw order (2026-12-29, on a Classic)
+
+Brochure's chrome bar (in the old two-WebView build, a transparent WebView over the page) was drawn under the page: the bar's window showed only part of its picture and the page covered the rest. Two causes, both in `app/bb10/gpu.c`:
+
+- The presenters were z-ordered by creation (the shell's window is at 10, the presenters under it), so whichever view was created first was on top; the order the views are drawn in the frame was not used.
+- The hole and the presenter's window were clipped to the frame's damage part (`w_draw_texture` clipped `open` to `s->clip`, which `frame_draw` narrows to the part drawn again): a partial frame shrank the presenter window to the part, leaving a black strip where the picture kept its hole from the frames before (rows 690..720, the bar cut at 690).
+
+What changed (commit `4e36d2d04`):
+
+- `presenters_before()`: before the views' picture is shown, each shown window's zorder from the rank its view was drawn in the frame (2 + rank, under the shell's window at 10), and `g_wv_holes` is the number of windows shown (for `videos_after`).
+- `presenters_frame_start()`: the frame's notes (`holed`, `drawn`, `rank`, `g_presenter_z`) reset at the start of the views' window's frame (`w_save` at depth 0).
+- `gstate.aclip`: the clip the views asked for alone, without the part of the frame drawn again (`gpu_canvas.part` is the first clip rect the frame gives, right after the frame's `w_save` at depth 1 on `g_window`); `layer_open()` clips `aclip` to the layer's bounds. The window's box is the view's place clipped to `aclip` and the canvas (`place ∩ aclip ∩ canvas`), and the present pass's hole re-open uses `pr->box` with the picture's own alpha instead of `pr->open`.
+- `presenters_after()`: only the notes reset; a window is hidden when its view is drawn as a texture (`drawn`), not when the view drew nothing in the damaged part.
+- `presenters_shot()`: each shown window at its box, lowest zorder first, writing only where the picture's alpha is 0; `presenters_none()` hides shown windows. The windows are alpha-blended (`SCREEN_TRANSPARENCY_SOURCE_OVER`, `SCREEN_PRE_MULTIPLIED_ALPHA`), the shell's window at z 10.
+
+Verified on the Classic (976e) with Brochure, player built from this tree (kb36): the old two-WebView build draws the bar full 648..720 over the page before and after scrolling, no black strip; ANDR-1's native-chrome Brochure (one WebView 720x690, a native bar at 640..720) shows the expanded bar over the page before and after scrolling, with no near-black pixel in rows 600..719.
+
+Left as is: in occasional frames of the old two-WebView build the chrome's hole is drawn before the page's in the frame (ranks swap for that frame); not seen on screen. The native-chrome Brochure has one WebView, so it cannot happen there.
+
+## The framework dex and its oat brought back in line on the phones (2026-12-29)
+
+The 08:26 framework build (dex 8,521,572 and 4,117,324 bytes; sha256 `5b419ef3...` and `ac75755f...`) was compiled on 976e at 08:27 against the old dex still in `aot/fwroot/megler-art` (odex 9,376,168 / 6,521,256 = the old compile's sizes), while `android/framework` already had the new dex. Both 976e and c1a2 were brought in line: the new dex copied into `aot/fwroot/megler-art`, `fw-compile.sh` run as devuser (odex 9,372,072 / 6,623,656, `.art` 1,019,904 / 479,232; vdex 8,575,980 / 4,178,904 on 976e, 8,576,976 / 4,179,124 on c1a2), then `fw-deploy.sh` (oat copied to `android/framework/oat/arm`, `boot.id` rewritten by `bootid.py`, each app's `dalvik-cache` cleared, `android/.megler-stamp` touched). `boot.id` on both now lists the new dex's hashes with the new oat's. The kb36 player (built from the presenter fix) was deployed to all 14 Megler apps on c1a2 (they share one hardlinked inode) and Brochure launched and rendered there.
+
+## The library's black screen on 976e: its app directory belonged to another group (2026-12-29)
+
+From the phone's restart at 00:49 until 16:59 the library app on 976e started with no texts and did nothing: its log read `Megler ? started`, `texts in en (0 of them)`, and every step ended `/bin/sh: /accounts/1000/appdata/megler.library.testDev_ler_library49e6a0b7/app/native/megler-lib.sh: Permission denied` (its page showed no words, the black screen the user saw). The library's files were all there and readable as `devuser` and as `apps`.
+
+What the launcher does: an app's process runs as uid 100 (`devuser`) with the supplementary groups of its app directory — `/apps/<app>`'s group. On 976e `/apps/megler.library.testDev_ler_library49e6a0b7` was owned `devuser:1000_shared` (the only Megler app so; all the others are `apps:dev<k>`, and the library's own appdata directory is `apps:dev0`), so the launcher gave the library's process `u100.g1001.g1000.g1005.g1001.g750` — no `g900` (dev0), where the Brochure player's was `u100.g901...` (dev1) (slog2: `sys.dialogservice ... connecting peer:@control...u100.g1001...` and `PerimeterEventHandler ... uid 100 gid 1001`). While the app's `native` directory was readable by `1000_shared` the library worked anyway; when the players were deployed into every app at Dec 28 19:30 and each `native` became `apps:dev<k>` 770, the library's process could no longer traverse its own `native` directory: `version.txt` unreadable (`?`), `assets/strings/en.json` unreadable (0 texts), `megler-lib.sh` not openable by `/bin/sh`. c1a2 was not affected: its `/apps/megler.library...` is `apps:dev0`.
+
+Fixed on 976e with `chown apps:dev0 /apps/megler.library.testDev_ler_library49e6a0b7` and a relaunch: the library now starts `Megler 0.1.0.51 started`, `texts in en (1114 of them)`, installs the home-screen apps, answers the root check and compiles. When installing the library app, check its `/apps` directory's group against its appdata directory's `dev<k>`.
+
+## The Alt/Shift capsule: not the player's window z-orders (2026-12-29)
+
+A test player (kb43, not committed) read `flags/gfx-zorder` (`<shell z> <presenter base z>`, default `10 2`) and ran Brochure on 976e with the old layering, shell 2 and presenters from 1 (`gpu: zorder from the flag: shell 2, presenters from 1` in the log). The user pressed Alt and Shift in Brochure's field: the capsule that BB10 draws in the top right corner still did not appear, so the shell window's zorder (2 or 10) is not what hides it. The flag and the test build were removed; Brochure is back on kb36. BB10 draws that capsule itself (the keyboard's toast, `sys.keyboard`'s Lua `view/keyboardtoast.lua`, positioned from the screen's right edge), and a full-screen app's window can cover it; the search goes on with a native app.
+
+## The Shift/Alt capsule, and what the phone's keys type with Alt (2026-12-29, on a Classic)
+
+The capsule the user sees in stock apps (and not in Megler's) is `input_service`'s, not `sys.keyboard`'s: `libinput_method.so`'s
+`bb::textinput::InputStateIndicator` (log tag `imf_event_processor InputStateIndicator.cpp:146: showing mod Normal/NumLock`,
+`InputStateIndicator.cpp:311: imf_InputStateListener: screen mods changed 0x...`) sends to `/pps/services/dialog/system-control`
+
+```
+msg::show id::ind-4 dat:json:{"className":"KeyboardIndicator","desc_obj":{"state":"alt_locked"}}
+```
+
+and `sys.dialogservice` makes a window of 74x84 at (646, 0) -- the top right corner of a 720x720 Classic (slog 17:27:40.907:
+`WindowControl::Scene: pos = [646, 0] size = [74, 84]`) -- with `asset:///images/keyboard/<state>.png`: `shift.png`, `shift_locked.png`,
+`alt_locked.png` (and `alt.png`). The pictures are 74x84 with a 40x40 rounded square (black 80 % alpha for shift/alt, blue `#0092CC` 80 %
+for the locked ones) and a shadow. Alt held was state `alt_locked`; the capsule was cancelled 125 ms after Alt was let go.
+
+It is shown only while `input_service` has an IMF input session (a Cascades app's text field): at 17:27:40.857 TextMeow's field had the
+VKB up and `showing mod NumLock` -> `Output to dialog: msg::show` came 1 ms later. In Megler's apps `input_service` logs
+`screen mods changed 0x1` (Shift) and `0x4` (Alt) but never `showing mod`: the player is a plain Screen app, not an IMF client, so it gets
+the phone's raw keys and translates them itself (`keytext.h`, `keyboard.c`). The earlier note that `sys.keyboard`'s Lua
+`view/keyboardtoast.lua` draws it was wrong; that Lua draws the touch keyboard's own toasts.
+
+What the player does now:
+
+- `app/bb10/capsule.c` (new): a 74x84 child window in the app's window group (`megler-<pid>`), RGBA8888 premultiplied, alpha-blended
+  (`SCREEN_TRANSPARENCY_SOURCE_OVER`), z 20 (over the GPU window at 10), at the screen's top right, taking no touches; its pixels are the
+  system's own four pictures, embedded (`app/bb10/capsule_png.h`) and decoded by `png.c`. The main loop shows it
+  (`player_capsule_apply`, beside `player_keyboard_apply`) when `keyboard.c` asks (`player_capsule_state`): Alt held or locked
+  (`alt_locked.png`), Caps Lock or Shift touched twice (`shift_locked.png`), Shift held or touched once for the next letter (`shift.png`);
+  hidden when Alt is let go, the letter comes, Shift is touched off, or the field goes (`k_hide`). `keytext.h`'s Shift was already right:
+  the 17:28 Brochure log has the user's Shift tap at 12583 ms, its release at 12771, and the letter at 22054 ms typed as its capital
+  (`keys: a small letter came after Shift, and is typed as its capital`).
+- Alt: `keytext_typed` never looked at Alt, so Alt+key typed the plain letter. The Classic's/Q10's other characters are BlackBerry 10's own
+  keymap for the physical keyboard, the IMF's data `keymaps/common/num_punc.xml`: q `#`, w `1`, e `2`, r `3`, t `(`, y `)`, u `_`, i `-`,
+  o `+`, p `@`, a `*`, s `4`, d `5`, f `6`, g `/`, h `:`, j `;`, k `'`, l `"`, z `7`, x `8`, c `9`, v `?`, b `!`, n `,`, m `.`, 0 `0`,
+  $ `$`. `keytext.h` has them (`kx_alt`); with a text field focused `keyboard.c` commits that character (Alt+Backspace stays Backspace, as
+  in the keymap), and where no field has the focus the key goes to Android as the key of that character without Alt's meta
+  (`player_android_key`, `player_input_android_key`), so hwtest shows `1` for Alt+W.
+- Shift touched once for the next letter, where no field has the focus (hwtest and Android apps that read key events): the letter's key
+  event goes to Android with Shift's meta (0x41) added (`player_input_key_meta`), once, and the capsule shows it meanwhile.
+- Still not the player's: Sym (`0xF0D3`). On a Classic the Sym key opens the touch keyboard's symbol layout, which `sys.keyboard` shows
+  only for the system: on a phone with a physical keyboard it ignores an app's show request (`Ignoring app requested show: keyboardHidden`
+  in `/base/usr/hmi/sys.keyboard/native/keyboard`, seen in slog at 17:28:20.643). An app gets it, and the system's own capsule and key
+  translation, by being an IMF client (`libinput_client.so` / `libimfclient.so`); the player is not one. Noted for later.
+
+Verified on 976e (Classic) with kb75 (`4bcf8ad2...`), deployed to Brochure, the library, TextNow, hwtest and the settings app on 976e (one hardlinked inode) and to the 12 shared apps, Brochure and wvbench on c1a2: `keytext-test` passes with the Alt table (`2089 tried, 0 bad`); Brochure started with the flag
+`flags/capsule-test` (each capsule shown for two seconds, then removed again) logs `capsule: the window at 646,0, 74x84`, then the four states
+at 506, 2684, 4688 and 6693 ms with no error from Screen or the player, and the app's frames went on (`gpu: the window drawn on the GPU, 720x720` at 1780 ms).
+The Shift and Alt presses themselves are the user's to see; the log lines to look for are `capsule: the flag` only with the flag, and with the keys
+`keys: Shift is pressed`/`Shift is let go of`, `keys: a key came with Alt, and types its other character` (in a field) or
+`input: the key 0x...` for the keys that are no text.
+
+What changed between the builds on the phone before and after 2026-12-29 07:51 CST, and what did not: the fork merged upstream 0.1.0.82
+(`04de20eca`, merge `cc9b160fc`), whose keyboard.c rewrite is the only change to key handling since 0.1.0.78 (`b0ab8e0c6`; the fork's own
+commits between them touched no keyboard file). The old code committed the character the keypad driver sent, as it came (0.1.0.49 through
+0.1.0.78 alike): the Classic's keypad driver already translates Shift and Alt through its keymap layers (Shift+W arrives as `W`, Alt+W as
+sym `1` with cap `W`; a Shift tap leaves the next key small with no modifiers), so in a text field Shift and Alt came out as the driver sent
+them; with no field focused the old code sent Android the key by its cap with the event's modifiers as meta, which is why Alt+W went as
+`W` there. Sym did nothing, and no capsule was ever drawn (no Megler version has ever been an IMF client: `libinput_client`/`ictrl_` appear
+nowhere in the tree's code, only in these notes). 0.1.0.82 added Shift touched once for the next letter, twice for all of them, and Caps
+Lock, and made a letter's key held give its capital once instead of repeating the letter (BlackBerry 10's own long press); its keytext took
+the small letter the driver sends and made the capital itself, which hid the driver's Alt translation until the player sent Alt's character
+itself. Alt, Sym and the capsule were untouched because they were never there.
+
+## The capsule in the app's own frame, Alt's character and Shift's second tap (2026-12-29, kb76-kb78, on a Classic)
+
+- Alt: the Classic's keypad driver sends Alt+W as sym `1` (its keymap's alt layer) with cap still `W`; `keyboard.c`'s old Alt path looked
+  the key up by its base letter and sent Android `KEYCODE_W`. `alt_char(sym)` (`keyboard.c`) now takes the driver's character when it is
+  printable (`sym` itself) or falls back to `keytext.h`'s `kx_alt` table for a keyboard that sends the base letter; in a text field it is
+  committed, with no field it goes to Android as that character's key without Alt's meta (hwtest: Alt+C -> key 16, `KEYCODE_9`; log
+  `keys: a key came with Alt, and goes as Android's key 16 of its other character`).
+- The capsule: the child window `capsule.c` made (z 20 over the GPU window at 10, at 646,0, 74x84) was created and posted with no Screen
+  error, but the user never saw it on the Classic. It is now drawn in the GPU window's own frame: `gpu.c`'s `capsule_draw` draws the
+  state's picture (`player_capsule_png`, decoded by `png.c`, uploaded as a texture) as a quad at the picture's top right after the app's
+  present quad and the presenters, so nothing of the app's can cover it; `capsule.c` only tracks the state and asks the app for a frame
+  (`megler_redraw`) when it changes. Where the app is drawn in pixels (`gfx-soft`, window.c) the child window is still the fallback, and it
+  is hidden as soon as the GPU window takes over. The size is scaled by the window buffer's width over the screen's upright width (renderCap,
+  rotation). The capsule-test flag `flags/capsule-test` is now read on every pass of the main loop (it cycles shift, shift_locked, alt,
+  alt_locked, none every 2 s while the flag exists) and logs `capsule: shift shown`, `capsule: shift locked shown`, `capsule: alt shown`,
+  `capsule: alt locked shown`, `capsule: hidden`.
+- Shift: a second press of the key while the first touch is still due (one-shot) now locks Shift for all letters however long after the first
+  (the 500 ms `KX_TWICE` window is the Passport's on-screen row's only); a third press turns it off (`keytext.h`, `tools/keytext-test.c`
+  updated: `2090 tried, 0 bad`). In the 19:22 hwtest log on 976e the user's slower double-tap (660 ms apart) cancelled Shift instead of
+  locking it; a 230 ms double-tap locked (`capsule: shift locked shown`).
+- Verified on 976e (Classic) with kb78 (`a94bb658...`): hwtest launched fresh, `flags/capsule-test` written after the app's first frame
+  (`gpu: the window drawn on the GPU, 720x720` at 1129 ms): no child window was made (`capsule: the window at 646,0` absent), the four
+  states logged at 7870, 10053, 11892, 14057 ms, hidden at 15906, and the player's own frame shots (`<data>/flags/shot` -> `<data>/shots/
+  shot-001..009.bmp`) show the capsule in the top-right 74x84 corner in each state (shift: blue arrow on the dark square; shift_locked:
+  white arrow on blue; alt: ALT on the dark square; alt_locked: ALT on blue; none: the app's background) -- the pixels came out of the
+  window's own frame buffer, so it is what the window shows on screen. The capsule-test and shot flags were removed afterwards; kb78 is
+  deployed to the six app dirs on 976e and the 14 on c1a2.
+
+## Alt touched once, twice, three times (2026-12-29, kb79, on a Classic)
+
+Alt held already typed the key's other character (`alt_char`), but the Classic's keypad driver keeps no sticky Alt across a release: an Alt
+tap came with `modifiers 0x4` on the press and `0x0` on the release and nothing on the next key. `keyboard.c` now remembers Alt itself, as
+`keytext.h` remembers Shift: touched once, the next key is its other character (capsule `alt` until that key, then hidden); touched a second
+time before that key, all following keys are until Alt is touched again (capsule `alt_locked`); a third touch is off. With no field the key
+goes to Android as that character's key and its release matches it (`alt_sym`/`alt_key`); the driver's own Alt lock (`KEYMOD_ALT_LOCK` /
+`KEYMOD_NUM_LOCK`) still shows `alt_locked`. `tools/test-keyboard.c`'s `classic` suite covers held Alt, the tap, the lock and the off
+(`13 checks, 0 failed`; the whole harness passes). The 19:56 Brochure log on 976e shows the user's Alt holds and taps
+(`capsule: alt shown`/`hidden`, `keys: a key came with Alt, and types its other character` at 351696 ms). kb79 (`d5f9c0d9...`) is deployed
+to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1a2.
+
+## 0.1.0.84 from this fork, and an update that updates the apps (2026-12-29, on a Classic)
+
+- The library's update check now reads this fork's releases (`LibraryMore.cpp`: vietsman/megler-bb10, not the upstream repository;
+  build 84, 5cc2afe05). Release v0.1.0.84 on vietsman/megler-bb10 carries `Megler-BB10-0.1.0.84.bar` (479,755,024 bytes, cksum
+  2376949671), built from upstream 0.1.0.83's BAR with the library and the player rebuilt from the merged tree (upstream 0.1.0.84's
+  video fix, 29cdb94e9, with this fork's keyboard and name changes).
+- The user's own update from inside the library left the apps' players behind: every app has its own copy of `native/megler-player`
+  under `/apps/megler.*`, and only the library's own copy was new. The library now looks at every app's player after an update: it
+  compares the copy with the new one (sha256), replaces the stale ones, and logs what it found and did. On 976e the 21:43 launch after
+  installing 0.1.0.84 logged `library: after the update to 0.1.0.84: 5 app(s) to be looked at (all): ca.brewberry.brochure
+  com.android.settings com.aurora.store com.whatsapp org.bb2droid.hwtest`, each app `same:`, then `library: after the update: 5 app(s)
+  have all of it with the new player, 0 made again` and `after the update: done`; `megler.afterUpdate.done=0.1.0.84` in settings.ini
+  keeps it from running again. All 9 `/apps/megler.*/native/megler-player` on 976e were then the new kb80 build.
+- Removing `megler.ota.last` from `$M/settings.ini` and relaunching the library made the next check log `library: updates: Megler
+  0.1.0.84 is the newest for BB10, asked GitHub at 03:46` (the new URL, GitHub answered).
+
+## BlackBerry 10's own name where an app is told what cannot run (2026-12-29, kb80, on a Classic)
+
+- WhatsApp's page, opened on the phone, said "Windows 10 Mobile is a 32-bit system and cannot run it". The sentence comes from the core
+  (`mg_base.h`: `MG_SYSTEM_NAME`, `MG_SYSTEM_32BIT`), which named the system the code was written for. On `__QNXNTO__` they are now
+  "BlackBerry 10" and "BlackBerry 10 is a 32-bit system" (0c22f1ad6). kb80 (`830b7c1c...`) was deployed to the 9 app dirs on 976e.
+
+## Aurora Store downloaded WhatsApp's arm64-v8a split: Build.RADIO was empty (2026-12-29, framework dex + kb81, on a Classic)
+
+- The apk Aurora downloaded was 32-bit only in name: Play served the phone `com.whatsapp.apk.splits/config.arm64_v8a` (with xxhdpi and
+  i18n splits), which a 32-bit BlackBerry 10 cannot run. Aurora's own log had said why: `Active device spoof is invalid, disabling it ...
+  missing required key: Build.RADIO`. gplayapi's `DeviceRegistry.parse` requires a non-empty `Build.RADIO` for the device config
+  Aurora sends to Play; the framework's `Build.getRadioVersion()` returned `""`, so Aurora threw this device's profile away and fell
+  back to its bundled one (Pixel 9a: arm64-v8a, 420 dpi), and Play chose the 64-bit split for that.
+- The authentic value is the phone's modem firmware. BlackBerry 10's radio service publishes it in PPS
+  (`/pps/services/radioctrl/modem0/status_public`, `radio_device_info.modem_fw_version`:
+  `M8960A-AAAATCZM-6.1.02149  1  [Feb 04 2016 04:00:00]`); the BB10 Android runtime's own `build.cfg` has no radio property.
+  `phone.c`'s `tell_cellular` reads it (and logs `phone: the modem's firmware is %s`), and `megler_set_radio_version`
+  (`mg_api.c`; `mg_java.c`'s `g_radio_version` and the sysprop `gsm.version.baseband`) hands it to Java. `megler.Native.radioVersion()`
+  is the new native method; `Build.getRadioVersion()` returns it, and `SystemProperties` answers `gsm.version.baseband` with it;
+  before the shell has said anything it is `"unknown"`, never empty (4a69f32d6 made it "unknown" first; the PPS value replaces that).
+- Deployed to 976e: the framework dex rebuilt from this tree (`megler-framework.dex` ca567179..., `megler-framework-classes2.dex`
+  e1026d55...) and compiled on the phone with `fw-compile.sh` into `oat/arm/megler-framework*.odex/.vdex`, the boot image
+  (`boot.oat` 1b9780c6..., `boot.vdex` 7361322a..., `boot.art`) and `boot.id` rewritten; kb81 (`97e98afb...`) to all 9 app dirs.
+  Aurora's log then showed `player: phone: the modem's firmware is M8960A-AAAATCZM-6.1.02149  1  [Feb 04 2016 04:00:00]`, ART started
+  on the new images, and no `Active device spoof is invalid`, `missing required key: Build.RADIO` or `UnsatisfiedLinkError`
+  (the new framework with the old player threw `No implementation found for java.lang.String megler.Native.radioVersion()` until
+  kb81 was in place, so the dex and the player ship together).
+- c1a2 could not take the update: its library 0.1.0.49 process (309010609) is stuck in the kernel (`/proc/309010609/as` answers
+  `Server fault on msg pass`, it ignores kill -9, and its log has stood at `inbox -` since 2026-12-28 19:42), so the installer's
+  `msg::terminateDname` to navigator is answered `res: err` and the transaction ends `failure 500 /pps/system/navigator/control`.
+  It needs a reboot before 0.1.0.85 can be installed there.
+
+
+## 0.1.0.85: the modem's firmware as Build.RADIO, WebView 140 in the root, the capsule's pictures from the phone (2026-12-30, kb82, on a Classic)
+
+- The 0.1.0.85 BAR on vietsman/megler-bb10 (483,258,677 bytes, sha256 c4866588...) carries the radio fix (Build.getRadioVersion /
+  gsm.version.baseband from the modem's firmware, megler_set_radio_version, megler.Native.radioVersion), kb82 (the capsule's pictures
+  from the phone and no key characters in the log, below), library build 85
+  (whose update settings name vietsman/megler-bb10), and the Android root rebuilt from 0.1.0.84's with the new framework dex
+  (ca567179..., classes2 e1026d55...), the boot image and framework odex compiled on 976e with fw-compile.sh (boot.oat 1b9780c6...,
+  boot.vdex 7361322a..., boot.id), and WebView 140.0.7339.15 (AOSP's prebuilt APK, sha1 f898c8c9..., and its odex compiled on 976e
+  with wv-compile.sh: webview.odex 6,623,656, webview.vdex 31,070). 976e's own OTA check at 23:00 logged `library: updates:
+  Megler 0.1.0.85 is on GitHub, 460.9 MB for BB10`.
+- **The root a fork BAR carries matters.** 0.1.0.84's BAR was built from upstream 0.1.0.83's BAR, whose root still had WebView 128;
+  when 0.1.0.84 was installed on 976e the library unpacked that bundled root over the phone's own (the stamp differed) and put
+  128 back. 0.1.0.85 as first published had the same root and was rebuilt before installing: the root now carries 140's APK
+  (90,862,891 bytes, tools/webview-fetch.sh) and its oat, and the release asset was replaced. A fork BAR's root must be built with
+  the fork's own WebView and framework, not inherited from an upstream BAR.
+- **c1a2's wedged library 0.1.0.49.** The process (309010609) was stuck in the kernel: `/proc/309010609/as` answered `Server fault
+  on msg pass`, kill -9 and `/bin/slay -s 9 megler-library` (which finds it by name) both failed, and navigator logged
+  `rejecting launch (application is currently closing)` and never answered the installer's terminateDname, so installs ended
+  `failure 500 /pps/system/navigator/control` and the Megler icon stayed greyed. A warm reboot (`/bin/shutdown -w`) cleared it
+  (ssh back after 156 s), though the owner notes -w is known to hang a phone at the boot logo: do not use it; plain
+  `/bin/shutdown` or the power button are the ways, and ask the owner first. The reboot also reset the navigator state.
+- **Leftover test flags in `flags/` make the library act at every start**: `open-ca.brewberry.brochure` (with `home-*`,
+  `root-check`, `tap`, `keep-awake`) left on 976e made Megler open Brochure every time it started (`library: open
+  ca.brewberry.brochure (asked)`). Removed on both phones.
+
+## The capsule's pictures from the phone, Megler's own drawn fallback, and no key characters in the log (2026-12-30, kb82)
+
+- Upstream objected to BlackBerry's own capsule pictures (sys.dialogservice's images/keyboard/shift.png, shift_locked.png, alt.png,
+  alt_locked.png) being bundled: `app/bb10/capsule_png.h` held their bytes. The player now reads the phone's own pictures at run
+  time: the app cannot read `/apps/sys.dialogservice/native/assets/images/keyboard/` (dialog_service's, mode 640), so a thread
+  started by `player_capsule_apply` (`cap_phone_thread` in `capsule.c`) has the root helper copy them once into
+  `/accounts/1000/shared/misc/megler/capsule/` (mode 644) and reads them from there; its log line is `capsule: the phone's own
+  pictures: 4 of 4 read`.
+- The bundled fallback is now Megler's own drawing (`tools/capsule-png.py` -> `app/bb10/capsule_png.h`): the same 74x84 box, a
+  rounded square in the phone's colours (black at 80% or #0092cc at 80%) with an up arrow for Shift or the letters ALT for Alt
+  drawn by the script. Nothing of BlackBerry's is in the tree or the package; where the phone's pictures cannot be read the log
+  says `capsule: the phone's own pictures: N of 4 read (Megler's own drawn ones are used)` and the drawn ones are shown.
+- No key's character goes into the log: `keyboard.c` logged `keys: Alt typed U+%04X (the key came as sym 0x%x, cap 0x%x, ...)`
+  (the typed character itself, up to ten times) and `keys: a key came with Alt, and goes as Android's key %d ...` (the key code,
+  which names the character). They now say only `keys: Alt typed its other character (the key's modifiers 0x%x)` and `keys: a key
+  came with Alt, and goes as Android's key of its other character`; `shift_said`'s lines never had a letter in them.

@@ -44,7 +44,14 @@ public class Build {
     public static final String BRAND_FOR_ATTESTATION = BRAND, DEVICE_FOR_ATTESTATION = DEVICE, MANUFACTURER_FOR_ATTESTATION = MANUFACTURER,
                                MODEL_FOR_ATTESTATION = MODEL, PRODUCT_FOR_ATTESTATION = PRODUCT;
     public static final boolean IS_USER = true;
-    public static String getRadioVersion() { return ""; }
+    /*
+     * "unknown", not "": a device's baseband version is a string the Play API's client libraries require of a device
+     * config. Aurora Store (gplayapi 4, DeviceRegistry.parse: "missing required key: Build.RADIO") threw the whole config
+     * away for an empty one and quietly fell back to its bundled Pixel 9a (arm64-v8a, 420 dpi): Play then served it
+     * WhatsApp's arm64-v8a split, which a 32-bit BlackBerry 10 cannot run. Its own log said so ("Active device spoof is
+     * invalid, disabling it ... missing required key: Build.RADIO").
+     */
+    public static String getRadioVersion() { return megler.Native.radioVersion(); }
     public static boolean is64BitAbi(String abi) { return abi != null && abi.contains("64"); }
     public static boolean isBuildConsistent() { return true; }
     public static final String FINGERPRINT = MIDRANGE ? "motorola/potter/potter:14/AP1A/1:user/release-keys"

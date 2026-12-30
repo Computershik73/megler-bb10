@@ -90,6 +90,8 @@ MG_HOSTAPI bool mg_mem_protect(void *p, size_t size, int prot);
  * mg_mem_protect asks first, and is then asked four times what the page is (VirtualQuery, which walks the pages after it).
  */
 MG_HOSTAPI bool mg_mem_protect_copies(void *p, size_t size);
+/* A view of a file (a host mapping of it, read-only): its pages made to be read from the file again, as what is written to the file through a descriptor is not seen through pages already faulted in (QNX: msync MS_INVALIDATE). */
+MG_HOSTAPI void mg_mem_view_invalidate(void *p, size_t size);
 MG_HOSTAPI bool mg_mem_decommit(void *p, size_t size);
 /* mg_mem_protect for the committed pages of [p, p + size) alone, the others left reserved (Windows); mg_mem_protect elsewhere. */
 MG_HOSTAPI bool mg_mem_protect_committed(void *p, size_t size, int prot);

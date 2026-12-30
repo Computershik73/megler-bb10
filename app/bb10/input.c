@@ -83,10 +83,28 @@ static int android_key(int cap)
 /* Android's keys for what plays: play, pause, stop, next, previous, back and on, record. */
 static bool media_key(int key) { return key == 126 || key == 127 || (key >= 85 && key <= 90) || key == 130; }
 
-/* A key as a key, not text: false when Android has none for it. */
-bool player_input_key(screen_event_t sev)
+/* Android's key for a character (keyboard.c's Alt, the other character of a key of the phone's own): 0 where Android has none. */
+int player_android_key(unsigned c) { return android_key((int)c); }
+
+/* A key by Android's number, pressed or let go of, with the phone's modifiers as Android's meta and `extra` more. */
+bool player_input_android_key(int key, bool down, int mods, int extra)
 {
     static bool said;
+    if (!key) return false;
+    /* (While the app is the phone's player BB10 brings it these by itself, nowplaying.c, whoever's they are: twice, and it plays on.) */
+    if (media_key(key) && player_nowplaying_has()) return true;
+    if (!said) {
+        said = true;
+        megler_input_device(MEGLER_DEVICE_ID_KEYBOARD, MEGLER_DEVICE_KEYBOARD, true, "Keyboard", 0, 0);
+        player_log("input: a keyboard of keys");
+    }
+    megler_key_meta(key, down, meta_of(mods) | extra);
+    return true;
+}
+
+/* A key as a key, not text: false when Android has none for it. */
+bool player_input_key_meta(screen_event_t sev, int extra)
+{
     static int told;
     int flags = 0, cap = 0, sym = 0, mods = 0, key;
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_FLAGS, &flags);
@@ -103,16 +121,10 @@ bool player_input_key(screen_event_t sev)
         player_log("input: the key 0x%x (cap 0x%x, flags 0x%x, with 0x%x): Android's %d", (unsigned)sym, (unsigned)cap, (unsigned)flags, (unsigned)mods, key);
     }
     if (!key) return false;
-    /* (While the app is the phone's player BB10 brings it these by itself, nowplaying.c, whoever's they are: twice, and it plays on.) */
-    if (media_key(key) && player_nowplaying_has()) return true;
-    if (!said) {
-        said = true;
-        megler_input_device(MEGLER_DEVICE_ID_KEYBOARD, MEGLER_DEVICE_KEYBOARD, true, "Keyboard", 0, 0);
-        player_log("input: a keyboard of keys");
-    }
-    megler_key_meta(key, (flags & KEY_DOWN) != 0, meta_of(mods));
-    return true;
+    return player_input_android_key(key, (flags & KEY_DOWN) != 0, mods, extra);
 }
+
+bool player_input_key(screen_event_t sev) { return player_input_key_meta(sev, 0); }
 
 /* ------------------------------------------------------------------------------------------------------------ a mouse */
 

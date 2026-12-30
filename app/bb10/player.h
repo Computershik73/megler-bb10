@@ -236,8 +236,21 @@ void player_keys_try(float x1, float y1, float x2, float y2, int ms);
 void player_input_begin(void);
 bool player_input_screen(screen_event_t sev, int type);
 bool player_input_key(screen_event_t sev);
+/* A key as Android's, with the phone's modifiers as Android's meta, and `extra` more (Shift touched for the next letter: keyboard.c). */
+bool player_input_key_meta(screen_event_t sev, int extra);
+/* A key by Android's number, pressed or let go of; 0: none. And Android's key for a character, 0 where it has none (keyboard.c's Alt). */
+bool player_input_android_key(int key, bool down, int mods, int extra);
+int player_android_key(unsigned c);
 int player_key_norm(int sym, int cap);
 bool player_has_keys(void);                 /* the phone has keys of its own */
+/* capsule.c: the capsule BlackBerry 10 shows for a keyboard's Shift and Alt, in the app's window (keyboard.c asks, the main loop shows; the GPU's window draws it in its own frame, gpu.c). */
+enum { PLAYER_CAPSULE_NONE, PLAYER_CAPSULE_SHIFT, PLAYER_CAPSULE_SHIFT_LOCKED, PLAYER_CAPSULE_ALT, PLAYER_CAPSULE_ALT_LOCKED };
+enum { PLAYER_CAPSULE_W = 74, PLAYER_CAPSULE_H = 84 };
+void player_capsule_state(int state);      /* any thread */
+void player_capsule_apply(void);           /* the main loop */
+int player_capsule_want(void);             /* what to show now: PLAYER_CAPSULE_*; any thread */
+const unsigned char *player_capsule_png(int state, int *n);   /* its picture: the phone's own (capsule.c) or Megler's drawn stand-in (capsule_png.h); NULL for none */
+void player_capsule_gpu(void);             /* the GPU's window draws it in its own frame now (gpu.c): no window of its own */
 /* keyboard.c: the screen kept on while the app asks (megler_display_host), or under the flag keep-awake. */
 megler_display_host player_display_host(void);
 void player_awake_apply(void);

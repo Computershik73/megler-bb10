@@ -84,6 +84,7 @@ static void MEGLER_CB k_hide(void *user)
     g_field = false;
     g_new_field = true;
     pthread_mutex_unlock(&g_lock);
+    player_capsule_state(PLAYER_CAPSULE_NONE);
     player_wake();
 }
 
@@ -453,6 +454,28 @@ static void shift_said(const char *what, int flags, int mods)
     player_log("keys: %s (flags 0x%x, modifiers 0x%x)", what, (unsigned)flags, (unsigned)mods);
 }
 
+/* The capsule BlackBerry 10 shows for a keyboard's Shift and Alt (capsule.c), from what the keys have made of them: Alt held or locked,
+ * Caps Lock, Shift held or touched for the next letter (keytext.h). */
+static void capsule_update(keytext *k, bool shift, bool caps, bool alt, bool alt_locked)
+{
+    int state = PLAYER_CAPSULE_NONE;
+    if (alt_locked) state = PLAYER_CAPSULE_ALT_LOCKED;
+    else if (alt) state = PLAYER_CAPSULE_ALT;
+    else if (caps || k->next == KX_ALL) state = PLAYER_CAPSULE_SHIFT_LOCKED;
+    else if (shift || k->down || k->next == KX_ONCE) state = PLAYER_CAPSULE_SHIFT;
+    player_capsule_state(state);
+}
+
+/* A key's other character with Alt: the driver's own (the Classic's and the Q10's keymap has the numbers and symbols on the keys' legends, so the
+ * symbol is already that character) or, where it came as the plain one, keytext.h's table. 0: none. */
+static unsigned alt_char(unsigned sym)
+{
+    const unsigned c = kx_alt(sym);
+    if (c) return c;
+    if (sym < 0x20 || (sym >= 0xD800 && sym <= 0xDFFF) || (sym >= 0xF000 && sym < 0xF900) || sym >= 0x110000) return 0;
+    return sym;
+}
+
 /* A key typed on the virtual keyboard (or a Bluetooth one, or the phone's own): Screen's keyboard event. */
 void player_keyboard_screen(screen_event_t sev)
 {
@@ -462,10 +485,14 @@ void player_keyboard_screen(screen_event_t sev)
         { KEYCODE_HOME, MEGLER_TEXT_HOME }, { KEYCODE_END, MEGLER_TEXT_END },
     };
     static bool with_shift;                   /* the last letter came with Shift, and Shift was not heard of since */
+    static int sticky_sym;                    /* the key of the phone's own whose press went with Shift touched for it (no field) */
+    static int alt_next;                      /* Alt touched: 0 none, 1 the next key's other character, 2 all of them (its lock) */
+    static bool alt_used;                     /* a key came while Alt was held */
+    static int alt_sym, alt_key;              /* a key of the phone's own sent as Alt's other character, for its release (no field) */
     const long now = now_ms();
     keytext *const k = letters(now);
     int flags = 0, sym = 0, cap = 0, mods = 0;
-    bool shift, caps, instead;
+    bool shift, caps, alt, alt_locked, instead;
     unsigned c;
     size_t i;
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_FLAGS, &flags);
@@ -476,6 +503,22 @@ void player_keyboard_screen(screen_event_t sev)
     sym = player_key_norm(sym, cap);
     shift = (mods & (KEYMOD_SHIFT | KEYMOD_SHIFT_LOCK)) != 0;
     caps = (mods & KEYMOD_CAPS_LOCK) != 0;
+    /* (BlackBerry 10's Alt lock is NumLock in Screen's modifiers: the Classic's keypad sets it when Alt is held; input_service's capsule is alt_locked for it.) */
+    alt_locked = (mods & (KEYMOD_ALT_LOCK | KEYMOD_NUM_LOCK)) != 0;
+    alt = (mods & (KEYMOD_ALT | KEYMOD_ALTGR)) != 0 || alt_locked;
+    if (sym == KEYCODE_LEFT_ALT || sym == KEYCODE_RIGHT_ALT) {
+        /* (Held, Alt is the next key's other character while it is down; touched once, the next key's after it is let go of; touched again
+           before that key, all of them until it is touched again (its lock: the capsule alt_locked). The keypad's own Alt lock is in the
+           modifiers, as NumLock.) */
+        if (flags & KEY_DOWN) {
+            if (!(flags & KEY_REPEAT)) {
+                alt_next = alt_next == 0 ? 1 : alt_next == 1 ? 2 : 0;
+                alt_used = false;
+            }
+        } else if (alt_used) {
+            alt_next = 0;
+        }
+    }
     if (sym == KEYCODE_LEFT_SHIFT || sym == KEYCODE_RIGHT_SHIFT) {
         /* (A Passport has no such key, nor has what is on the screen the scan code that a key has.) */
         const bool row = (g_player.screen_w >= 1440 && g_player.screen_h >= 1440) || !(flags & KEY_SCAN_VALID);
@@ -483,16 +526,76 @@ void player_keyboard_screen(screen_event_t sev)
         with_shift = false;
         if (k->keys) shift_said(!(flags & KEY_DOWN) ? "Shift is let go of" : flags & KEY_REPEAT ? "Shift is held" : "Shift is pressed", flags, mods);
     }
+    capsule_update(k, shift, caps, alt || alt_next != 0, alt_locked || alt_next == 2);
     /* (With no field to type in, or as a shortcut, it is a key: input.c.) */
-    if (((!g_field && !g_up) || (mods & KEYMOD_CTRL)) && player_input_key(sev)) return;
+    if ((!g_field && !g_up) || (mods & KEYMOD_CTRL)) {
+        int extra = 0;
+        bool touched = false;
+        const bool alt_here = alt || alt_next != 0;
+        /* (Shift touched for the next letter: that letter goes to the app with Shift among its modifiers, as one held would.) */
+        if (!(mods & KEYMOD_CTRL) && !alt_here && !shift && !caps && k->keys && sym != KEYCODE_LEFT_SHIFT && sym != KEYCODE_RIGHT_SHIFT &&
+            sym != KEYCODE_LEFT_ALT && sym != KEYCODE_RIGHT_ALT && sym != KEYCODE_CAPS_LOCK && sym != 0xF0D3 && !(sym >= 0xF000 && sym < 0xF900)) {
+            if ((flags & KEY_DOWN) && k->next != KX_SMALL) {
+                extra = 0x41;
+                touched = true;
+            } else if (sym == sticky_sym && ((flags & KEY_REPEAT) || !(flags & KEY_DOWN))) {
+                extra = 0x41;
+                if (!(flags & KEY_DOWN)) sticky_sym = 0;
+            }
+        }
+        /* (Alt: the key's other character, as a key of its own. The phone's keypad sends that character itself, the base letter's legend being the cap.) */
+        if (alt_here && !(mods & KEYMOD_CTRL) && !(sym >= 0xF000 && sym < 0xF900)) {
+            const unsigned ac = alt_char((unsigned)sym);
+            const int key = ac ? player_android_key(ac) : 0;
+            if (key && player_input_android_key(key, (flags & KEY_DOWN) != 0, mods & ~(KEYMOD_ALT | KEYMOD_ALTGR | KEYMOD_ALT_LOCK | KEYMOD_NUM_LOCK), 0)) {
+                static bool said;
+                if (!said) {
+                    said = true;
+                    player_log("keys: a key came with Alt, and goes as Android's key of its other character");
+                }
+                if (flags & KEY_DOWN) {
+                    alt_used = true;
+                    if (alt_next == 1) alt_next = 0;
+                    alt_sym = sym;
+                    alt_key = key;
+                } else if (sym == alt_sym) {
+                    alt_sym = 0;
+                    alt_key = 0;
+                }
+                capsule_update(k, shift, caps, alt || alt_next != 0, alt_locked || alt_next == 2);
+                return;
+            }
+        }
+        if (!(flags & KEY_DOWN) && alt_key && sym == alt_sym) {
+            /* (The key that went as Alt's other character, let go of: Alt was touched for it, not held.) */
+            player_input_android_key(alt_key, false, mods, 0);
+            alt_sym = 0;
+            alt_key = 0;
+            capsule_update(k, shift, caps, alt || alt_next != 0, alt_locked || alt_next == 2);
+            return;
+        }
+        if (player_input_key_meta(sev, extra)) {
+            if (touched) {
+                k->next = KX_SMALL;
+                sticky_sym = sym;
+            }
+            capsule_update(k, shift, caps, alt || alt_next != 0, alt_locked || alt_next == 2);
+            return;
+        }
+    }
     if (!(flags & (KEY_SYM_VALID | KEY_SYM_VALID_EX)) || sym == -1) {
         /* (A key that has no symbol with Shift is the letter on its cap.) */
-        if (!shift || (mods & (KEYMOD_CTRL | KEYMOD_ALT | KEYMOD_ALTGR)) || !(flags & KEY_CAP_VALID)) return;
+        if (!(shift || alt_next != 0) || (mods & (KEYMOD_CTRL | KEYMOD_ALT | KEYMOD_ALTGR)) || !(flags & KEY_CAP_VALID)) return;
         sym = cap;
     }
     for (i = 0; i < sizeof(edits) / sizeof(edits[0]); i++)
         if (edits[i].sym == sym) {
-            if (flags & KEY_DOWN) keytext_other(k), megler_text_key(edits[i].key);
+            if (flags & KEY_DOWN) {
+                keytext_other(k);
+                megler_text_key(edits[i].key);
+                alt_used = true;
+                if (alt_next == 1) alt_next = 0;
+            }
             return;
         }
     /*
@@ -500,12 +603,37 @@ void player_keyboard_screen(screen_event_t sev)
      * Sym: they are in the letter that is typed, and a field told of Shift alone would hold it for the arrow that comes next, and select.
      */
     if (sym >= 0xF000 && sym < 0xF900) {
-        if ((flags & KEY_DOWN) && sym != KEYCODE_LEFT_SHIFT && sym != KEYCODE_RIGHT_SHIFT) keytext_other(k);
+        if ((flags & KEY_DOWN) && sym != KEYCODE_LEFT_SHIFT && sym != KEYCODE_RIGHT_SHIFT && sym != KEYCODE_LEFT_ALT && sym != KEYCODE_RIGHT_ALT) {
+            keytext_other(k);
+            alt_used = true;
+            if (alt_next == 1) alt_next = 0;
+        }
         if (sym != 0xF0D3 && sym != KEYCODE_CAPS_LOCK && (sym < KEYCODE_LEFT_SHIFT || sym > KEYCODE_RIGHT_HYPER)) player_input_key(sev);
         return;
     }
     if (!(flags & KEY_DOWN)) return;
     if (sym < 0x20 || (sym >= 0xD800 && sym <= 0xDFFF) || (sym >= 0xF000 && sym < 0xF900) || sym >= 0x110000) return;
+    if (alt || alt_next != 0) {
+        /* (The key's other character, as the phone's own keyboard would have it with Alt: a Classic's and a Q10's numbers and symbols. The keypad driver
+           sends that character itself; the table stands for a keyboard that sends the plain one.) */
+        c = alt_char((unsigned)sym);
+        if (c) {
+            static int told;
+            if (told < 10) {
+                told++;
+                player_log("keys: Alt typed its other character (the key's modifiers 0x%x)", (unsigned)mods);
+            }
+            alt_used = true;
+            if (alt_next == 1) alt_next = 0;
+            keytext_other(k);
+            capsule_update(k, shift, caps, alt || alt_next != 0, alt_locked || alt_next == 2);
+            shift_said("a key came with Alt, and types its other character", flags, mods);
+            commit_codepoint(c);
+            return;
+        }
+        shift_said("a key came with Alt, and has no other character", flags, mods);
+        if (alt_next == 1) alt_next = 0;
+    }
     c = keytext_typed(k, (unsigned)sym, shift, caps, (flags & KEY_REPEAT) != 0, now, &instead);
     if (!(flags & KEY_REPEAT)) {
         /* (Whether the row's Shift goes out by itself with the letter it was touched for.) */
@@ -515,6 +643,7 @@ void player_keyboard_screen(screen_event_t sev)
     if (instead) shift_said("a letter is held, and is its capital now", flags, mods);
     else if (c && c != (unsigned)sym) shift_said(shift || caps ? "a small letter came with Shift, and is typed as its capital" : "a small letter came after Shift, and is typed as its capital", flags, mods);
     else if (c && (shift || caps)) shift_said("a character came with Shift, and is typed as it came", flags, mods);
+    capsule_update(k, shift, caps, alt || alt_next != 0, alt_locked || alt_next == 2);
     if (!c) return;
     if (instead) megler_text_key(MEGLER_TEXT_BACKSPACE);
     commit_codepoint(c);

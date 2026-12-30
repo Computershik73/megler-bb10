@@ -19,7 +19,7 @@
 #include <string.h>
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static char g_battery_said[120], g_network_said[120], g_sim_said[200];
+static char g_battery_said[120], g_network_said[120], g_sim_said[200], g_fw_said[96];
 static bool g_asked;
 
 /* Whether `line` is news to the log and the core, and kept as what they know. */
@@ -118,14 +118,17 @@ static void pps_json(const char *text, const char *attribute, const char *key, c
 
 static void tell_cellular(void)
 {
-    static const char card[] = "/pps/services/cellular/uicc/card0/", radio[] = "/pps/services/cellular/radioctrl/status_public";
-    char open_text[2048], own_text[2048], radio_text[2048], path[100], state[24], name[80], mcc[8], mnc[8], id[20], line[200];
+    static const char card[] = "/pps/services/cellular/uicc/card0/", radio[] = "/pps/services/cellular/radioctrl/status_public", modem[] = "/pps/services/radioctrl/modem0/status_public";
+    char open_text[2048], own_text[2048], radio_text[2048], modem_text[1024], fw[96], path[100], state[24], name[80], mcc[8], mnc[8], id[20], line[200];
     megler_cellular now;
     snprintf(path, sizeof(path), "%sstatus_public", card);
     pps_read(path, open_text, sizeof(open_text));
     snprintf(path, sizeof(path), "%sstatus_private", card);
     pps_read(path, own_text, sizeof(own_text));
     pps_read(radio, radio_text, sizeof(radio_text));
+    pps_read(modem, modem_text, sizeof(modem_text));
+    pps_json(modem_text, "radio_device_info", "modem_fw_version", fw, sizeof(fw));
+    megler_set_radio_version(fw[0] ? fw : NULL);
     pps_json(own_text, "uicc_state", "state", state, sizeof(state));
     pps_json(open_text, "home_carrier", "name_long", name, sizeof(name));
     if (!name[0]) pps_json(open_text, "home_carrier", "name_short", name, sizeof(name));
@@ -141,6 +144,7 @@ static void tell_cellular(void)
     if (now.sim_ready) snprintf(line, sizeof(line), "a SIM, %s%s%s, network type %d", name[0] ? name : "its operator not said", id[0] ? ", " : "", id, now.network_type);
     else snprintf(line, sizeof(line), "no SIM");
     if (news(g_sim_said, sizeof(g_sim_said), line)) player_log("phone: %s", line);
+    if (news(g_fw_said, sizeof(g_fw_said), fw[0] ? fw : "not said")) player_log("phone: the modem's firmware is %s", fw[0] ? fw : "not said");
 }
 
 static void *first_main(void *unused)

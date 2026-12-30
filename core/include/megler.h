@@ -1841,6 +1841,17 @@ typedef struct megler_gfx_host {
     void *(MEGLER_CB *gl_share_context)(void *user);
     /* Optional: a font out of bytes that stay (see TEXT above). */
     void *(MEGLER_CB *typeface_from_kept)(void *user, const void *data, size_t size);
+    /*
+     * Optional: the WebView's direct drawing (mg_java_webview.c, wv_draw). Where the shell has a window of its own to show a
+     * functor's page in -- a Screen child window under the shell's, which the shell leaves open as a hole in its own window
+     * (draw_texture's id is then drawn as that hole, not as a texture) -- webview_window makes it (or resizes it) to width x
+     * height and returns its native window handle (an EGLNativeWindowType), and the render thread draws the page straight
+     * into it and swaps it: no texture, no fence, no picture handed over (texture_frame is not called for it). NULL: no such
+     * window, and the functor is drawn into a texture as before. Called on the WebView's render thread. webview_window_gone:
+     * the functor is released; the window may go. Called on the WebView's render thread.
+     */
+    void *(MEGLER_CB *webview_window)(void *user, int id, int width, int height);
+    void (MEGLER_CB *webview_window_gone)(void *user, int id);
 } megler_gfx_host;
 
 /*
@@ -3263,6 +3274,15 @@ MEGLER_API void megler_set_timezone(const char *id);
  * empty tag or one that is not a language's leaves "en-US", which is also what an app has until the first call.
  */
 MEGLER_API void megler_set_locale(const char *tag);
+
+/*
+ * The phone's modem firmware: what Build.getRadioVersion() and the property gsm.version.baseband say. BlackBerry 10's radio
+ * service gives it ("M8960A-AAAATCZM-6.1.02149  1  [Feb 04 2016 04:00:00]", /pps/services/radioctrl/modem0/status_public's
+ * radio_device_info.modem_fw_version). Before megler_run. NULL or "": "unknown". Play API clients require a device config's
+ * Build.RADIO to be non-empty (gplayapi's DeviceRegistry.parse); with "" Aurora Store threw this device's profile away and
+ * fell back to its bundled Pixel 9a's (arm64-v8a, 420 dpi), so Play served 64-bit ARM splits to a 32-bit phone.
+ */
+MEGLER_API void megler_set_radio_version(const char *version);
 
 /*
  * The phone's look, for a Java app. `accent_argb` is the phone's accent colour (Windows' UISettings Accent): Android's

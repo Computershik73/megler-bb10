@@ -2175,7 +2175,20 @@ static void copies_written(const region *skip, const void *file, u64 at, const u
         hi = at + n < r->file_offset + r->file_bytes ? at + n : r->file_offset + r->file_bytes;
         if (lo >= hi) continue;
         r->file_writes++;
-        copy_into(r, r->base + (size_t)(lo - r->file_offset), buf + (size_t)(lo - at), (size_t)(hi - lo));
+        if (r->view) {
+            /* (A view of the file: pages already faulted into it do not see a write through a descriptor on QNX; given back to the file's.) */
+            const size_t delta = (size_t)(r->base - (u8 *)r->view);
+            mg_addr a = (mg_addr)((u8 *)r->view + delta + (size_t)(lo - r->file_offset));
+            mg_addr b = (mg_addr)((u8 *)r->view + delta + (size_t)(hi - r->file_offset));
+            const mg_addr v0 = (mg_addr)r->view, v1 = v0 + r->view_size;
+            a = MG_ALIGN_DOWN(a, (mg_addr)MG_PAGE);
+            b = MG_ALIGN_UP(b, (mg_addr)MG_PAGE);
+            if (a < v0) a = v0;
+            if (b > v1) b = v1;
+            if (b > a) mg_mem_view_invalidate((void *)a, (size_t)(b - a));
+        } else {
+            copy_into(r, r->base + (size_t)(lo - r->file_offset), buf + (size_t)(lo - at), (size_t)(hi - lo));
+        }
     }
 }
 
@@ -3186,10 +3199,12 @@ static u8 *view_again(int fd, u64 offset, size_t size, int prot, int flags, mg_a
     region *r, *again;
     u32 ino = 0;
     char *path;
+    void *held;
     volatile i32 *users;
     if ((prot & 7) != G_PROT_READ) return NULL;
     path = mg_fd_file_path(fd, &ino);
     if (!path) return NULL;
+    held = mg_fd_hold(fd);
     again = (region *)mg_alloc(sizeof(*again));
     users = (volatile i32 *)mg_alloc(sizeof(*users));
     region_maker(again, caller);
@@ -3217,10 +3232,21 @@ static u8 *view_again(int fd, u64 offset, size_t size, int prot, int flags, mg_a
         again->path_offset = offset;
         again->path_prot = (u8)(prot & 7);
         again->path_shared = (flags & G_MAP_SHARED) != 0;
+        if (held) {
+            again->file = held;
+            held = NULL;
+            again->file_offset = offset;
+            again->file_bytes = size;
+            again->file_prot = host_prot(prot);
+            again->write_back = false;
+            mg_atomic_add(&g_file_copies, 1);
+            with_file_add(again);
+        }
         region_link(again);
         mg_atomic_add(&g_views_again, 1);
     }
     mg_lock_release(&g_region_lock);
+    mg_fd_let_go(held);
     free((void *)users);
     if (r) return again->base;
     free(path);
@@ -4787,6 +4813,7 @@ static void *g_mmap_common(void *addr, size_t len, int prot, int flags, int fd, 
             }
             p = (u8 *)mg_fd_file_map(fd, offset, len, &base, &mapped);
             if (p) {
+                void *held = mg_fd_hold(fd);
                 r = (region *)mg_alloc(sizeof(*r));
                 r->base = p;
                 r->size = size;
@@ -4797,8 +4824,19 @@ static void *g_mmap_common(void *addr, size_t len, int prot, int flags, int fd, 
                 region_mark(r, 0, size, true);
                 region_name(r, fd, offset, prot, flags);
                 mg_lock_acquire(&g_region_lock);
+                if (held) {
+                    r->file = held;
+                    held = NULL;
+                    r->file_offset = offset;
+                    r->file_bytes = len;
+                    r->file_prot = host_prot(prot);
+                    r->write_back = false;
+                    mg_atomic_add(&g_file_copies, 1);
+                    with_file_add(r);
+                }
                 region_link(r);
                 mg_lock_release(&g_region_lock);
+                mg_fd_let_go(held);
                 mg_trace("mmap(%p, %u, prot %d, flags 0x%x, fd %d) -> %p, a view of the file", addr, (unsigned)len, prot, (unsigned)flags, fd, (void *)p);
                 return p;
             }
@@ -5702,6 +5740,7 @@ static void *file_remap(u8 *old, size_t size, size_t new_size, mg_addr caller)
     } else if (path) {
         host = mg_fs_host_path(path);
         fd = host ? mg_fd_open_host(host, MG_O_READ | (prot & G_PROT_WRITE ? MG_O_WRITE : 0)) : -1;
+        if (fd >= 0) mg_fd_name(fd, path);
         free(host);
     }
     if (fd < 0) {

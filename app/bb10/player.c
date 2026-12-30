@@ -1404,6 +1404,7 @@ int main(int argc, char **argv)
         int got;
         player_devices_apply();
         player_keyboard_apply();
+        player_capsule_apply();
         player_installs_apply();
         if (g_away) {
             g_away = false;
