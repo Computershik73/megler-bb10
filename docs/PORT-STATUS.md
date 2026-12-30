@@ -1792,3 +1792,12 @@ at 506, 2684, 4688 and 6693 ms with no error from Screen or the player, and the 
 The Shift and Alt presses themselves are the user's to see; the log lines to look for are `capsule: the flag` only with the flag, and with the keys
 `keys: Shift is pressed`/`Shift is let go of`, `keys: a key came with Alt, and types its other character` (in a field) or
 `input: the key 0x...` for the keys that are no text.
+
+What changed between the builds on the phone before and after 2026-12-29 07:51 CST, and what did not: the fork merged upstream 0.1.0.82
+(`04de20eca`, merge `cc9b160fc`), whose keyboard.c rewrite is the only change to key handling since 0.1.0.78 (`b0ab8e0c6`; the fork's own
+commits between them touched no keyboard file). The old code committed the character the keypad driver sent, as it came: holding Shift
+worked (the driver sends the shifted character), a Shift tap did nothing, Alt+key typed the key's plain letter (the driver sends the base
+letter with Alt in the modifiers; the input method does the other character for stock apps), Sym did nothing, and no capsule was ever drawn
+(no Megler version has ever been an IMF client: `libinput_client`/`ictrl_` appear nowhere in the tree's code, only in these notes). 0.1.0.82
+added Shift touched once for the next letter, twice for all of them, and Caps Lock, and made a letter's key held give its capital once
+instead of repeating the letter (BlackBerry 10's own long press); Alt, Sym and the capsule were untouched because they were never there.
