@@ -44,6 +44,7 @@ static int g_want;                        /* 0 nothing, 1 show, 2 hide */
 static virtualkeyboard_layout_t g_layout;
 static virtualkeyboard_enter_t g_enter;
 static bool g_no_help;                    /* the field's kind has no hints to give: the keyboard shows none */
+static volatile bool g_num;               /* the field takes numbers only: the keys type their Alt characters, and the Alt sign is shown */
 static int g_kind, g_flags;               /* what k_show was last told of the field, for the log */
 static bool g_up, g_we_hid;
 static volatile bool g_field;             /* a text field has the focus: keys are text */
@@ -55,7 +56,7 @@ static void MEGLER_CB k_show(void *user, int kind, int flags, int enter)
 {
     virtualkeyboard_layout_t l = (virtualkeyboard_layout_t)keylayout_for(kind, flags);
     virtualkeyboard_enter_t e = VIRTUALKEYBOARD_ENTER_DEFAULT;
-    const bool no_help = keylayout_no_help(kind, flags);
+    const bool no_help = keylayout_no_help(kind, flags), auto_alt = keylayout_auto_alt(kind, flags);
     (void)user;
     switch (enter) {
     case MEGLER_ENTER_GO: e = VIRTUALKEYBOARD_ENTER_GO; break;
@@ -69,6 +70,7 @@ static void MEGLER_CB k_show(void *user, int kind, int flags, int enter)
     g_layout = l;
     g_enter = e;
     g_no_help = no_help;
+    g_num = auto_alt;
     g_want = 1;
     if (!(flags & MEGLER_KEYBOARD_F_AGAIN)) g_new_text = true;
     flags &= ~MEGLER_KEYBOARD_F_AGAIN;
@@ -89,6 +91,7 @@ static void MEGLER_CB k_hide(void *user)
     pthread_mutex_lock(&g_lock);
     g_want = 2;
     g_field = false;
+    g_num = false;
     g_new_field = true;
     pthread_mutex_unlock(&g_lock);
     player_capsule_state(PLAYER_CAPSULE_NONE);
@@ -359,14 +362,25 @@ void player_keyboard_apply(void)
     g_restart[0] = 0;
     pthread_mutex_unlock(&g_lock);
     if (want == 1) {
-        static int said_layout = -1, said_enter = -1, said_no_help = -1, said_kind = -1, said_flags = -1;
-        if (said_layout != (int)g_layout || said_enter != (int)g_enter || said_no_help != (int)no_help || said_kind != kind || said_flags != flags) {
-            player_log("keyboard: kind %d, flags 0x%x: layout %d, enter %d, hints %s", kind, (unsigned)flags, (int)g_layout, (int)g_enter, no_help ? "off" : "on");
+        static int said_layout = -1, said_enter = -1, said_no_help = -1, said_kind = -1, said_flags = -1, said_alt = -1;
+        const bool auto_alt = g_num;
+        if (said_layout != (int)g_layout || said_enter != (int)g_enter || said_no_help != (int)no_help || said_kind != kind || said_flags != flags || said_alt != (int)auto_alt) {
+            player_log("keyboard: kind %d, flags 0x%x: layout %d, enter %d, hints %s%s", kind, (unsigned)flags, (int)g_layout, (int)g_enter, no_help ? "off" : "on",
+                       auto_alt ? ", numbers by Alt" : "");
             said_layout = (int)g_layout;
             said_enter = (int)g_enter;
             said_no_help = (int)no_help;
             said_kind = kind;
             said_flags = flags;
+            said_alt = (int)auto_alt;
+        }
+        /* (A number field shows the Alt sign from the moment it has the focus, as BlackBerry 10's own number fields do.) */
+        {
+            static bool said_auto;
+            if (auto_alt != said_auto) {
+                said_auto = auto_alt;
+                player_capsule_state(auto_alt ? PLAYER_CAPSULE_ALT : PLAYER_CAPSULE_NONE);
+            }
         }
         {
             /* (v2 is 10.3's, which hides the keyboard's hints; a phone without it gets the options alone.) */
@@ -552,7 +566,7 @@ static void capsule_say(const keytext *k, bool shift, bool caps, bool alt)
     int state = PLAYER_CAPSULE_NONE;
     if (!k->keys || row_phone()) return;
     if (k->alt == KX_ALL) state = PLAYER_CAPSULE_ALT_LOCKED;
-    else if (alt || k->alt == KX_ONCE) state = PLAYER_CAPSULE_ALT;
+    else if (alt || k->alt == KX_ONCE || g_num) state = PLAYER_CAPSULE_ALT;
     else if (caps || k->next == KX_ALL) state = PLAYER_CAPSULE_SHIFT_LOCKED;
     else if (shift || k->down || k->next == KX_ONCE) state = PLAYER_CAPSULE_SHIFT;
     player_capsule_state(state);
@@ -690,7 +704,7 @@ void player_keyboard_screen(screen_event_t sev)
     }
     if (!(flags & KEY_DOWN)) return;
     if (!a_character((unsigned)sym)) return;
-    if (k->keys && (alt || k->alt != KX_SMALL)) c = alt_character(told);
+    if (k->keys && (alt || k->alt != KX_SMALL || g_num)) c = alt_character(told);
     other = c != 0;
     if (other) keytext_other(k);
     else c = keytext_typed(k, (unsigned)sym, shift, caps, (flags & KEY_REPEAT) != 0, now, &instead);
@@ -701,7 +715,7 @@ void player_keyboard_screen(screen_event_t sev)
         with_shift = shift;
     }
     capsule_say(k, shift, caps, alt);
-    if (other) shift_said(alt ? "a key came with Alt, and types its other character" : "a key came after Alt, and types its other character", flags, mods);
+    if (other) shift_said(alt ? "a key came with Alt, and types its other character" : g_num ? "a key in a number field types its Alt character" : "a key came after Alt, and types its other character", flags, mods);
     else if (instead) shift_said("a letter is held, and is its capital now", flags, mods);
     else if (c && c != (unsigned)sym) shift_said(shift || caps ? "a small letter came with Shift, and is typed as its capital" : "a small letter came after Shift, and is typed as its capital", flags, mods);
     else if (c && (shift || caps)) shift_said("a character came with Shift, and is typed as it came", flags, mods);

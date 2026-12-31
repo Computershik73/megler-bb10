@@ -36,6 +36,22 @@ static int keylayout_for(int kind, int flags)
     }
 }
 
+/*
+ * Whether the field takes numbers only (a number, a PIN, a date or time, a phone number): on a phone with keys of its own
+ * BlackBerry 10's number fields type the Alt character printed on each key and show the Alt sign in the capsule; Megler's
+ * fields of an Android app do the same for these kinds.
+ */
+static bool keylayout_auto_alt(int kind, int flags)
+{
+    (void)flags;
+    switch (kind) {
+    case MEGLER_KEYBOARD_NUMBER: case MEGLER_KEYBOARD_NUMBER_PASSWORD: case MEGLER_KEYBOARD_DATETIME: case MEGLER_KEYBOARD_PHONE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* Whether the keyboard's hints are left out: a number's, a PIN's, a date's and a phone number's have none to give. */
 static bool keylayout_no_help(int kind, int flags)
 {
