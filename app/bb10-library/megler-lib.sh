@@ -28,8 +28,10 @@ LOGS=$M/logs
 mkdir -p $APKS $LIB $INBOX $BARS $STORAGE $LOGS
 # (Megler's own folders are none of the phone's pictures and music: its media library went through every file an app wrote there, the app's own work on the
 # flash waiting for it. The apps' shared storage is, but for what is there for Megler's services and the apps' own Android folder.)
+# (The Android root is root's and the library's user cannot write in it: a folder it cannot write in is left to the step that owns it, not a reason for the
+# shell to end the step -- the shell ends on a failed redirection of ":" (the 2026-12-30 start after an update with the android folder root's).)
 for d in android aot apks apps bars bundled inbox library logs services splash storage/services storage/sdcard/Android; do
-  [ -d $M/$d ] && [ ! -f $M/$d/.nomedia ] && : > $M/$d/.nomedia
+  [ -d $M/$d ] && [ -w $M/$d ] && [ ! -f $M/$d/.nomedia ] && ( : > $M/$d/.nomedia ) 2>/dev/null || true
 done
 
 json_get() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$2" | sed -n 1p; }
@@ -279,6 +281,17 @@ case $op in
     apps_list
     echo "done: remove $pkg"
     ;;
+  clear-data-now)
+    # An app taken out of the library: its data in Megler's storage goes now, not at a next start it will not have.
+    # (clear-data's ask is for an app that stays. This is the app's whole folder in the storage: its private data, its
+    # own Android/data and Android/obb, its caches.)
+    pkg=$1
+    # (Only a package's name: with none, or with a way out of the folder in it, this would be every app's data.)
+    case $pkg in ""|.*|*/*|*[!A-Za-z0-9._]*) fail "clear-data-now: not a package: $pkg" ;; esac
+    echo "step: clear-data-now $pkg"
+    rm -rf "$STORAGE/apps/$pkg" "$STORAGE/clear-data/$pkg" "$STORAGE/clear-cache/$pkg"
+    echo "done: clear-data-now $pkg"
+    ;;
   clear-data|clear-cache)
     "$P" --tool $op $STORAGE "$1" || fail "$op $1"
     echo "done: $op $1"
@@ -328,7 +341,17 @@ case $op in
     ;;
   android-root)
     # The Android root out of the library's own package, when the one in the shared folder is not this library's.
+    # (Root's folder, root's marker: the library's user cannot write it.)
+    [ -f $M/android/.nomedia ] || "$P" --tool root ": > '$M/android/.nomedia'" > /dev/null 2>&1
     stamp=$(cat app/native/android-root.stamp 2>/dev/null)
+    # (A package without the root -- a library-only one, MEGLER_BB10_NO_ROOT: the root the phone has stays, whatever stamp the package names. The
+    # 2026-12-30 build 90 carried a stamp of a root it did not carry and every start failed "android root not unpacked".)
+    if [ ! -f app/native/android-root.tar ]; then
+      [ -s $M/android/.megler-stamp ] || fail "no Android root in the package or on the phone"
+      players
+      echo "done: android-root -"
+      exit 0
+    fi
     [ -n "$stamp" ] || fail "no android-root.stamp in the package"
     [ "$(cat $M/android/.megler-stamp 2>/dev/null)" = "$stamp" ] && { players; echo "done: android-root -"; exit 0; }
     echo "step: android"

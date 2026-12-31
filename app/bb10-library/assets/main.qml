@@ -8,6 +8,27 @@ NavigationPane {
     id: nav
 
     property int shown: -1
+    // (The Update action asked for a check: what it answers is shown as a toast, or as the offer dialog.)
+    property bool updating: false
+
+    // (The swipe down from the top edge: About and Update, the app's own, in BB10's application menu.)
+    Menu.definition: MenuDefinition {
+        actions: [
+            ActionItem {
+                title: megler.t("settings.about")
+                imageSource: "asset:///images/about.png"
+                onTriggered: nav.push(aboutPageDef.createObject())
+            },
+            ActionItem {
+                title: megler.t("app.update")
+                imageSource: "asset:///images/update.png"
+                onTriggered: {
+                    nav.updating = true;
+                    megler.checkOta();
+                }
+            }
+        ]
+    }
 
     // (Asked after every step of the library's and every compile: the list is made anew, and goes to its top, only where an app of it is another.)
     function showApps() {
@@ -119,7 +140,7 @@ NavigationPane {
                             description: ListItemData.state
                             // (Its number alone: "55.0.19-34 [0] [PR] 1042324153" left "Google Play Stor" of the name. The app's page has it whole.)
                             status: ("" + ListItemData.version).split(" ")[0]
-                            imageSource: ListItemData.icon
+                            imageSource: ListItemData.icon || "asset:///images/android.png"
                         }
                     }
                 ]
@@ -136,8 +157,14 @@ NavigationPane {
             ActionItem {
                 title: megler.t("library.installApk")
                 imageSource: "asset:///images/add.png"
-                ActionBar.placement: ActionBarPlacement.OnBar
+                ActionBar.placement: ActionBarPlacement.Signature
                 onTriggered: picker.open()
+            },
+            ActionItem {
+                title: megler.t("bb10.refresh")
+                imageSource: "asset:///images/refresh.png"
+                ActionBar.placement: ActionBarPlacement.OnBar
+                onTriggered: megler.refresh()
             },
             ActionItem {
                 title: megler.t("bb10.findDownloads")
@@ -146,9 +173,22 @@ NavigationPane {
                 onTriggered: nav.findDownloads()
             },
             ActionItem {
+                title: megler.t("app.sdcardZip")
+                imageSource: "asset:///images/sdcard_install.png"
+                onTriggered: zipPicker.open()
+            },
+            ActionItem {
+                title: megler.t("app.sdcardRemove")
+                imageSource: "asset:///images/sdcard_remove.png"
+                onTriggered: {
+                    removeAsk.title = megler.t("app.sdcard.remove.title");
+                    removeAsk.body = megler.t("app.sdcard.remove");
+                    removeAsk.show();
+                }
+            },
+            ActionItem {
                 title: megler.t("bb10.settings")
                 imageSource: "asset:///images/settings.png"
-                ActionBar.placement: ActionBarPlacement.OnBar
                 onTriggered: {
                     var p = settingsPageDef.createObject();
                     p.nav = nav;
@@ -156,11 +196,8 @@ NavigationPane {
                 }
             },
             ActionItem {
-                title: megler.t("bb10.refresh")
-                onTriggered: megler.refresh()
-            },
-            ActionItem {
                 title: megler.t("bb10.log")
+                imageSource: "asset:///images/log.png"
                 onTriggered: nav.push(logPageDef.createObject())
             }
         ]
@@ -222,6 +259,10 @@ NavigationPane {
             source: "LogPage.qml"
         },
         ComponentDefinition {
+            id: aboutPageDef
+            source: "AboutPage.qml"
+        },
+        ComponentDefinition {
             id: freeSpacePageDef
             source: "FreeSpacePage.qml"
         },
@@ -272,8 +313,69 @@ NavigationPane {
             id: failed
             confirmButton.label: megler.t("common.ok")
             cancelButton.label: ""
+        },
+        // A ZIP into the shared storage, /sdcard, and what it put there taken away again; the library keeps the folders
+        // unpacked under its own "sdcard" name (there is no one app to keep them for).
+        FilePicker {
+            id: zipPicker
+            type: FileType.Other
+            title: megler.t("app.pickZip")
+            mode: FilePickerMode.Picker
+            filter: [ "*.zip", "*.ZIP" ]
+            directories: [ "/accounts/1000/shared/downloads" ]
+            onFileSelected: {
+                if (selectedFiles.length == 0) return;
+                folder.zip = selectedFiles[0];
+                folder.body = megler.t("app.sdcardZip.message");
+                folder.show();
+            }
+        },
+        SystemPrompt {
+            id: folder
+            property string zip
+            title: megler.t("app.sdcardZip.title")
+            confirmButton.label: megler.t("app.sdcardZip")
+            cancelButton.label: megler.t("common.cancel")
+            onFinished: {
+                if (value != SystemUiResult.ConfirmButtonSelection) return;
+                megler.dataZip("sdcard", folder.zip, "sdcard", inputFieldTextEntry().replace(/^[\/ ]+|[\/ ]+$/g, ""));
+            }
+        },
+        SystemDialog {
+            id: removeAsk
+            confirmButton.label: megler.t("common.ok")
+            cancelButton.label: megler.t("common.cancel")
+            onFinished: {
+                if (value == SystemUiResult.ConfirmButtonSelection) megler.dataZip("sdcard", "", "remove", "");
+            }
+        },
+        SystemDialog {
+            id: told
+            confirmButton.label: megler.t("common.ok")
+            cancelButton.label: ""
         }
     ]
+
+    // What Unpack ZIP to SD Card or Remove from SD Card did, said as the W10M shell says it (the core's JSON after
+    // "result: "); the steps' package is the "sdcard" the library names them by.
+    function zipDone(what, p, ok, message) {
+        var at = message.indexOf("result: "), r = null;
+        if (at >= 0) {
+            try { r = JSON.parse(message.substring(at + 8).split("\n")[0]); } catch (e) { r = null; }
+        }
+        if (!ok || !r || !r.ok) {
+            told.title = megler.t(what == "sdcard-remove" ? "app.sdcard.remove.failed.title" : "app.sdcard.failed.title");
+            told.body = r && r.error ? r.error : (ok ? megler.t("app.data.zipUnreadable") : message);
+        } else if (what == "sdcard-remove") {
+            told.title = r.failed ? megler.t("app.sdcard.partly.title") : megler.t("app.sdcard.removed.title");
+            told.body = r.failed ? megler.tn("app.sdcard.partly", r.failed, {}) : r.files ? megler.tn("app.sdcard.removed", r.files, { "size": Math.round((r.bytes || 0) / 1048576) + " MB" })
+                : megler.t("app.sdcard.nothing");
+        } else {
+            told.title = megler.t("app.sdcard.done.title");
+            told.body = megler.tn("app.data.doneSdcard", r.files, { "size": Math.round(r.bytes / 1048576) + " MB", "folder": "/sdcard" });
+        }
+        told.show();
+    }
 
     onCreationCompleted: {
         showApps();
@@ -284,7 +386,14 @@ NavigationPane {
             toast.body = megler.tf(done ? "app.clearCache.done" : "app.clearCache.asked", { "app": megler.app(pkg).label || pkg });
             toast.show();
         });
+        megler.otaChanged.connect(function () {
+            if (!nav.updating || megler.otaRuns) return;
+            nav.updating = false;
+            toast.body = megler.otaState;
+            toast.show();
+        });
         megler.otaOffer.connect(function (version, size, notes) {
+            nav.updating = false;
             var news = Notes.plain(notes, megler.languageName(), 1500);
             otaOffer.version = version;
             otaOffer.body = megler.tf("bb10.ota.offer", { "version": version, "current": megler.version, "size": size })
@@ -293,7 +402,12 @@ NavigationPane {
         });
         megler.appsChanged.connect(showApps);
         megler.finished.connect(function (what, pkg, ok, message) {
+            if ((what == "sdcard-zip" || what == "sdcard-remove") && pkg.split("|")[0] == "sdcard") {
+                zipDone(what, pkg, ok, message);
+                return;
+            }
             if (what == "inbox" || what == "android-root" || what == "root-check" || what == "ota") {
+                if (what == "ota") nav.updating = false;
                 if (!ok) {
                     failed.title = megler.t("bb10.failed.title");
                     failed.body = message;

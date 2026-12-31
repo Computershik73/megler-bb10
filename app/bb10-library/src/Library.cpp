@@ -425,6 +425,7 @@ void Library::handedOver()
 void Library::installHome(const QString &package) { queue("home", package); }
 void Library::uninstall(const QString &package) { queue("uninstall", package); }
 void Library::remove(const QString &package) { queue("remove", package); }
+void Library::clearDataNow(const QString &package) { queue("clear-data-now", package); }
 void Library::clearData(const QString &package) { queue("clear-data", package); }
 void Library::clearCache(const QString &package) { queue("clear-cache", package); }
 void Library::checkRoot() { queue("root-check", "-"); }
@@ -681,6 +682,7 @@ QString Library::stepText(const QString &line) const
     if (verb == "uninstall") return t("separate.uninstalling");
     if (verb == "android" || verb == "android-root") return t("bb10.androidRoot");
     if (verb == "zip") return t("app.data.installing") + ": " + name.section('/', -1, -1);
+    if (verb == "clear-data-now") return t("app.uninstallApp.removeData") + QChar(0x2026);
     if (verb == "probe") return t("checks.running.probe").section(QChar(0x2026), 0, 0) + QChar(0x2026);
     if (verb == "inbox") return t("library.reading");
     if (verb == "bundled" || verb == "home-same") return t("library.reading");

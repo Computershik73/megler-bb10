@@ -636,13 +636,23 @@ QVariantMap Library::storageSizes(const QString &package) const
         f.setFileName(sharedPath("apps/" + package + "/storage.txt"));
         if (!f.open(QIODevice::ReadOnly)) return out;
     }
+    qulonglong code = 0, data = 0, cache = 0;
+    bool hasCode = false, hasData = false, hasCache = false;
     foreach (const QString &raw, QString::fromUtf8(f.readAll()).split('\n')) {
         QString line = raw.trimmed();
-        if (line.startsWith("data=")) out["data"] = bytesInWords(line.mid(5).toULongLong());
-        else if (line.startsWith("cache=")) out["cache"] = bytesInWords(line.mid(6).toULongLong());
+        if (line.startsWith("code=")) { code = line.mid(5).toULongLong(); hasCode = true; }
+        else if (line.startsWith("data=")) { data = line.mid(5).toULongLong(); hasData = true; }
+        else if (line.startsWith("cache=")) { cache = line.mid(6).toULongLong(); hasCache = true; }
         else if (line.startsWith("at=")) out["at"] = line.mid(3);
         else if (line.startsWith("time=")) out["at"] = QDateTime::fromMSecsSinceEpoch(line.mid(5).toLongLong()).toString("yyyy-MM-dd hh:mm");
     }
+    /* (What Clear Storage or Clear Cache asked for goes at the app's next start: the page counts it as gone at once.) */
+    if (QFile::exists(sharedPath("storage/clear-data/" + package))) { data = 0; hasData = true; }
+    if (QFile::exists(sharedPath("storage/clear-cache/" + package))) { cache = 0; hasCache = true; }
+    if (hasCode) out["app"] = bytesInWords(code);
+    if (hasData) out["data"] = bytesInWords(data);
+    if (hasCache) out["cache"] = bytesInWords(cache);
+    if (hasCode || hasData || hasCache) out["total"] = bytesInWords(code + data + cache);
     return out;
 }
 

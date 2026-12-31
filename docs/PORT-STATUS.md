@@ -2356,3 +2356,22 @@ it: the glow of megler.test.note has 50 frames a second and the main thread's cl
 way is another than the first camera's: its stream is 576 x 1024 on a phone of two cores now where the app samples the picture itself. What is left: the camera's view has 11 to 13 frames a second, one
 thread's 29 ms for the picture's texture, 7 for the drawing and 53 for the frame's end, where it waits for the graphics processor, which draws the app's screen meanwhile. That the view was there and not there was not
 seen in megler.test.note (colours in the camera's place, a point of the screen looked at in each frame).
+
+
+## 0.1.0.93: vietsman's pull requests 11 to 14 (2026-12-31)
+
+**The library** (12): new pages and BlackBerry's own glyphs; Uninstall asks whether the app's data is to stay, and `clear-data-now` takes it away at once -- by a package's name alone, for with none it would be every
+app's. Unpack ZIP to SD Card is on the first page now and keeps its folders under the name `sdcard`: what was unpacked from an app's page before is not in that list.
+
+**Keys** (13, 14): in a field of numbers the keys type what is printed on them for Alt, on a phone that has such keys (`number_keys`), and the sign in the corner is the phone's own picture, read once by the root
+helper as there is first one to show.
+
+**A WebView's pages rasterized by the graphics processor** (11, second part): on, where the phone's OpenGL ES is 2 (the flag no-webview-gpu-raster: by the processor). Three faults stood in the way, found on a Leap by a page's picture against the processor's, pixel by pixel:
+- The driver of an Adreno 225 reads a wrong element of a uniform array indexed by a loop's counter in a fragment shader: noise in every Gaussian of Skia's. Such loops are written out (`mg_egl.c`, `w_loops_source`; the flag no-shader-loops leaves them).
+- The driver cuts a scissor box to the size of the framebuffer drawn to before until it knows the new one's: filters, inset shadows and backdrops lost most of their picture, a backdrop's blur in pages the processor rasterizes too (`probe/scissor.c`; `box_again`, the flag no-scissor-again; `fb_bind` in `app/bb10/gpu.c`).
+- Every program was compiled at each start (33 ms each, 50 for a page of effects: 2.2 s): they are kept in the app's data (`gl-programs/programs.bin`, `probe/progbin.c`; the flag no-program-cache), 46 ms at the second start. This is for every app's OpenGL ES.
+
+Frames in 5 s on a Leap by turns, the graphics processor's and the processor's: a page repainted each frame 54 to 88 against 17 to 25; a long page scrolled 189 to 227 against 189 to 204, for a fifth less of the processor's time; a page of effects scrolled 71 to 106 against 70 to 88. About 10 MB of memory more. A first paint of many effects may still hold the render thread for half a second.
+
+**A frame that draws what the last one shown drew is not shown** (11, third part, made anew): `g_sig`, one number of all of its calls. To be in it, a thing must be known by more than its address: a bitmap has a
+number and a version, a shader `player_shader_number`; what is not known so makes the frame a vague one, which is shown.

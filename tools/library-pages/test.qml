@@ -29,6 +29,7 @@ Things {
         signal askPermissions(string pkg)
         signal cacheCleared(string pkg, bool done)
         signal otaOffer(string version, string size, string notes)
+        signal otaChanged()
         signal rootChecked(bool ok, string text)
         signal freeSpaceFound(var things, int unmeasured, bool listed)
         signal freeSpaceDone(string freed, int failed, string later)
@@ -82,7 +83,15 @@ Things {
             return { "package": pkg, "label": "Ab", "icon": "", "version": "1", "home": true, "runnable": true, "read": true };
         }
         function installBrought(pkg) { Store.writes.push("brought " + pkg); }
-        function storageSizes(pkg) { return {}; }
+        function storageSizes(pkg) { return { "app": "9 MB", "data": "2 MB", "cache": "1 MB", "total": "12 MB", "at": "today" }; }
+        function open(pkg) { Store.writes.push("open " + pkg); }
+        function installHome(pkg) { Store.writes.push("home " + pkg); }
+        function uninstall(pkg) { Store.writes.push("uninstall " + pkg); }
+        function remove(pkg) { Store.writes.push("remove " + pkg); }
+        function clearDataNow(pkg) { Store.writes.push("clear-data-now " + pkg); }
+        function clearData(pkg) { Store.writes.push("clear-data " + pkg); }
+        function clearCache(pkg) { Store.writes.push("clear-cache " + pkg); }
+        function dataZip(pkg, zip, how, folder) { Store.writes.push("zip " + pkg + " " + how); }
         function appLogText(pkg) { return ""; }
         function logText() { return ""; }
         function inWords(n) { return n + " B"; }
@@ -132,6 +141,17 @@ Things {
             if (c.clicked !== undefined && c.text !== undefined && c.visible) out.push(c.text);
             buttons(c, out);
         }
+        return out;
+    }
+    // A page's actions, one that cannot be chosen with a "-"; and its dialogs that end with an answer.
+    function actions(p) {
+        var out = [];
+        for (var i = 0; i < p.actions.length; i++) out.push((p.actions[i].enabled ? "" : "-") + p.actions[i].title);
+        return out;
+    }
+    function dialogs(p) {
+        var out = [];
+        for (var i = 0; i < p.attachedObjects.length; i++) if (p.attachedObjects[i].confirmButton !== undefined) out.push(p.attachedObjects[i]);
         return out;
     }
     function press(item, text) {
@@ -259,11 +279,28 @@ Things {
         if (q) q.pkg = "a.b";
         check("an app's page opens", !!q);
         d = q ? buttons(q, []) : [];
-        check("with what is to be done with it (" + d.join(", ") + ")", d.length >= 10 && d.indexOf("bb10.open") >= 0 && d.indexOf("install.button") < 0);
+        check("with what is to be done with it (" + d.join(", ") + ")", ["app.clearData", "app.clearCache", "bb10.uninstallHome", "app.uninstallApp", "app.restore"].every(function (x) { return d.indexOf(x) >= 0; }) && d.indexOf("install.button") < 0);
+        d = q ? actions(q) : [];
+        check("and its actions (" + d.join(", ") + ")", d.join() == "bb10.open,-bb10.home,bb10.settings,bb10.log");
+        // Uninstall asks twice: whether, and what becomes of the data. Nothing goes before the second answer, and the data only where it was said.
+        var ends = [ [ "ConfirmButtonSelection", "remove a.b,clear-data-now a.b" ], [ "CancelButtonSelection", "remove a.b" ], [ "None", "" ] ];
+        for (var e = 0; e < ends.length && q; e++) {
+            Store.writes = [];
+            press(q, "app.uninstallApp");
+            dialogs(q)[0].finished("CancelButtonSelection");
+            check("a no to Uninstall takes nothing", Store.writes.length == 0);
+            press(q, "app.uninstallApp");
+            dialogs(q)[0].finished("ConfirmButtonSelection");
+            check("nothing is taken before its data is asked about", Store.writes.length == 0);
+            dialogs(q)[1].finished(ends[e][0]);
+            check("and then as it was answered: " + ends[e][0], Store.writes.join() == ends[e][1]);
+        }
         q = appDef.createObject();
         if (q) q.pkg = "com.android.settings";
         d = q ? buttons(q, []) : [];
         check("one that Megler brings and the library has not can be installed, and no more (" + d.join(", ") + ")", d.join() == "install.button");
+        d = q ? actions(q) : [];
+        check("nor by its actions (" + d.join(", ") + ")", d.join() == "install.button,-bb10.home,-bb10.settings,bb10.log");
         Store.writes = [];
         if (q) press(q, "install.button");
         check("and is asked for", Store.writes.join() == "brought com.android.settings");

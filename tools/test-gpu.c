@@ -78,13 +78,17 @@ int t_window(void *w, int what, int which)
 int screen_create_window_buffers(screen_window_t w, int n) { (void)w; (void)n; return 0; }
 int screen_destroy_window_buffers(screen_window_t w) { (void)w; return 0; }
 int screen_destroy_window(screen_window_t w) { ((my_window *)w)->there = false; return 0; }
-/* What Shift and Alt are at (capsule.c): a picture of one colour for each. */
-static int g_capsule;
+/* What Shift and Alt are at (capsule.c): a picture of one colour for each; the phone's own, once they are there, larger and of another. */
+static int g_capsule, g_capsule_phone;
+void t_capsule_phone(void) { g_capsule_phone++; }
+int player_capsule_phone(void) { return g_capsule_phone; }
 void t_capsule(int state) { g_capsule = state; }
-bool player_capsule_picture(int state, uint32_t *px)
+bool player_capsule_picture(int state, uint32_t *px, int *w, int *h)
 {
     int i;
-    for (i = 0; i < PLAYER_CAPSULE_SIDE * PLAYER_CAPSULE_SIDE; i++) px[i] = state == 1 ? 0xFF00FF00u : 0xFFFF0000u;
+    *w = g_capsule_phone ? PLAYER_CAPSULE_PHONE_W : PLAYER_CAPSULE_SIDE;
+    *h = g_capsule_phone ? PLAYER_CAPSULE_PHONE_H : PLAYER_CAPSULE_SIDE;
+    for (i = 0; i < *w * *h; i++) px[i] = g_capsule_phone ? 0xFF0000FFu : state == 1 ? 0xFF00FF00u : 0xFFFF0000u;
     return true;
 }
 int player_capsule_wanted(void) { return g_capsule; }

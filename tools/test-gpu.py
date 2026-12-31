@@ -606,6 +606,30 @@ frames('a page that moves on the screen', [page, ({'at': (30, 50, 190, 170)}, (2
 frames('a bar that grows beside it', [page, page, ({'bar': 90}, (0, 10, 90, 20), True), page, ({'bar': 150}, (0, 10, 150, 160), True), page, ({'bar': 10}, (0, 10, 150, 20), False), page])
 frames('a key pressed while a page is all of the window', [({'at': ALL}, ALL, True), ({}, ALL, True), ({'key': 1}, ALL, True), ({}, ALL, True), ({'key': 2}, ALL, True), ({'key': 0}, ALL, True), ({}, ALL, True)])
 frames('a page with round corners, what is behind them another colour', [({'cut': 24}, ALL, True), page, ({'behind': 0xFF306090}, PAGE, True), page, ({'behind': 0xFF609030}, PAGE, True), ({}, ALL, True)])
+BOTH = (0, 10, 180, 160)
+frames('a bar and a page drawn again as they were', [({}, BOTH, True)] * 6, 5)
+frames('and the bar another in between', [({}, BOTH, True), ({}, BOTH, True), ({'bar': 60}, BOTH, True), ({}, BOTH, True), ({'bar': 20}, BOTH, False), ({}, BOTH, False)], 3)
+# What a frame draws told by more than its calls: a bitmap written into since, a gradient of other colours that lies where the last one lay, another matrix; and the same once more is left out.
+c = Canvas(1)
+def again(what, shown, *ops):
+    global bad
+    before = T.t_swaps()
+    T.t_save(1, c.c), T.t_clip_rect(1, c.c, F(0), F(0), F(W), F(H)), T.t_color(1, c.c, U(0), 0)
+    for op in ops: getattr(c, op[0])(*op[1:])
+    T.t_restore(1, c.c), T.t_show(c.c, 0, 0, W, H)
+    if (T.t_swaps() - before == 1) != shown: print('  WRONG a frame is %sshown: %s' % ('not ' if shown else '', what)); bad += 1
+back, im = ('color', 0xFF908070), np.full((20, 20, 4), 255, np.uint8)
+put = lambda id: ('bitmap', im, id, [0, 0, 20, 20], [30, 30, 90, 90], 0xFF000000, False)
+again('the first', True, back, put(900))
+again('the same', False, back, put(900))
+again('another bitmap', True, back, put(901))
+again('the same again', False, back, put(901))
+for k in range(3): again('a gradient made anew', True, back, ('rect', 10, 10, 90, 60, 0xFF000000, 3, 1))
+again('a colour', True, back, ('rect', 10, 10, 90, 60, 0xFF102030, 3, 0))
+again('the same colour', False, back, ('rect', 10, 10, 90, 60, 0xFF102030, 3, 0))
+again('another colour', True, back, ('rect', 10, 10, 90, 60, 0xFF102031, 3, 0))
+again('moved by the matrix', True, back, ('m', [1, 0, 1, 0, 1, 0]), ('rect', 10, 10, 90, 60, 0xFF102031, 3, 0))
+c.end()
 kept = steps = 0
 for n in range(int(os.environ.get('WINDOWS', '60'))):
     v, some = Window.now(None), []
@@ -653,6 +677,25 @@ inner = drawn(('clip', rounded(10, 10, 190, 170, 40)), ('save',), ('clip', top),
 check('one within another, and the outer one after it', 25 < between(inner[20:52, 20:52]).sum() < 90 and inner[95, 100, 0] == 0 and inner[95, 5, 0] == 90 and inner[95, 12, 0] == 0)
 layered = drawn(('clip', top), ('layer', 255), ('color', 0xFFFFFFFF), ('restore',))
 check('a layer put on through it is cut once', np.abs(layered.astype(int) - one).max() <= 2)
+# What Shift and Alt are at, in the corner of the window: ours, and the phone's own picture, which is another size, once it is there (capsule.c); and gone with the state.
+c = Canvas(1)
+def corner():
+    T.t_show(c.c, 0, 0, W, H)
+    px = np.zeros((H, W, 4), np.uint8)
+    T.t_shown(px.ctypes.data_as(P), W, H)
+    return px[::-1]
+T.t_capsule(0)
+bare = corner().copy()
+T.t_capsule(1)
+ours = (corner() != bare).any(axis=2).copy()
+T.t_capsule_phone()
+phones = (corner() != bare).any(axis=2).copy()
+T.t_capsule(0)
+gone = (corner() != bare).any()
+c.end()
+check('the sign of Shift in the corner, 72 x 72', ours[:72, W - 72:].all() and ours.sum() == 72 * 72)
+check("the phone's own once it is read, 74 x 84", phones[:84, W - 74:].all() and phones.sum() == 74 * 84)
+check('and gone with it', not gone)
 said = T.t_said().decode()
 if 'not compiled' in said or 'not made' in said: print(said); bad += 1
 print('all right' if not bad else '%d WRONG' % bad)

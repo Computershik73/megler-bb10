@@ -63,6 +63,9 @@ public:
     Q_INVOKABLE void open(const QString &package);
     Q_INVOKABLE void uninstall(const QString &package);
     Q_INVOKABLE void remove(const QString &package);
+    /* An app taken out of the library: its data in Megler's storage goes now, not at a next start it will not have
+     * (megler-lib.sh's step clear-data-now). */
+    Q_INVOKABLE void clearDataNow(const QString &package);
     Q_INVOKABLE void clearData(const QString &package);
     Q_INVOKABLE void clearCache(const QString &package);
     Q_INVOKABLE void checkRoot();
@@ -129,8 +132,8 @@ public:
     /* The phone's text messages and calls for an app (app.<package>.phone, "on" or nothing): whether its APK asks Android for any; and given or not, its BAR made again. */
     Q_INVOKABLE bool phoneWanted(const QString &package) const;
     Q_INVOKABLE void setPhone(const QString &package, bool on);
-    /* What the app's files take, as its own app measured them (storage/apps/<package>/storage.txt): data, cache (in words, "12.3 MB")
-     * and at (when); at empty where it never did. */
+    /* What the app's files take, as its own app measured them (storage/apps/<package>/storage.txt): app (its APK and compiled code),
+     * data, cache, total (in words, "12.3 MB") and at (when); at empty where it never did. */
     Q_INVOKABLE QVariantMap storageSizes(const QString &package) const;
     Q_INVOKABLE QString inWords(double bytes) const;
     /* Free Up Space (FreeSpace.cpp): what can go, asked and answered with freeSpaceFound; the chosen things removed, with

@@ -126,6 +126,8 @@ typedef struct player_program {
 } player_program;
 void *player_shader_program_new(const megler_gfx_program *p, int number);
 bool player_shader_program(const void *shader, player_program *out);
+/* A number that no other shader has had, nor this one with another matrix; 0: a shader not known here. */
+uint64_t player_shader_number(const void *shader);
 bool player_shader_image(const void *shader, megler_gfx_image *out);
 /* drawbench.c: --tool drawbench, the stand-in's costliest calls in TikTok's feed timed. */
 int player_drawbench(void);
@@ -266,10 +268,11 @@ int player_android_key(unsigned c, int *extra);         /* a character's; 0: non
 int player_key_norm(int sym, int cap);
 bool player_has_keys(void);                 /* the phone has keys of its own */
 /* capsule.c: what the phone's own Shift and Alt have the next key be, shown in the picture's corner (keyboard.c says it, gpu.c draws it). */
-enum { PLAYER_CAPSULE_NONE, PLAYER_CAPSULE_SHIFT, PLAYER_CAPSULE_SHIFT_LOCKED, PLAYER_CAPSULE_ALT, PLAYER_CAPSULE_ALT_LOCKED, PLAYER_CAPSULE_SIDE = 72 };
+enum { PLAYER_CAPSULE_NONE, PLAYER_CAPSULE_SHIFT, PLAYER_CAPSULE_SHIFT_LOCKED, PLAYER_CAPSULE_ALT, PLAYER_CAPSULE_ALT_LOCKED, PLAYER_CAPSULE_SIDE = 72, PLAYER_CAPSULE_PHONE_W = 74, PLAYER_CAPSULE_PHONE_H = 84 };
 void player_capsule_state(int state);
 int player_capsule_wanted(void);
-bool player_capsule_picture(int state, uint32_t *px);   /* PLAYER_CAPSULE_SIDE pixels each way, 0xAARRGGBB, the colours times alpha */
+int player_capsule_phone(void);                         /* bumped when the phone's own pictures have been read; 0 until then */
+bool player_capsule_picture(int state, uint32_t *px, int *w, int *h);   /* at most PLAYER_CAPSULE_PHONE_W x PLAYER_CAPSULE_PHONE_H pixels, 0xAARRGGBB, the colours times alpha; *w and *h: the size filled */
 /* keyboard.c: the screen kept on while the app asks (megler_display_host), or under the flag keep-awake. */
 megler_display_host player_display_host(void);
 void player_awake_apply(void);
