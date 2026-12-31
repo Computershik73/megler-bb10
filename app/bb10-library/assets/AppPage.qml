@@ -49,7 +49,7 @@ Page {
     actions: [
         ActionItem {
             title: a.home ? megler.t("bb10.open") : megler.t("install.button")
-            imageSource: "asset:///images/open.png"
+            imageSource: a.home ? "asset:///images/open.png" : "asset:///images/install.png"
             ActionBar.placement: ActionBarPlacement.Signature
             enabled: a.runnable == true
             onTriggered: megler.open(pkg)
@@ -58,7 +58,7 @@ Page {
             title: megler.t("bb10.home")
             imageSource: "asset:///images/restore.png"
             ActionBar.placement: ActionBarPlacement.OnBar
-            enabled: a.runnable == true && a.home != true
+            enabled: a.runnable == true && a.home != true && a.archived == true
             onTriggered: megler.installHome(pkg)
         },
         ActionItem {
@@ -120,7 +120,7 @@ Page {
                 }
             }
             Label {
-                text: a.home ? megler.tf("app.state.installed", { "version": (a.homeVersion || "").split(" ").pop() || megler.version }) : megler.t("app.state.notInstalled")
+                text: megler.busy ? megler.status : (a.home ? megler.tf("app.state.installed", { "version": (a.homeVersion || "").split(" ").pop() || megler.version }) : megler.t("app.state.notInstalled"))
                 multiline: true
             }
             Label {
@@ -128,12 +128,6 @@ Page {
                 text: megler.tf("app.footer.cannotRun", { "why": a.reason || "" })
                 multiline: true
                 textStyle.color: Color.Red
-            }
-            Label {
-                visible: megler.busy
-                text: megler.status
-                multiline: true
-                textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
             Header {
                 title: megler.t("app.manage.section")

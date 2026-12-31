@@ -89,5 +89,6 @@
  "app.uninstallApp.message": "Möchten Sie diese App deinstallieren?",
  "bb10.archive": "Archivieren",
  "bb10.archive.title": "App {app} archivieren?",
- "bb10.archive.message": "Möchten Sie diese App archivieren? Ihre persönlichen Daten werden gespeichert"
+ "bb10.archive.message": "Möchten Sie diese App archivieren? Ihre persönlichen Daten werden gespeichert",
+ "app.state.notInstalled": "Nicht installiert"
 }
