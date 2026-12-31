@@ -135,10 +135,11 @@ Page {
                 function fill() {
                     removeAll();
                     var s = megler.storageSizes(pkg);
-                    if (s.app == undefined && s.data == undefined && s.cache == undefined) return;
+                    if (s.total == undefined) return;
                     addRow(sizesBox, megler.t("bb10.app.appSize"), s.app);
                     addRow(sizesBox, megler.t("bb10.app.data"), s.data);
                     addRow(sizesBox, megler.t("bb10.app.cache"), s.cache);
+                    addRow(sizesBox, megler.t("bb10.app.total"), s.total);
                 }
             }
             Container {

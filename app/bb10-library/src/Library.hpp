@@ -124,8 +124,8 @@ public:
     /* The phone's text messages and calls for an app (app.<package>.phone, "on" or nothing): whether its APK asks Android for any; and given or not, its BAR made again. */
     Q_INVOKABLE bool phoneWanted(const QString &package) const;
     Q_INVOKABLE void setPhone(const QString &package, bool on);
-    /* What the app's files take, as its own app measured them (storage/apps/<package>/storage.txt): data, cache (in words, "12.3 MB")
-     * and at (when); at empty where it never did. */
+    /* What the app's files take, as its own app measured them (storage/apps/<package>/storage.txt): app (its APK and compiled code),
+     * data, cache, total (in words, "12.3 MB") and at (when); at empty where it never did. */
     Q_INVOKABLE QVariantMap storageSizes(const QString &package) const;
     Q_INVOKABLE QString inWords(double bytes) const;
     /* Free Up Space (FreeSpace.cpp): what can go, asked and answered with freeSpaceFound; the chosen things removed, with
