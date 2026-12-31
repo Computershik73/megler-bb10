@@ -49,7 +49,7 @@ Page {
     actions: [
         ActionItem {
             title: a.home ? megler.t("bb10.open") : megler.t("install.button")
-            imageSource: "asset:///images/open.png"
+            imageSource: a.home ? "asset:///images/open.png" : "asset:///images/install.png"
             ActionBar.placement: ActionBarPlacement.Signature
             enabled: a.runnable == true
             onTriggered: megler.open(pkg)
