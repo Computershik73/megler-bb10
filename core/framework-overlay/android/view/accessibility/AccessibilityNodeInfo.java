@@ -5,7 +5,9 @@
 // NullPointerException. Here the standard actions are Android's: the bit actions by their AccessibilityNodeInfo.ACTION_*
 // value, the others by their android.R.id, in Android's order (sStandardActions, mSerializationFlag); an action is
 // equal to another of its id, as Android's; and a node keeps the actions it is given (addAction, removeAction,
-// getActionList, getActions). Everything else is the stub's, unchanged.
+// getActionList, getActions). getExtras() makes the Bundle where there is none, as Android's does (it never answers
+// null), so AndroidX's AccessibilityNodeInfoCompat.setRoleDescription, which puts into it, does not end an app on a
+// NullPointerException (WhatsApp 2.26.49.97's WaTextView.onFocusChanged, a Classic's trackpad moving focus). Everything else is the stub's, unchanged.
 package android.view.accessibility;
 
 @SuppressWarnings({"unchecked", "rawtypes", "deprecation"})
@@ -166,7 +168,14 @@ public class AccessibilityNodeInfo implements android.os.Parcelable {
     public java.lang.CharSequence getError() { return (java.lang.CharSequence) meglerProps.get("Error"); }
     public int getExpandedState() { return (meglerProps.get("ExpandedState") instanceof Integer ? (Integer) meglerProps.get("ExpandedState") : 0); }
     public android.view.accessibility.AccessibilityNodeInfo.ExtraRenderingInfo getExtraRenderingInfo() { return (android.view.accessibility.AccessibilityNodeInfo.ExtraRenderingInfo) meglerProps.get("ExtraRenderingInfo"); }
-    public android.os.Bundle getExtras() { return (android.os.Bundle) meglerProps.get("Extras"); }
+    public android.os.Bundle getExtras() {
+        android.os.Bundle b = (android.os.Bundle) meglerProps.get("Extras");
+        if (b == null) {
+            b = new android.os.Bundle();
+            meglerProps.put("Extras", b);
+        }
+        return b;
+    }
     public java.lang.CharSequence getHintText() { return (java.lang.CharSequence) meglerProps.get("HintText"); }
     public int getInputType() { return (meglerProps.get("InputType") instanceof Integer ? (Integer) meglerProps.get("InputType") : 0); }
     public android.view.accessibility.AccessibilityNodeInfo getLabelFor() { return (android.view.accessibility.AccessibilityNodeInfo) meglerProps.get("LabelFor"); }
@@ -200,7 +209,7 @@ public class AccessibilityNodeInfo implements android.os.Parcelable {
     public java.lang.String getViewIdResourceName() { return (java.lang.String) meglerProps.get("ViewIdResourceName"); }
     public android.view.accessibility.AccessibilityWindowInfo getWindow() { return (android.view.accessibility.AccessibilityWindowInfo) meglerProps.get("Window"); }
     public int getWindowId() { return (meglerProps.get("WindowId") instanceof Integer ? (Integer) meglerProps.get("WindowId") : 0); }
-    public boolean hasExtras() { return false; }
+    public boolean hasExtras() { return meglerProps.get("Extras") != null; }
     public boolean hasRequestInitialAccessibilityFocus() { return false; }
     public boolean isAccessibilityDataSensitive() { return (meglerProps.get("AccessibilityDataSensitive") instanceof Boolean ? (Boolean) meglerProps.get("AccessibilityDataSensitive") : false); }
     public boolean isAccessibilityFocused() { return (meglerProps.get("AccessibilityFocused") instanceof Boolean ? (Boolean) meglerProps.get("AccessibilityFocused") : false); }

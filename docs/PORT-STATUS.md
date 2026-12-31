@@ -2320,3 +2320,18 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   filled; gpu.c's capsule_draw sizes its quad from that (74x84 at a Classic's 720x720, like the system's own capsule), and
   reloads the texture when player_capsule_phone() bumps as the phone's pictures arrive.
 - The capsule's state is still what keyboard.c says (Alt/Shift of the phone's keys, telex.h and keys.c from upstream).
+
+## WhatsApp 2.26.49.97 ended when a key moved focus: AccessibilityNodeInfo.getExtras() was null (2026-12-30, 976e, a Classic)
+
+- WhatsApp 2.26.49.97 (versionCode 264909700, the 5-APK bundle imported from from-apps/ at 17:52) ended 76 s into its run:
+  `E/Megler: input threw java.lang.NullPointerException: Attempt to invoke virtual method 'void android.os.Bundle.putCharSequence(...)' on a null object reference`
+  at X.BW6.A0K(:8) <- X.9nh.A0h(:55) <- X.9nj.A06(:39) <- X.9nj.A07(:23) <- X.9nj.A0j(:11) <- WaTextView.onFocusChanged(:7)
+  <- View.handleFocusGainInternal <- View.requestFocus <- megler.ViewRoot.moveFocus <- ViewRoot.key <- ... deliverInput.
+  A Classic's trackpad is DPAD keys (input.c: one per 60 counts), so moving it moved focus onto a WhatsApp text view.
+- X.BW6.A0K is AndroidX's AccessibilityNodeInfoCompat.setRoleDescription: `AccessibilityNodeInfo.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription", text)`.
+  Android's AccessibilityNodeInfo.getExtras() makes the Bundle where there is none (android-28 source: `if (mExtras == null) mExtras = new Bundle();`)
+  and never answers null; Megler's stub overlay answered `(Bundle) meglerProps.get("Extras")`, null until something set it, so any app that
+  puts into the extras of a node it made crashed (WhatsApp's accessibility code on a focus gain).
+- Fix: the overlay's getExtras() now makes and keeps the Bundle where there is none, and hasExtras() says whether there is one, as Android's do.
+  Framework rebuilt (megler-framework.dex 8,500,476 bytes, classes2 5,046,460; finals 0/0, supertypes 0 of 2910). For 976e to get it, its root
+  needs this framework (the next release's root; the 0.1.0.88 dex dropped on 0.1.0.85's root broke WebView startup for BLAC-13).
