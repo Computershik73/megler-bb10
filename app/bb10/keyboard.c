@@ -49,6 +49,7 @@ static int g_kind, g_flags;               /* what k_show was last told of the fi
 static bool g_up, g_we_hid;
 static volatile bool g_field;             /* a text field has the focus: keys are text */
 static int g_shown[3] = { -1, -1, -1 };   /* what k_show was last told of it */
+static bool g_afresh;                     /* the field asked for last is to begin afresh in: the input method's to hear of (method.c) */
 static bool g_new_field, g_new_text;      /* since the last key: it is another one; the app changed what is in it */
 static char g_url[2048], g_launch[512];
 
@@ -74,7 +75,7 @@ static void MEGLER_CB k_show(void *user, int kind, int flags, int enter)
     g_no_help = no_help;
     g_num = auto_alt;
     g_want = 1;
-    if (!(flags & MEGLER_KEYBOARD_F_AGAIN)) g_new_text = true;
+    if (!(flags & MEGLER_KEYBOARD_F_AGAIN)) g_new_text = g_afresh = true;
     flags &= ~MEGLER_KEYBOARD_F_AGAIN;
     g_kind = kind;
     g_flags = flags;
@@ -345,7 +346,7 @@ static void invoke_megler_app(const char *package)
 void player_keyboard_apply(void)
 {
     int want, vibrate, how, kind, flags;
-    bool no_help;
+    bool no_help, afresh;
     char url[2048], launch[512], restart[256];
     pthread_mutex_lock(&g_lock);
     want = g_want;
@@ -353,6 +354,8 @@ void player_keyboard_apply(void)
     kind = g_kind;
     flags = g_flags;
     no_help = g_no_help;
+    afresh = g_afresh;
+    if (want) g_afresh = false;
     vibrate = g_vibrate;
     how = g_vibrate_how;
     g_vibrate = -1;
@@ -363,6 +366,8 @@ void player_keyboard_apply(void)
     snprintf(restart, sizeof(restart), "%s", g_restart);
     g_restart[0] = 0;
     pthread_mutex_unlock(&g_lock);
+    if (want == 1 && afresh) player_method_field(kind, flags);
+    else if (want == 2) player_method_none();
     if (want == 1) {
         static int said_layout = -1, said_enter = -1, said_no_help = -1, said_kind = -1, said_flags = -1, said_alt = -1;
         const bool auto_alt = number_keys();
@@ -479,10 +484,9 @@ static void commit_codepoints(const unsigned *c, int n)
  * Vietnamese: an app is given the letters of BlackBerry's keyboards as they are typed, and who writes to Android's Messenger in that language cannot know that Megler has a setting for it.
  */
 static telex g_telex;
-static bool telex_on(void)
+bool player_telex_wanted(void)
 {
     static int wanted = -1;
-    bool plain;
     if (wanted < 0) {
         char v[16];
         if (player_setting(NULL, "vietnamese", v, sizeof(v)) && v[0]) wanted = !strcmp(v, "telex");
@@ -492,9 +496,17 @@ static bool telex_on(void)
             bps_free(language);
             bps_free(country);
         }
-        if (wanted) player_log("keyboard: Vietnamese is typed by Telex in fields of plain text");
     }
-    if (!wanted) return false;
+    return wanted > 0;
+}
+
+static bool telex_on(void)
+{
+    static bool said;
+    bool plain;
+    if (!player_telex_wanted()) return false;
+    if (!said) player_log("keyboard: Vietnamese is typed by Telex in fields of plain text");
+    said = true;
     pthread_mutex_lock(&g_lock);
     plain = g_field && g_layout == VIRTUALKEYBOARD_LAYOUT_DEFAULT;
     pthread_mutex_unlock(&g_lock);
@@ -649,6 +661,7 @@ void player_keyboard_screen(screen_event_t sev)
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_SYM, &sym);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_CAP, &cap);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_MODIFIERS, &mods);
+    if (player_method_key(sev)) return;
     if (flags & KEY_DOWN) player_keys_pressed();
     told = (unsigned)((flags & (KEY_SYM_VALID | KEY_SYM_VALID_EX)) && sym != -1 ? sym : cap);
     sym = player_key_norm(sym, cap);

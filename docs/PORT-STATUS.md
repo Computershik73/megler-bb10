@@ -1381,7 +1381,7 @@ And this port's own:
 - **A place on the map** (`geo:`, `google.navigation:`) goes to BlackBerry's maps in the words of its own `bb::platform::LocationMapInvoker` and `RouteMapInvoker`, read out of the NDK's libbbplatform.so: the point with its name, the way there, or what is looked for (`phone_map` of
   `app/bb10/phonelinks.h`; `tools/phonelinks-test.c`, 815 checks). To be tried on the phone: whether the maps take it, and whether they still have maps to show. The log no longer has a letter's address, a number or a place that an app opened, which its reader has no business with.
 - **The letters of the phone's keys as their user has them, and Vietnamese** (issue 8): Screen tells an app what is printed on a key. Settings, Typing: A and Q, Z and W change places, or Y and Z (`input.c`, letter); Telex in fields of plain text (`app/bb10/telex.h`,
-  `tools/telex-test.c`, 4,288,343 checks). BlackBerry's own input method, which does both in its own apps, is another matter (branch imf).
+  `tools/telex-test.c`, 4,288,343 checks). BlackBerry's own input method, which does both in its own apps, is another matter (below: "The phone's own input method in the apps' text fields").
 - **A start reads less, and each app holds less**: the classes, the code and the answers that an app's start needs lie together and ready ("Cold starts", at the end).
 - **All logs are saved in a ZIP** (`app/bb10/zipout.c`, `megler-player --tool pack`; `tools/test-pack.py`): GitHub takes no .tar with an issue.
 - **A library's code run from its translation** goes on there over a call or a return through a register, by a table, where it was an exception each (`core/src/arm/mg_shadow.c`; `no-shadow-ways`, `shadow-stats`): 100 for a hundred calls of the test's, 4,900 and 4,300 before. DroidGuard's reads of
@@ -2375,3 +2375,30 @@ Frames in 5 s on a Leap by turns, the graphics processor's and the processor's: 
 
 **A frame that draws what the last one shown drew is not shown** (11, third part, made anew): `g_sig`, one number of all of its calls. To be in it, a thing must be known by more than its address: a bitmap has a
 number and a version, a shader `player_shader_number`; what is not known so makes the frame a vague one, which is shown.
+
+## The phone's own input method in the apps' text fields (2026-12-31, 0.1.0.94)
+
+BlackBerry's apps have their fields served by the phone's input method: words suggested and corrected, capitals at the start of a sentence, Sym, a Passport's row, Chinese and Japanese, whatever languages its user has. Since 0.1.0.94 the
+text fields of Java apps have it too on phones without keys of their own (a Leap, a Z10, a Z30, a Z3). On phones with keys, and where the user has Megler's own Vietnamese typing (Settings, Typing, or a phone in Vietnamese), whose place it would take,
+keys are typed by `keyboard.c` as before. Empty files in `misc/megler/flags`: `input-method` asks for it on any phone, `no-input-method` leaves it out.
+
+- **How it goes.** Screen's keyboard events come as before; `app/bb10/method.c` gives them to the method (`ictrl_dispatch_event`), which calls back with what the field is to do and asks what is round the cursor. A key it has no use for comes back and is typed. What
+  the library expects is in `app/bb10/imf.h`, with where each number is from: the NDK has none of it.
+- **The core's half** (`megler.h`, megler_text_edit, megler_text_state_read, megler_text_watch; `core/src/drivers/mg_java_text.c`; `megler/TextState.java`, `megler/InputMethods.java`). Edits go in the keyboard's queue, in one order with everything else it
+  sends. After each thing of the queue the framework says what the field holds round its cursor, with that thing's number, so a question waits for what was sent before it and never reads an older text. An edit for a field that is no longer edited is dropped. Places are
+  counted in whole characters on the method's side and in UTF-16 on Android's.
+- **A thread of its own** asks the library, for its service has been seen not to answer, for good. When it has stood for 2.5 s, or no key came back for as long, what waited is typed as it came and the app goes on without the method. An app that is slow to
+  answer does not count as that.
+- **What the service itself does** was asked on a Leap by a program without a window (`probe/imfprobe.c`): "helo wrld. it", key by key, came out as "Hello world. It"; "teh " as "The ", and a Backspace after it brought back "Teh" to go on with; Enter finishes the word and comes
+  back. Its calls come after `ictrl_dispatch_event` has returned, each key comes back as it is let go of, and each session has a number of its own, so what is late of an old field is known for that.
+- **Whose fields**: text, e-mail and web addresses. Passwords, PINs, numbers, telephones, dates and fields that take no text (terminals) are typed as before. Where a field wants no suggestions the method is told so. Nothing of a text goes in the log.
+- **Not used while the method has the field**: Megler's own Telex and its sign of Shift and Alt; the method has both.
+
+Tried on a PC: `tools/test-method.sh` (a stand-in for the library that composes, corrects, sends keys back, refuses and hangs), `mg_java_tests` in the demos app's fields (composing, an emoji as one character, a word gone back to, a field whose app sets its text back after
+each letter).
+
+Seen on a Leap (2026-12-31, WV Bench with a page of fields, and the demos app's screen "typing"): suggestions over BlackBerry's keyboard and on its space bar, one flicked up into the field, "helo wrld" and "teh" corrected, a Backspace after a corrected word,
+capitals where the field asks for them, Next, a new line in a text area, Search in a search box, a password typed without the method, a field whose app sets its text back after each letter. A word not finished as the app was put away was lost to the next letter
+typed; it stays now (`InputMethods.ask`).
+
+To be looked at on a Passport, a Classic or a Q10: the row, Shift, Alt and Sym (`method.c` has a session of Screen's for text made there, keys_session, which only such a phone can show to be right).

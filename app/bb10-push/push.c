@@ -721,6 +721,32 @@ static void login(bytes *out, const identity *id)
 #define QUIET_MOST_S 900
 static int g_quiet_s = QUIET_FIRST_S;
 
+/*
+ * What is between the phone and Google may end a connection that says nothing for a while (a VPN on a Leap: 189 of 198 connections of a day were closed after 40 to 56 s of silence, each signed in to
+ * again, 233 times, and Google refused the sign-in in the end). Two ends in a row after about the same silence are taken for such a limit, and on this network we speak before it.
+ */
+#define LIMIT_LEAST_S 30
+static int g_limit_s, g_closed_after_s;          /* how often to speak by that, 0: no limit is known; after how much silence the last one was closed */
+
+static void quiet_anew(void)
+{
+    g_quiet_s = QUIET_FIRST_S;
+    g_limit_s = g_closed_after_s = 0;
+}
+
+static void closed_after(int silent_s)
+{
+    const int before = g_closed_after_s;
+    if (silent_s < 20 || silent_s >= g_quiet_s) return;
+    g_closed_after_s = silent_s;
+    if (!before || silent_s - before > 12 || before - silent_s > 12) return;
+    g_limit_s = (silent_s < before ? silent_s : before) * 3 / 4;
+    if (g_limit_s < LIMIT_LEAST_S) g_limit_s = LIMIT_LEAST_S;
+    if (g_quiet_s <= g_limit_s) return;
+    g_quiet_s = g_limit_s;
+    player_log("connections are closed here after %d s of silence: something is said every %d s", silent_s, g_quiet_s);
+}
+
 enum { OVER = 0, OVER_REFUSED = 1 };
 
 /*
@@ -753,7 +779,10 @@ static int converse(fetch_tls *c, const identity *id, long long *held_ms, char *
         n = fetch_tls_read(c, part, sizeof(part), until < 100 ? 100 : (int)until + 50);
         size_t used = 0;
         at = clock_ms();
-        if (n < 0) break;
+        if (n < 0) {
+            if (signed_in) closed_after((int)((at - (asked > last ? asked : last)) / 1000));
+            break;
+        }
         if (n > 0) {
             last = at;
             put(&in, part, (size_t)n);
@@ -805,7 +834,7 @@ static int converse(fetch_tls *c, const identity *id, long long *held_ms, char *
             } else if (tag == MCS_PING_ANSWER) {
                 waits = false;
                 names_told();
-                if (at - began > 1000ll * g_quiet_s && g_quiet_s < QUIET_MOST_S) g_quiet_s += 60;
+                if (at - began > 1000ll * g_quiet_s && g_quiet_s < QUIET_MOST_S && !g_limit_s) g_quiet_s += 60;
             } else if (tag == MCS_CLOSE) {
                 snprintf(why, why_cap, "Google closed it");
                 goto over;
@@ -901,7 +930,7 @@ static void *connection_main(void *unused)
         fetch_tls_close(c);
         if (g_quit) break;
         if (held > 60000) fails = 0;
-        if (held > 0 || fails < 3 || fails % 10 == 0) player_log("the connection is over after %lld s: %s", held / 1000, why);
+        if (held > 0 || fails < 3 || fails % 10 == 0 || r == OVER_REFUSED) player_log("the connection is over after %lld s: %s", held / 1000, why);
         state_is(r == OVER_REFUSED ? "refused" : "waits", why);
         if (r == OVER_REFUSED) wait_s(1800);
         else if (held <= 0) port = (port + 1) % 4;
@@ -948,6 +977,7 @@ static void network_is(netstatus_info_t *info)
     if (online == g_online && !strcmp(was, name ? name : "")) return;
     snprintf(was, sizeof(was), "%s", name ? name : "");
     g_online = online;
+    quiet_anew();
     g_network_changed = true;
     pthread_mutex_lock(&g_connection_lock);
     if (g_connection) fetch_tls_break(g_connection);

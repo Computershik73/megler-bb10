@@ -1548,6 +1548,7 @@ int main(int argc, char **argv)
         run.bluetooth = player_bluetooth_host();
         player_services(package[0] ? package : NULL, &run.gms_apk_path, &run.gms_splits_dir, &run.gsf_apk_path);
         run.keyboard = player_keyboard_host();
+        player_method_begin();
         run.system = player_system_host();
         player_permissions_host(&run.system);
         player_cards_host(&run.system, package);

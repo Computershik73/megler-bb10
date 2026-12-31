@@ -250,6 +250,13 @@ pthread_t player_main_loop(void);
 bool player_keyboard_event(bps_event_t *ev);
 bool player_keyboard_back(void);
 void player_keyboard_screen(screen_event_t sev);
+/* method.c: the phone's own input method for a Java app's text fields (the flag input-method). */
+bool player_telex_wanted(void);             /* Megler's own Vietnamese typing is on: by the user's setting or the phone's language */
+void player_method_begin(void);
+void player_method_field(int kind, int flags);
+void player_method_none(void);
+bool player_method_on(void);
+bool player_method_key(screen_event_t sev);
 bool player_keyboard_arrow(int key);
 bool player_keyboard_typing(void);           /* a text field has the focus: keys are text */
 /* keys.c: fingers on a Passport's keys, which its keyboard feels: the app scrolls by them. `phase` is megler_touch's. */

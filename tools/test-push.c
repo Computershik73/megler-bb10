@@ -316,6 +316,51 @@ static void test_quiet(void)
     CHECK(g_quiet_s == QUIET_FIRST_S + 120);
 }
 
+/* A connection signed in to at once and closed after so long a silence. */
+static void closed_at(int silent_ms)
+{
+    char why[200];
+    long long held;
+    server_begins();
+    say_login(100, 0);
+    g_ends_at = g_clock + 100 + silent_ms;
+    converse(&g_tls, &k_id, &held, why, sizeof(why));
+}
+
+static void test_limit(void)
+{
+    char why[200];
+    const uint8_t *b;
+    size_t at = 1, n;
+    long long held;
+    bytes m;
+    int i, pings = 0, tag;
+    /* What lies between ends each connection after some 50 s of silence: known after two, and spoken before. */
+    quiet_anew();
+    closed_at(50000);
+    CHECK(g_quiet_s == QUIET_FIRST_S);
+    closed_at(47000);
+    CHECK(g_quiet_s == 35 && g_limit_s == 35);
+    server_begins();
+    say_login(100, 0);
+    for (i = 1; i <= 10; i++) { memset(&m, 0, sizeof(m)); say_message(100 + i * 35300, MCS_PING_ANSWER, &m); }
+    g_ends_at = g_clock + 100 + 10 * 35300 + 20000;
+    converse(&g_tls, &k_id, &held, why, sizeof(why));
+    CHECK(held > 350000 && g_quiet_s == 35);
+    while ((tag = heard(&at, &b, &n)) >= 0) pings += tag == MCS_PING;
+    CHECK(pings == 10);
+    /* Another network: as at first. */
+    quiet_anew();
+    CHECK(g_quiet_s == QUIET_FIRST_S && !g_limit_s);
+    /* Ends that have nothing in common, or come at once, are no limit. */
+    closed_at(30000); closed_at(90000); closed_at(1000); closed_at(1000); closed_at(200000);
+    CHECK(g_quiet_s == QUIET_FIRST_S && !g_limit_s);
+    /* Never more often than each half a minute. */
+    closed_at(25000); closed_at(24000);
+    CHECK(g_quiet_s == LIMIT_LEAST_S);
+    quiet_anew();
+}
+
 static void test_starts(void)
 {
     char why[200];
@@ -440,6 +485,7 @@ int main(void)
     test_sign_in();
     test_messages();
     test_quiet();
+    test_limit();
     test_starts();
     test_damaged();
     app_runs(NULL, false);
