@@ -268,6 +268,15 @@ case $op in
     apps_list
     echo "done: remove $pkg"
     ;;
+  clear-data-now)
+    # An app taken out of the library: its data in Megler's storage goes now, not at a next start it will not have.
+    # (clear-data's ask is for an app that stays. This is the app's whole folder in the storage: its private data, its
+    # own Android/data and Android/obb, its caches.)
+    pkg=$1
+    echo "step: clear-data-now $pkg"
+    rm -rf $STORAGE/apps/$pkg $STORAGE/clear-data/$pkg $STORAGE/clear-cache/$pkg
+    echo "done: clear-data-now $pkg"
+    ;;
   clear-data|clear-cache)
     "$P" --tool $op $STORAGE "$1" || fail "$op $1"
     echo "done: $op $1"

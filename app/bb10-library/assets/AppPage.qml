@@ -83,12 +83,12 @@ Page {
             }
         },
         ActionItem {
-            title: megler.t("app.removeFromLibrary")
+            title: megler.t("app.uninstallApp")
             imageSource: "asset:///images/remove_library.png"
             onTriggered: {
-                ask.what = "remove";
-                ask.title = megler.tf("app.remove.title", { "app": a.label });
-                ask.body = megler.t("app.remove.message");
+                ask.what = "uninstall-app";
+                ask.title = megler.tf("app.uninstallApp.title", { "app": a.label });
+                ask.body = megler.tf("app.uninstallApp.message", { "app": a.label });
                 ask.show();
             }
         },
@@ -214,12 +214,12 @@ Page {
                 }
             }
             Button {
-                text: megler.t("app.removeFromLibrary")
+                text: megler.t("app.uninstallApp")
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
-                    ask.what = "remove";
-                    ask.title = megler.tf("app.remove.title", { "app": a.label });
-                    ask.body = megler.t("app.remove.message");
+                    ask.what = "uninstall-app";
+                    ask.title = megler.tf("app.uninstallApp.title", { "app": a.label });
+                    ask.body = megler.tf("app.uninstallApp.message", { "app": a.label });
                     ask.show();
                 }
             }
@@ -283,8 +283,22 @@ Page {
                 if (what == "cache") megler.clearCache(pkg);
                 else if (what == "data") megler.clearData(pkg);
                 else if (what == "uninstall") megler.uninstall(pkg);
-                else if (what == "remove") megler.remove(pkg);
-                else if (what == "data-zip") zipPicker.open();
+                else if (what == "uninstall-app") {
+                    askData.title = megler.tf("app.uninstallApp.data.title", { "app": a.label });
+                    askData.body = megler.tf("app.uninstallApp.data.message", { "app": a.label });
+                    askData.show();
+                } else if (what == "data-zip") zipPicker.open();
+            }
+        },
+        SystemDialog {
+            id: askData
+            confirmButton.label: megler.t("app.uninstallApp.removeData")
+            cancelButton.label: megler.t("app.uninstallApp.keepData")
+            onFinished: {
+                if (value == SystemUiResult.ConfirmButtonSelection) {
+                    megler.remove(pkg);
+                    megler.clearDataNow(pkg);
+                } else if (value == SystemUiResult.CancelButtonSelection) megler.remove(pkg);
             }
         },
         FilePicker {
