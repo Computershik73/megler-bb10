@@ -949,6 +949,7 @@ public final class AppRunner {
         for (Activity o : sStack) if (o.meglerCaller() == a) o.meglerSetCaller(n);
         AppResults.replaced(a, n);
         Pickers.replaced(a, n);
+        Permissions.replaced(a, n);
         n.meglerCreate(state);
         if (!n.isFinishing()) {
             n.meglerStart();
@@ -1045,7 +1046,7 @@ public final class AppRunner {
         if (changes == 0) return a;
         int handled = a.meglerHandledChanges();
         if ((Screen.relaunchFor(changes, was, now) & ~handled) != 0) return relaunch(a, changes, to);
-        a.meglerConfigurationChanged(Screen.configuration(), (changes & ~handled) == 0);
+        a.meglerConfigurationChanged(Screen.configuration(), true);
         return a;
     }
 
@@ -1706,7 +1707,9 @@ public final class AppRunner {
         if (a.isResumedMegler()) a.meglerPause();
         sStack.remove(idx);
         // Whoever asked for its result has it when that one is in front (Activity.meglerAwaited): now, where it is right below, or once those over it have gone.
-        final Activity asked = a.meglerRequestCode() >= 0 && a.meglerCaller() != null && !a.meglerCaller().isFinishing() && sStack.contains(a.meglerCaller()) ? a.meglerCaller() : null;
+        final Activity callerOf = a.meglerCaller();
+        final Activity asked = a.meglerRequestCode() >= 0 && callerOf != null && !callerOf.isFinishing()
+                && (sStack.contains(callerOf) || (callerOf.getParent() != null && sStack.contains(callerOf.getParent()))) ? callerOf : null;
         if (asked != null) {
             final int code = own ? a.meglerResultCode() : Activity.RESULT_CANCELED;
             // The result in the asker's class scope where the activity was of another's (Google Play services' hosted here),
@@ -1824,6 +1827,14 @@ public final class AppRunner {
      * resume) and finished; the one it asked for finished in its onCreate, as the first was not destroyed yet; and the app
      * ended.
      */
+    /** Whether finishAffinity(a) would take the app's last activity with it (a is the top one and all under it share its affinity). */
+    public static boolean finishAffinityEnds(Activity a) {
+        final int idx = sStack.indexOf(a);
+        if (idx < 0 || idx != sStack.size() - 1) return false;
+        final String aff = affinity(a);
+        for (int k = idx; k >= 0; k--) if (!java.util.Objects.equals(affinity(sStack.get(k)), aff)) return false;
+        return true;
+    }
     public static void finishAffinity(Activity a) {
         /* (At once, as the system has them all when the call returns: an app's "Exit" ends its process in the next line, finishAffinity(); System.exit(0), and the app came up again on the page that was not finishing yet.) */
         a.meglerMarkFinished();
@@ -2150,7 +2161,7 @@ public final class AppRunner {
     private static int sBackKeys;
     /** Whether a Back key is going through the app now, or just did: a last activity that finishes then goes to the back instead. */
     public static boolean backJustHandled() { return sBackKeys > 0 || (sBackAt != 0 && SystemClock.uptimeMillis() - sBackAt < 500); }
-    static void backKey(boolean on) { if (on) { sBackKeys++; sBackAt = SystemClock.uptimeMillis(); } else sBackKeys--; }
+    public static void backKey(boolean on) { if (on) { sBackKeys++; sBackAt = SystemClock.uptimeMillis(); } else sBackKeys--; }
     private static void back(int seq) {
         sBackAt = SystemClock.uptimeMillis();
         int frames = ViewRoot.frameRequests();
@@ -2332,9 +2343,6 @@ public final class AppRunner {
         ViewRoot.hostHidden(pause);
         // (and the jobs that wait for a phone nobody uses count from here, or stop)
         android.app.job.JobScheduler.Impl.outOfSight(pause);
-        // a result another app's activity left for this one comes first, as onActivityResult comes before onResume
-        if (!pause) AppResults.resumed();
-        if (!pause) windowsSettingsBack(false);
         // (and a request to turn the Bluetooth radio on that showed the phone's settings: the radio as it is now)
         if (!pause) Bluetooth.resumed();
         // and what the shell said of the permission groups is asked again: the user may have changed Windows' settings meanwhile
@@ -2387,6 +2395,8 @@ public final class AppRunner {
         // What the phone's picker or camera answered while the app was hidden by it: to the activity that asked -- started
         // again, or made again in its place where the screen turned meanwhile -- before it resumes, as Android delivers a
         // result (onRestart, onStart, onActivityResult, onResume; to the new activity after a relaunch).
+        AppResults.resumed();
+        windowsSettingsBack(false);
         Pickers.resumed();
         a = top();
         if (a == null || a.isFinishing()) return;

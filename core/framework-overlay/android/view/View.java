@@ -756,6 +756,14 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
     /** What a class of the platform's does as its view goes, whatever an app's class over it does in onDetachedFromWindow. */
     protected void onDetachedFromWindowInternal() {
         mAnimation = null;                  /* (its listener hears nothing) */
+        mPrivateFlags &= ~PFLAG_PREPRESSED;
+        removeCallbacks(mPendingTap);
+        removeCallbacks(mPendingLongPress);
+        removeCallbacks(mPendingClick);
+        removeCallbacks(mUnsetPressed);
+        if (isPressed()) setPressed(false);
+        mHasPerformedLongPress = false;
+        mFingerDown = false;
     }
     /* (The scroll bars show for a moment as the view comes, longer than after a scroll.) */
     protected void onWindowVisibilityChanged(int v) { if (v == VISIBLE && mEdges != null) awakenScrollBars(mEdges.delay * 4, true); }
@@ -1649,6 +1657,11 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
         int x = 0, y = 0;
         for (View v = this; v != null; v = v.mParent) {
             if (!v.hasIdentityMatrix()) return meglerGlobalVisibleRectWalks(r, globalOffset);
+            if (v.mParent != null) {
+                View p = v.mParent;
+                if (p.getClipBounds() != null || (p instanceof ViewGroup && ((ViewGroup) p).getClipToPadding() && (p.mPaddingLeft | p.mPaddingTop | p.mPaddingRight | p.mPaddingBottom) != 0)
+                        || (p.mParent != null && !p.mParent.getClipChildren())) return meglerGlobalVisibleRectWalks(r, globalOffset);
+            }
             x += v.mLeft;
             y += v.mTop;
             if (v.mParent != null) {
@@ -1675,35 +1688,10 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
      * walks on a user's Lumia (0.1.0.734).
      */
     private boolean meglerGlobalVisibleRectWalks(Rect r, Point globalOffset) {
-        RectF f = new RectF(0, 0, getWidth(), getHeight());
-        float ox = -mScrollX, oy = -mScrollY;
-        float[] at = null;
-        View v = this;
-        for (; v.mParent != null; v = v.mParent) {
-            View p = v.mParent;
-            if (!v.hasIdentityMatrix()) {
-                Matrix m = v.getMatrix();
-                m.mapRect(f);
-                if (globalOffset != null) {
-                    if (at == null) at = new float[2];
-                    at[0] = ox;
-                    at[1] = oy;
-                    m.mapPoints(at);
-                    ox = at[0];
-                    oy = at[1];
-                }
-            }
-            float dx = v.mLeft - p.mScrollX, dy = v.mTop - p.mScrollY;
-            f.offset(dx, dy);
-            ox += dx;
-            oy += dy;
-            if (!f.intersect(0, 0, p.getWidth(), p.getHeight())) return false;
-        }
-        // (the window's own view at its place, as the walk without transformations takes it)
-        f.offset(v.mLeft, v.mTop);
-        r.set((int) Math.floor(f.left), (int) Math.floor(f.top), (int) Math.ceil(f.right), (int) Math.ceil(f.bottom));
-        if (globalOffset != null) globalOffset.set(Math.round(ox + v.mLeft), Math.round(oy + v.mTop));
-        return mRoot == null || r.intersect(0, 0, mRoot.width(), mRoot.height());
+        r.set(0, 0, getWidth(), getHeight());
+        if (globalOffset != null) globalOffset.set(-mScrollX, -mScrollY);
+        if (mParent != null) return mParent.getChildVisibleRect(this, r, globalOffset);
+        return mRoot == null || mRoot.getChildVisibleRect(this, r, globalOffset);
     }
     public void getLocationOnScreen(int[] out) { getLocationInWindow(out); if (mRoot != null) { out[0] += mRoot.windowX(); out[1] += mRoot.windowY(); } }
     public void getLocationInWindow(int[] out) {
@@ -3810,7 +3798,11 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
     public void clearTranslationState() {}
     public void clearViewTranslationCallback() {}
     public void clearViewTranslationResponse() {}
-    protected boolean computeFitSystemWindows(android.graphics.Rect p0, android.graphics.Rect p1) { return false; }
+    protected boolean computeFitSystemWindows(Rect inoutInsets, Rect outLocalInsets) {
+        WindowInsets innerInsets = computeSystemWindowInsets(new WindowInsets(inoutInsets), outLocalInsets);
+        inoutInsets.set(innerInsets.getSystemWindowInsetsAsRect());
+        return innerInsets.isSystemWindowInsetsConsumed();
+    }
     protected void computeOpaqueFlags() {}
     public android.view.ScrollCaptureCallback createScrollCaptureCallbackInternal(android.graphics.Rect p0, android.graphics.Point p1) { return null; }
     public android.graphics.Bitmap createSnapshot(android.view.ViewDebug.CanvasProvider p0, boolean p1) { return null; }

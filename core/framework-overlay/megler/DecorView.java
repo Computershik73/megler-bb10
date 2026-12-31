@@ -573,12 +573,23 @@ public final class DecorView extends FrameLayout {
     private boolean outside(MotionEvent e) { return e.getX() < 0 || e.getY() < 0 || e.getX() >= getWidth() || e.getY() >= getHeight(); }
     /** The window's own input (megler.ViewRoot), put into the queue of a window whose input is taken: true when it went there. */
     boolean meglerQueueInput(android.view.InputEvent e) { return mWindow.meglerTakenInput(e); }
+    private boolean mMenuDown;
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         Window.Callback cb = mWindow.getCallback();
-        if (cb != null && !mWindow.isDestroyed() ? cb.dispatchKeyEvent(e) : super.dispatchKeyEvent(e)) return true;
-        if (e.getKeyCode() != KeyEvent.KEYCODE_MENU || mWindow.isDestroyed()) return false;
-        if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) mWindow.togglePanel(Window.FEATURE_OPTIONS_PANEL, e);
-        return true;
+        boolean handled = cb != null && !mWindow.isDestroyed() ? cb.dispatchKeyEvent(e) : super.dispatchKeyEvent(e);
+        if (e.getKeyCode() == KeyEvent.KEYCODE_MENU) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) mMenuDown = !handled && e.getRepeatCount() == 0;
+            else if (e.getAction() == KeyEvent.ACTION_UP) {
+                final boolean down = mMenuDown;
+                mMenuDown = false;
+                if (handled) return true;
+                if (!down) return false;
+                if (!e.isCanceled()) mWindow.togglePanel(Window.FEATURE_OPTIONS_PANEL, e);
+                return true;
+            }
+        }
+        if (handled) return true;
+        return false;
     }
     /* (A key with Ctrl, Alt or Meta that no view took as a key: the focused view is asked for it as a shortcut, then the activity.) */
     @Override public boolean dispatchKeyShortcutEvent(KeyEvent e) {
