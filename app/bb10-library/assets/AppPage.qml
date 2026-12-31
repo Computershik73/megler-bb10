@@ -55,13 +55,6 @@ Page {
             onTriggered: megler.open(pkg)
         },
         ActionItem {
-            title: megler.t("bb10.home")
-            imageSource: "asset:///images/restore.png"
-            ActionBar.placement: ActionBarPlacement.OnBar
-            enabled: a.runnable == true && a.home != true && a.archived == true
-            onTriggered: megler.installHome(pkg)
-        },
-        ActionItem {
             title: megler.t("bb10.settings")
             imageSource: "asset:///images/settings.png"
             ActionBar.placement: ActionBarPlacement.OnBar
@@ -186,11 +179,15 @@ Page {
                 }
             }
             Button {
-                text: megler.t("bb10.uninstallHome")
+                text: a.home != true && a.archived == true ? megler.t("bb10.unarchive") : megler.t("bb10.uninstallHome")
                 focusAutoShow: FocusAutoShow.None
-                enabled: a.home == true
+                enabled: a.home == true || a.archived == true
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
+                    if (a.home != true && a.archived == true) {
+                        megler.installHome(pkg);
+                        return;
+                    }
                     ask.what = "uninstall";
                     ask.confirmButton.label = megler.t("bb10.archive");
                     ask.title = megler.tf("bb10.archive.title", { "app": a.label });

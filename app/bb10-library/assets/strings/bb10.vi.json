@@ -4,6 +4,7 @@
  "bb10.home": "Khôi phục",
  "bb10.home.again": "Tạo lại cho màn hình chính",
  "bb10.uninstallHome": "Lưu trữ",
+ "bb10.unarchive": "Bỏ lưu trữ",
  "bb10.home.footer": "Một ứng dụng riêng trên màn hình chính: Megler và APK này trong một BAR mang tên và biểu tượng của ứng dụng, được tạo tại đây và được trình cài đặt của BlackBerry cài bằng quyền root. Ứng dụng mở ngay, trong tiến trình riêng với bộ nhớ riêng và các tệp riêng của nó; /sdcard của nó dùng chung với các ứng dụng khác.",
  "bb10.installing": "Đang cài đặt {name}…",
  "bb10.androidRoot": "Đang chuẩn bị các tệp của Android…",

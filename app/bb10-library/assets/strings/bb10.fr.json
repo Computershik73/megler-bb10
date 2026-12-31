@@ -4,6 +4,7 @@
  "bb10.home": "Restaurer",
  "bb10.home.again": "Recréer pour l'écran d'accueil",
  "bb10.uninstallHome": "Archiver",
+ "bb10.unarchive": "Désarchiver",
  "bb10.home.footer": "Une application à part entière sur l'écran d'accueil : Megler et cet APK dans un BAR portant le nom et l'icône de l'application, créé ici et installé par l'installateur de BlackBerry en tant que root. Elle s'ouvre aussitôt, dans un processus à elle, avec sa propre mémoire et ses propres fichiers privés ; son /sdcard est partagé avec les autres applications.",
  "bb10.installing": "Installation de {name}…",
  "bb10.androidRoot": "Préparation des fichiers d'Android…",

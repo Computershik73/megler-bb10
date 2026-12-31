@@ -48,20 +48,24 @@ NavigationPane {
         }
         Container {
             layout: StackLayout {}
+            // (Not visible: megler.busy: a hidden Container in the StackLayout still left its space behind once the
+            // work was over, and the list stayed pushed down; the row collapses to nothing instead.)
             Container {
-                visible: megler.busy
-                leftPadding: 20
-                rightPadding: 20
-                topPadding: 10
+                preferredHeight: megler.busy ? 70 : 0
+                leftPadding: megler.busy ? 20 : 0
+                rightPadding: megler.busy ? 20 : 0
+                topPadding: megler.busy ? 10 : 0
                 layout: StackLayout {
                     orientation: LayoutOrientation.LeftToRight
                 }
                 ActivityIndicator {
+                    visible: megler.busy
                     running: megler.busy
                     preferredWidth: 60
                     preferredHeight: 60
                 }
                 Label {
+                    visible: megler.busy
                     text: megler.status
                     multiline: true
                     verticalAlignment: VerticalAlignment.Center
@@ -70,7 +74,7 @@ NavigationPane {
                     }
                 }
                 Button {
-                    visible: megler.otaRuns
+                    visible: megler.busy && megler.otaRuns
                     text: megler.t("ota.stop")
                     preferredWidth: 220
                     verticalAlignment: VerticalAlignment.Center
