@@ -168,6 +168,13 @@ public final class Services {
         Manifest.Component m = find(new Intent().setComponent(c));
         return m == null ? null : create(m);
     }
+    /** A job's service is done with: destroy it if nothing else (a start or binding) keeps it. Main thread. */
+    public static void releaseJob(ComponentName c) {
+        if (c == null) return;
+        final String name = c.getClassName();
+        if (Looper.myLooper() == Looper.getMainLooper()) destroyIfUnused(name, false);
+        else MicroG.onMain(() -> destroyIfUnused(name, false));
+    }
     public static ComponentName start(Context from, Intent i) {
         ComponentName external = MicroG.start(from, i);
         if (external != null) return external;

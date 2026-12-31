@@ -980,6 +980,33 @@ public final class MediaProvider extends ContentProvider {
         return null;
     }
 
+    private static void audioKeys(ContentValues v, String path) {
+        if (!v.containsKey("artist")) v.put("artist", android.provider.MediaStore.UNKNOWN_STRING);
+        if (!v.containsKey("album")) { File parent = new File(path).getParentFile(); v.put("album", parent != null ? parent.getName() : ""); }
+        keys(v, path, v.getAsString("album_artist"));
+    }
+    private void updateAudioKeys(ContentValues v, long rowId, String path) {
+        ContentValues kv = new ContentValues();
+        try (Cursor c = db().rawQuery("SELECT title, artist, album, genre, album_artist FROM files WHERE _id = " + rowId, null)) {
+            if (c.moveToFirst()) for (int i = 0; i < 5; i++) {
+                final String k = c.getColumnName(i);
+                if (!c.isNull(i)) putValue(kv, k, c.getString(i));
+            }
+        }
+        for (String k : new String[] { "title", "artist", "album", "genre", "album_artist" }) if (v.containsKey(k)) putValue(kv, k, v.get(k));
+        if (!kv.containsKey("artist")) kv.put("artist", android.provider.MediaStore.UNKNOWN_STRING);
+        if (!kv.containsKey("album")) { File parent = new File(path).getParentFile(); kv.put("album", parent != null ? parent.getName() : ""); }
+        if (!kv.containsKey("title")) { String nm = new File(path).getName(); int dot = nm.lastIndexOf('.'); kv.put("title", dot > 0 ? nm.substring(0, dot) : nm); }
+        keys(kv, path, kv.getAsString("album_artist"));
+        for (String k : new String[] { "title_key", "artist_key", "artist_id", "genre_key", "genre_id", "album_key", "album_id" })
+            if (kv.containsKey(k)) putValue(v, k, kv.get(k));
+    }
+    private static void requestedType(ContentValues v, ContentValues values) {
+        String mime = values.getAsString("mime_type");
+        if (mime != null) { v.put("mime_type", mime); v.put("media_type", MediaFiles.mediaTypeOf(mime)); }
+        Integer type = values.getAsInteger("media_type");
+        if (type != null) v.put("media_type", type);
+    }
     /* The keys of a sound's names, by which they are sorted and told apart, and the ids made of them (MediaProvider.computeAudioKeyValues): one
        artist however it is written, and an album one for its artist or, where none is said, for its folder. */
     private static void keys(ContentValues v, String path, String albumArtist) {
@@ -1567,31 +1594,39 @@ public final class MediaProvider extends ContentProvider {
         File dir = folder(t, type, in.getAsString("relative_path"));
         dir.mkdirs();
         File f = unique(dir, name);
+        boolean created = false;
         try {
             if (!f.createNewFile()) throw new IllegalStateException("Failed to create " + f);
+            created = true;
+            boolean pending = in.getAsInteger("is_pending") != null && in.getAsInteger("is_pending") != 0;
+            long now = System.currentTimeMillis();
+            ContentValues v = describe(f.getPath(), 0, seconds(f), Native.packageName(), now);
+            v.put("mime_type", mime);
+            v.put("media_type", type);
+            v.put("date_added", now / 1000);
+            v.put("is_pending", pending ? 1 : 0);
+            if (pending) v.put("date_expires", now / 1000 + 7 * 86400);
+            if (type == MediaFiles.IMAGE || type == MediaFiles.VIDEO) v.put("datetaken", now);
+            copyAllowed(in, v);
+            if (type == MediaFiles.AUDIO) audioKeys(v, f.getPath());
+            long id = db().insert("files", null, v);
+            if (id < 0) throw new IllegalStateException("Failed to insert " + f);
+            created = false;
+            Row r = new Row();
+            r.id = id;
+            r.path = f.getPath();
+            r.mime = mime;
+            r.mediaType = type;
+            r.owner = Native.packageName();
+            r.pending = pending;
+            return r;
         } catch (IOException e) {
+            if (created) f.delete();
             throw new IllegalStateException("Failed to create " + f + ": " + e);
+        } catch (RuntimeException | Error e) {
+            if (created) f.delete();
+            throw e;
         }
-        boolean pending = in.getAsInteger("is_pending") != null && in.getAsInteger("is_pending") != 0;
-        long now = System.currentTimeMillis();
-        ContentValues v = describe(f.getPath(), 0, seconds(f), Native.packageName(), now);
-        v.put("mime_type", mime);
-        v.put("media_type", type);
-        v.put("date_added", now / 1000);
-        v.put("is_pending", pending ? 1 : 0);
-        if (pending) v.put("date_expires", now / 1000 + 7 * 86400);
-        if (type == MediaFiles.IMAGE || type == MediaFiles.VIDEO) v.put("datetaken", now);
-        copyAllowed(in, v);
-        long id = db().insert("files", null, v);
-        if (id < 0) throw new IllegalStateException("Failed to insert " + f);
-        Row r = new Row();
-        r.id = id;
-        r.path = f.getPath();
-        r.mime = mime;
-        r.mediaType = type;
-        r.owner = Native.packageName();
-        r.pending = pending;
-        return r;
     }
 
     /* A name with the extension of what it is, where it has none or another's: "a.png" of a JPEG is "a.png.jpg", as Android names it. */
@@ -1633,35 +1668,50 @@ public final class MediaProvider extends ContentProvider {
         if (!allowedDataPath(path)) throw new IllegalArgumentException("Invalid file path: " + path);
         File f = new File(path);
         if (f.exists() && !f.isFile()) throw new IllegalArgumentException("Not a file: " + path);
-        if (!f.exists()) {
-            File parent = f.getParentFile();
-            if (parent != null) parent.mkdirs();
-            try { f.createNewFile(); } catch (IOException e) { throw new IllegalStateException("Failed to create " + f + ": " + e); }
-        }
-        long id = DatabaseUtils.longForQuery(db(), "SELECT COALESCE(MAX(_id), -1) FROM files WHERE _data = ?", new String[] { path });
-        ContentValues v;
-        if (id < 0) {
-            v = describe(f.getPath(), f.length(), seconds(f), Native.packageName(), System.currentTimeMillis());
-            if (in.getAsString("mime_type") != null) {
-                v.put("mime_type", in.getAsString("mime_type"));
-                v.put("media_type", MediaFiles.mediaTypeOf(in.getAsString("mime_type")));
+        final boolean existed = f.exists();
+        boolean created = false, stored = false;
+        try {
+            if (!existed) {
+                File parent = f.getParentFile();
+                if (parent != null) parent.mkdirs();
+                try { if (!f.createNewFile()) throw new IllegalStateException("Failed to create " + f); }
+                catch (IOException e) { throw new IllegalStateException("Failed to create " + f + ": " + e); }
+                created = true;
             }
-            copyAllowed(in, v);
-            id = db().insert("files", null, v);
-            if (id < 0) throw new IllegalStateException("Failed to insert " + f);
-        } else {
-            String owner = DatabaseUtils.stringForQuery(db(), "SELECT owner_package_name FROM files WHERE _id = " + id, null);
-            if (owner != null && !owner.equals(Native.packageName())) throw new SecurityException(Native.packageName() + " does not own " + path);
-            v = new ContentValues();
-            if (owner == null) v.put("owner_package_name", Native.packageName());
-            copyAllowed(in, v);
-            v.put("generation_modified", nextGeneration());
-            db().update("files", v, "_id = " + id, null);
+            long id = DatabaseUtils.longForQuery(db(), "SELECT COALESCE(MAX(_id), -1) FROM files WHERE _data = ?", new String[] { path });
+            ContentValues v;
+            if (id < 0) {
+                if (existed && !legacyWrite()) throw new SecurityException(Native.packageName() + " has no access to " + path);
+                v = describe(f.getPath(), f.length(), seconds(f), Native.packageName(), System.currentTimeMillis());
+                requestedType(v, in);
+                copyAllowed(in, v);
+                if (v.getAsInteger("media_type") != null && v.getAsInteger("media_type") == MediaFiles.AUDIO) audioKeys(v, f.getPath());
+                id = db().insert("files", null, v);
+                if (id < 0) throw new IllegalStateException("Failed to insert " + f);
+                stored = true;
+            } else {
+                String owner = DatabaseUtils.stringForQuery(db(), "SELECT owner_package_name FROM files WHERE _id = " + id, null);
+                if (owner != null && !owner.equals(Native.packageName())) throw new SecurityException(Native.packageName() + " does not own " + path);
+                v = new ContentValues();
+                if (owner == null) {
+                    if (!legacyWrite()) throw new SecurityException(Native.packageName() + " has no access to " + path);
+                    v.put("owner_package_name", Native.packageName());
+                }
+                requestedType(v, in);
+                copyAllowed(in, v);
+                if (v.getAsInteger("media_type") != null && v.getAsInteger("media_type") == MediaFiles.AUDIO) audioKeys(v, f.getPath());
+                v.put("generation_modified", nextGeneration());
+                db().update("files", v, "_id = " + id, null);
+                stored = true;
+            }
+            Row r = rowById(id);
+            if (r == null) throw new IllegalStateException("Failed to insert " + f);
+            readMeta(r);
+            return r;
+        } catch (RuntimeException | Error e) {
+            if (created && !stored) f.delete();
+            throw e;
         }
-        Row r = rowById(id);
-        if (r == null) throw new IllegalStateException("Failed to insert " + f);
-        readMeta(r);
-        return r;
     }
 
     private Row rowById(long id) {
@@ -1753,21 +1803,19 @@ public final class MediaProvider extends ContentProvider {
         ContentValues v = new ContentValues();
         copyAllowed(values, v);
         // (What kind of file it is, which an app may say too: a film of sound alone is a sound.)
-        if (values.getAsString("mime_type") != null) {
-            v.put("mime_type", values.getAsString("mime_type"));
-            v.put("media_type", MediaFiles.mediaTypeOf(values.getAsString("mime_type")));
-        }
-        if (values.getAsInteger("media_type") != null) v.put("media_type", values.getAsInteger("media_type"));
-        if (r.mediaType == MediaFiles.AUDIO && (v.containsKey("title") || v.containsKey("artist") || v.containsKey("album") || v.containsKey("genre") || v.containsKey("album_artist")))
-            keys(v, r.path, v.containsKey("album_artist") ? v.getAsString("album_artist") : DatabaseUtils.stringForQuery(db(), "SELECT album_artist FROM files WHERE _id = " + r.id, null));
+        requestedType(v, values);
+        final String askedMime = values.getAsString("mime_type");
+        final Integer askedType = values.getAsInteger("media_type");
+        final int effectiveType = askedType != null ? askedType : askedMime != null ? MediaFiles.mediaTypeOf(askedMime) : r.mediaType;
+        final String effectiveMime = askedMime != null ? askedMime : r.mime;
         File f = new File(r.path);
         // A new name or folder moves the file, as Android's provider does for DISPLAY_NAME and RELATIVE_PATH (a playlist's NAME is its file's).
         String name = values.getAsString("_display_name"), rel = values.getAsString("relative_path");
         if (name == null && t.kind.equals("audio_playlists")) name = values.getAsString("name");
         final boolean placed = values.containsKey("_display_name") || values.containsKey("relative_path");
         if (name != null || rel != null) {
-            File dir = rel != null ? folder(t, r.mediaType, rel) : f.getParentFile();
-            File to = new File(dir, name != null ? named(validName(name), r.mime) : f.getName());
+            File dir = rel != null ? folder(t, effectiveType, rel) : f.getParentFile();
+            File to = new File(dir, name != null ? named(validName(name), effectiveMime) : f.getName());
             if (!to.getPath().equalsIgnoreCase(f.getPath())) {
                 dir.mkdirs();
                 to = unique(dir, to.getName());
@@ -1779,6 +1827,7 @@ public final class MediaProvider extends ContentProvider {
                 for (String k : new String[] { "_data", "_display_name", "title", "relative_path", "bucket_id", "bucket_display_name", "is_download",
                                                "megler_folder", "mime_type", "media_type", "_size", "megler_mtime", "megler_meta", "date_modified", "datetaken" })
                     putValue(v, k, d.get(k));
+                requestedType(v, values);
                 f = to;
             }
         }
@@ -1801,7 +1850,7 @@ public final class MediaProvider extends ContentProvider {
                         new String[] { to.getPath() }) == 0;
                 boolean moved = false;
                 if (free && !to.getPath().equalsIgnoreCase(f.getPath())) {
-                    if (to.exists()) moved = to.isFile() && !f.exists();
+                    if (to.exists()) moved = legacyWrite() && to.isFile() && !f.exists();
                     else moved = f.isFile() && f.renameTo(to);
                 }
                 if (moved) {
@@ -1809,9 +1858,16 @@ public final class MediaProvider extends ContentProvider {
                     for (String k : new String[] { "_data", "_display_name", "title", "relative_path", "bucket_id", "bucket_display_name", "is_download",
                                                    "megler_folder", "mime_type", "media_type", "_size", "megler_mtime", "megler_meta", "date_modified", "datetaken" })
                         putValue(v, k, d.get(k));
+                    requestedType(v, values);
+                    f = to;
                 }
             }
         }
+        final int finalType = v.getAsInteger("media_type") != null ? v.getAsInteger("media_type") : r.mediaType;
+        final String finalPath = v.getAsString("_data") != null ? v.getAsString("_data") : f.getPath();
+        if (finalType == MediaFiles.AUDIO && (r.mediaType != MediaFiles.AUDIO || v.containsKey("media_type") || v.containsKey("mime_type") || v.containsKey("_data")
+                || v.containsKey("title") || v.containsKey("artist") || v.containsKey("album") || v.containsKey("genre") || v.containsKey("album_artist")
+                || name != null || rel != null || placed)) updateAudioKeys(v, r.id, finalPath);
         // (Nothing of it an app may set: no row was changed.)
         if (v.size() == 0) return placed;
         v.put("generation_modified", nextGeneration());
@@ -2069,8 +2125,15 @@ public final class MediaProvider extends ContentProvider {
                 if (id >= 0) {
                     Row gone = rowById(id);
                     db().delete("files", "_id = " + id, null);
+                    if (gone != null && (gone.mediaType == MediaFiles.AUDIO || gone.mediaType == MediaFiles.PLAYLIST))
+                        db().delete("playlist_map", "audio_id = " + id + " OR playlist_id = " + id, null);
+                    nextGeneration();
+                    saveGeneration();
                     forgetThumbnails(id);
-                    if (gone != null) changed(id, gone.mediaType);
+                    if (gone != null) {
+                        if (gone.mediaType == MediaFiles.AUDIO || gone.mediaType == MediaFiles.PLAYLIST) soundsChanged();
+                        changed(id, gone.mediaType);
+                    }
                 }
                 return null;
             }
@@ -2085,6 +2148,8 @@ public final class MediaProvider extends ContentProvider {
                 v.put("megler_meta", 0);
                 v.put("generation_modified", nextGeneration());
                 db().update("files", v, "_id = " + id, null);
+                Row old = rowById(id);
+                if (old != null && (old.mediaType == MediaFiles.AUDIO || old.mediaType == MediaFiles.PLAYLIST)) soundsChanged();
                 forgetThumbnails(id);
             }
             saveGeneration();

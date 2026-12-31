@@ -395,7 +395,14 @@ public final class Broadcasts {
         return t.length > 4 && t[4] instanceof Integer ? (Integer) t[4] : 0;
     }
     private static boolean matches(IntentFilter f, Intent i) {
-        return f.match(i.getAction(), i.getType(), i.getScheme(), i.getData(), i.getCategories(), "Broadcasts") >= 0;
+        String type = i.getType();
+        if (type == null && i.getData() != null && "content".equals(i.getData().getScheme())) {
+            try {
+                final Context c = AppRunner.application() != null ? AppRunner.application() : ContextImpl.app();
+                type = c.getContentResolver().getType(i.getData());
+            } catch (Throwable t) { }
+        }
+        return f.match(i.getAction(), type, i.getScheme(), i.getData(), i.getCategories(), "Broadcasts") >= 0;
     }
     /** Whether a registered receiver takes a broadcast from from: its broadcast permission is held, and it is not private to another package. */
     private static boolean senderAllowed(Context from, Object[] e) {

@@ -119,6 +119,23 @@ import java.util.ArrayList;
  */
 public final class AppRunner {
     private static final ArrayList<Activity> sStack = new ArrayList<>();
+    private static final java.util.WeakHashMap<Activity, java.lang.ref.WeakReference<Activity>> sReplacedActivities = new java.util.WeakHashMap<>();
+    private static void rememberReplaced(Activity old, Activity now) {
+        if (old != null && now != null && old != now) synchronized (sReplacedActivities) { sReplacedActivities.put(old, new java.lang.ref.WeakReference<>(now)); }
+    }
+    /** The activity now in a's place, after a relaunch, or a itself. */
+    public static Activity currentActivity(Activity a) {
+        if (a == null) return null;
+        synchronized (sReplacedActivities) {
+            for (int i = 0; i < 100; i++) {
+                java.lang.ref.WeakReference<Activity> r = sReplacedActivities.get(a);
+                Activity n = r == null ? null : r.get();
+                if (n == null || n == a) break;
+                a = n;
+            }
+        }
+        return a;
+    }
     /*
      * The screens of Android's permission controller (its package's, by action alone): the permissions and the apps that
      * hold them, an app's permissions, those of an app that wants to review them. Android's own Settings (AOSP 9) opens
@@ -945,6 +962,8 @@ public final class AppRunner {
         n.meglerSetRetained(retained);
         n.meglerTakesOver(a);
         sStack.set(idx, n);
+        rememberReplaced(a, n);
+        synchronized (sWindowsWaits) { for (WindowsWait w : sWindowsWaits) if (w.caller == a) w.caller = n; }
         for (Activity o : sStack) if (o.meglerCaller() == a) o.meglerSetCaller(n);
         AppResults.replaced(a, n);
         Pickers.replaced(a, n);
@@ -980,6 +999,8 @@ public final class AppRunner {
         sLaunched++;
         if (p.meglerReferrer() != null) n.meglerSetReferrer(p.meglerReferrer());
         sStack.set(idx, n);
+        rememberReplaced(p, n);
+        synchronized (sWindowsWaits) { for (WindowsWait w : sWindowsWaits) if (w.caller == p) w.caller = n; }
         for (Activity o : sStack) if (o.meglerCaller() == p) o.meglerSetCaller(n);
         final Bundle state = p.state(n.getClass().getClassLoader());
         n.meglerCreate(state);
@@ -1170,7 +1191,7 @@ public final class AppRunner {
     private static Manifest.Component askedFor(String request) {
         int at = request.indexOf('~');
         Manifest.Component c = Manifest.activity(at < 0 ? request : request.substring(0, at));
-        return c != null && c.exported ? c : null;
+        return c != null && c.exported && android.content.pm.PackageManager.enabledNow(c) ? c : null;
     }
     /** This process was asked for a sign-in, and has few addresses for it (megler.SystemScreens.AddAccount, android.accounts.AccountManager). */
     static boolean signingIn() { return sSigningIn; }
@@ -1192,8 +1213,8 @@ public final class AppRunner {
         // (the component the intent reached: the activity, or an <activity-alias> of it, whose android:exported is the one
         // Android looks at)
         Manifest.Component c = Manifest.activity(((Intent) asked[1]).getComponent().getClassName());
-        if (c == null || !c.exported) {
-            android.util.Log.w("Megler", "another app asked for " + cls + ", which this app " + (c == null ? "does not have" : "does not export"));
+        if (c == null || !c.exported || !android.content.pm.PackageManager.enabledNow(c)) {
+            android.util.Log.w("Megler", "another app asked for " + cls + ", which this app " + (c == null ? "does not have" : !c.exported ? "does not export" : "has disabled"));
             return null;
         }
         sAskedInNewTask = (((Intent) asked[1]).getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0;
@@ -1285,7 +1306,7 @@ public final class AppRunner {
             android.util.Log.d("Megler", "startActivity " + i + " -> Google Play services' " + cls + ", here");
             sHandler.post(() -> {
                 try { launch(cls, intent, caller, request, hosted); }
-                catch (Throwable t) { android.util.Log.e("Megler", "starting " + cls + " failed", t); }
+                catch (Throwable t) { android.util.Log.e("Megler", "starting " + cls + " failed", t); canceledResult(caller, request); }
             });
             return;
         }
@@ -1302,7 +1323,7 @@ public final class AppRunner {
             android.util.Log.i("Megler", "hosted apps: " + intent.getComponent().getPackageName() + "/" + cls + " opens inside " + Native.packageName());
             sHandler.post(() -> {
                 try { launch(cls, intent, caller, request, plugged); }
-                catch (Throwable t) { android.util.Log.e("Megler", "hosted apps: starting " + cls + " failed", t); }
+                catch (Throwable t) { android.util.Log.e("Megler", "hosted apps: starting " + cls + " failed", t); canceledResult(caller, request); }
             });
             return;
         }
@@ -1371,7 +1392,7 @@ public final class AppRunner {
             android.util.Log.d("Megler", "startActivity " + i + " -> Megler's " + screen);
             sHandler.post(() -> {
                 try { launch(screen, intent, caller, request, SystemScreens.component(screen)); }
-                catch (Throwable t) { android.util.Log.e("Megler", "starting " + screen + " failed", t); }
+                catch (Throwable t) { android.util.Log.e("Megler", "starting " + screen + " failed", t); canceledResult(caller, request); }
             });
             return;
         }
@@ -1639,12 +1660,24 @@ public final class AppRunner {
 
     /** Activity.navigateUpTo: whether the page `up` names is in the stack under `a`, and so comes back in place of those over it; `a` alone finishes otherwise. */
     public static boolean navigateUpTo(final Activity a, final Intent up) {
-        final ComponentName to = up.getComponent();
+        if (up == null) { a.finish(); return false; }
+        ComponentName to = up.getComponent();
+        if (to == null) {
+            try {
+                android.content.pm.ResolveInfo ri = a.getPackageManager().resolveActivity(up, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+                if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null && ri.activityInfo.name != null)
+                    to = new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name);
+            } catch (RuntimeException e) {}
+            if (to == null) { a.finish(); return false; }
+        }
         Activity there = null;
         if (Native.packageName().equals(to.getPackageName()))
             for (int k = sStack.indexOf(a) - 1; k >= 0 && there == null; k--) {
                 final Activity o = sStack.get(k);
-                if (!o.isFinishing() && o.meglerInfo() != null && o.meglerInfo().name.equals(to.getClassName())) there = o;
+                final Manifest.Component info = o.meglerInfo();
+                if (o.isFinishing() || info == null) continue;
+                final String real = "activity-alias".equals(info.kind) && info.parentActivity != null ? info.parentActivity : info.name;
+                if (info.name.equals(to.getClassName()) || real.equals(to.getClassName())) there = o;
             }
         if (there == null) {
             a.finish();
@@ -2235,20 +2268,31 @@ public final class AppRunner {
         r.nonLocalizedLabel = r.activityInfo.nonLocalizedLabel = r.activityInfo.applicationInfo.nonLocalizedLabel = "Android System";
         return r;
     }
-    /** The activity that opened Windows' location settings for a result, and its request code (-1: none waits). */
-    private static Activity sWindowsCaller;
-    private static int sWindowsRequest = -1;
-    /**
-     * A page of Windows' own opened for an activity that asked for a result (Windows' location settings, its camera app:
-     * megler.Pickers): it hears RESULT_CANCELED once the app is in front again, as from Android's Back on such a screen.
-     */
+    /** One activity waiting for Windows' own page it opened for a result. */
+    private static final class WindowsWait {
+        Activity caller;
+        final int request;
+        Runnable timer;
+        WindowsWait(Activity a, int r) { caller = a; request = r; }
+    }
+    private static final ArrayList<WindowsWait> sWindowsWaits = new ArrayList<>();
     /** Who waits for such a page, and by which request (megler.KeptTask). */
-    static void windowsPageAskedBy(java.util.function.BiConsumer<Activity, Integer> to) { if (sWindowsCaller != null && sWindowsRequest >= 0) to.accept(sWindowsCaller, sWindowsRequest); }
+    static void windowsPageAskedBy(java.util.function.BiConsumer<Activity, Integer> to) {
+        ArrayList<WindowsWait> list;
+        synchronized (sWindowsWaits) { list = new ArrayList<>(sWindowsWaits); }
+        for (WindowsWait w : list) if (w.request >= 0) to.accept(w.caller, w.request);
+    }
     static void awaitWindowsPage(Activity caller, int request) {
         if (request < 0 || caller == null) return;
-        sWindowsCaller = caller;
-        sWindowsRequest = request;
-        sHandler.postDelayed(() -> windowsSettingsBack(true), 5000);
+        final WindowsWait w = new WindowsWait(caller, request);
+        synchronized (sWindowsWaits) { sWindowsWaits.add(w); }
+        w.timer = () -> {
+            if (pausedByHost()) return;
+            boolean fire;
+            synchronized (sWindowsWaits) { fire = sWindowsWaits.remove(w); }
+            if (fire) windowsSettingsBack(w);
+        };
+        sHandler.postDelayed(w.timer, 5000);
     }
     /** Whether the shell's window is hidden now (hostPause): what comes for the app waits for it to be in front again (megler.Pickers). */
     static boolean pausedByHost() { return sPausedByHost; }
@@ -2257,15 +2301,25 @@ public final class AppRunner {
     /**
      * The answer of Windows' location settings to an activity that opened them for a result: RESULT_CANCELED, as Android's
      * Settings answers its Back, when the app is in front again (hostPause) -- or after five seconds when the page never hid
-     * the app (fromTimer), so that the caller is not left waiting.
+     * the app (the wait's own timer), so that the caller is not left waiting.
      */
-    private static void windowsSettingsBack(boolean fromTimer) {
-        final Activity caller = sWindowsCaller;
-        if (caller == null || (fromTimer && sPausedByHost)) return;
-        final int request = sWindowsRequest;
-        sWindowsCaller = null;
-        sWindowsRequest = -1;
-        caller.meglerActivityResult(request, Activity.RESULT_CANCELED, null);
+    private static void windowsSettingsBack() {
+        ArrayList<WindowsWait> list;
+        synchronized (sWindowsWaits) { list = new ArrayList<>(sWindowsWaits); sWindowsWaits.clear(); }
+        for (WindowsWait w : list) {
+            if (w.timer != null) sHandler.removeCallbacks(w.timer);
+            windowsSettingsBack(w);
+        }
+    }
+    private static void windowsSettingsBack(WindowsWait w) {
+        final Activity caller = currentActivity(w.caller);
+        if (caller == null || caller.isFinishing() || caller.isDestroyed()) return;
+        caller.meglerActivityResult(w.request, Activity.RESULT_CANCELED, null);
+    }
+    private static void canceledResult(Activity caller, int request) {
+        if (request < 0 || caller == null) return;
+        final Activity c = currentActivity(caller);
+        if (c != null && !c.isFinishing() && !c.isDestroyed()) c.meglerActivityResult(request, Activity.RESULT_CANCELED, null);
     }
     /** The activities the host's hidden window stopped (hostPause), in the stack's order: started again as it comes back. */
     private static final ArrayList<Activity> sStoppedByHost = new ArrayList<>();
@@ -2409,7 +2463,7 @@ public final class AppRunner {
         // again, or made again in its place where the screen turned meanwhile -- before it resumes, as Android delivers a
         // result (onRestart, onStart, onActivityResult, onResume; to the new activity after a relaunch).
         AppResults.resumed();
-        windowsSettingsBack(false);
+        windowsSettingsBack();
         Pickers.resumed();
         a = top();
         if (a == null || a.isFinishing()) return;
