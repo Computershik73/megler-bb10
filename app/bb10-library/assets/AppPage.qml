@@ -120,7 +120,7 @@ Page {
                 }
             }
             Label {
-                text: megler.busy ? megler.status : (a.home ? megler.tf("app.state.installed", { "version": (a.homeVersion || "").split(" ").pop() || megler.version }) : megler.t("app.state.notInstalled"))
+                text: megler.busy && megler.busyApp == pkg ? megler.status : (a.home ? megler.tf("app.state.installed", { "version": (a.homeVersion || "").split(" ").pop() || megler.version }) : megler.t("app.state.notInstalled"))
                 multiline: true
             }
             Label {
