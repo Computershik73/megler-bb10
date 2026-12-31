@@ -300,6 +300,14 @@ case $op in
     # (Root's folder, root's marker: the library's user cannot write it.)
     [ -f $M/android/.nomedia ] || "$P" --tool root ": > '$M/android/.nomedia'" > /dev/null 2>&1
     stamp=$(cat app/native/android-root.stamp 2>/dev/null)
+    # (A package without the root -- a library-only one, MEGLER_BB10_NO_ROOT: the root the phone has stays, whatever stamp the package names. The
+    # 2026-12-30 build 90 carried a stamp of a root it did not carry and every start failed "android root not unpacked".)
+    if [ ! -f app/native/android-root.tar ]; then
+      [ -s $M/android/.megler-stamp ] || fail "no Android root in the package or on the phone"
+      players
+      echo "done: android-root -"
+      exit 0
+    fi
     [ -n "$stamp" ] || fail "no android-root.stamp in the package"
     [ "$(cat $M/android/.megler-stamp 2>/dev/null)" = "$stamp" ] && { players; echo "done: android-root -"; exit 0; }
     echo "step: android"
