@@ -642,6 +642,9 @@ QVariantMap Library::storageSizes(const QString &package) const
         else if (line.startsWith("at=")) out["at"] = line.mid(3);
         else if (line.startsWith("time=")) out["at"] = QDateTime::fromMSecsSinceEpoch(line.mid(5).toLongLong()).toString("yyyy-MM-dd hh:mm");
     }
+    /* (What Clear Data or Clear Cache asked for goes at the app's next start: the page counts it as gone at once.) */
+    if (QFile::exists(sharedPath("storage/clear-data/" + package))) out["data"] = bytesInWords(0);
+    if (QFile::exists(sharedPath("storage/clear-cache/" + package))) out["cache"] = bytesInWords(0);
     return out;
 }
 

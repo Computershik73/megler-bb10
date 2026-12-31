@@ -14,10 +14,21 @@ Page {
         a = megler.app(pkg);
         if (!a.package) {
             title.title = megler.t("app.gone.title");
+            sizesBox.removeAll();
             return;
         }
         title.title = a.label;
+        sizesBox.fill();
         aboutBox.fill();
+    }
+
+    // (Not "add": that is the Container's own, which puts the row in.)
+    function addRow(box, name, value) {
+        if (!value) return;
+        var r = kvRow.createObject();
+        r.name = name;
+        r.value = value;
+        box.add(r);
     }
 
     onPkgChanged: update()
@@ -88,9 +99,13 @@ Page {
                         textStyle.base: SystemDefaults.TextStyles.TitleText
                     }
                     Label {
-                        text: (a.version || "") + "  " + (a.package || "")
+                        text: a.package || ""
                         textStyle.base: SystemDefaults.TextStyles.SubtitleText
                         multiline: true
+                    }
+                    Label {
+                        text: a.version || ""
+                        textStyle.base: SystemDefaults.TextStyles.SubtitleText
                     }
                 }
             }
@@ -110,16 +125,21 @@ Page {
                 multiline: true
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
-            // What its files take, as its own app last measured them going out of sight (the player's storage.txt).
-            Label {
-                property variant sizes: megler.storageSizes(pkg)
-                visible: sizes.at != undefined && sizes.at != ""
-                text: visible ? megler.tf("bb10.app.storage", { "data": sizes.data, "cache": sizes.cache, "at": sizes.at }) : ""
-                multiline: true
-                textStyle.base: SystemDefaults.TextStyles.SubtitleText
-            }
             Header {
                 title: megler.t("app.manage.section")
+            }
+            // What its files take, as its own app last measured them going out of sight (the player's storage.txt);
+            // filled anew after Clear Data and Clear Cache, and as the library is read again.
+            Container {
+                id: sizesBox
+                function fill() {
+                    removeAll();
+                    var s = megler.storageSizes(pkg);
+                    if (s.at == undefined || s.at == "") return;
+                    addRow(sizesBox, megler.t("bb10.app.data"), s.data);
+                    addRow(sizesBox, megler.t("bb10.app.cache"), s.cache);
+                    addRow(sizesBox, megler.t("bb10.app.measuredOn"), s.at);
+                }
             }
             Container {
                 layout: StackLayout {
@@ -202,23 +222,15 @@ Page {
             }
             Container {
                 id: aboutBox
-                // (Not "add": that is the Container's own, which puts the row in.)
-                function kv(name, value) {
-                    if (!value) return;
-                    var r = kvRow.createObject();
-                    r.name = name;
-                    r.value = value;
-                    add(r);
-                }
                 function fill() {
                     removeAll();
-                    kv(megler.t("app.about.version"), (a.version || "") + " (" + (a.versionCode || "") + ")");
-                    kv(megler.t("app.about.abi"), a.abi || megler.t("app.about.noAbi"));
-                    kv(megler.t("app.about.engine"), a.engine || "");
-                    kv(megler.t("app.about.sdk"), megler.tf("app.about.sdkLevels", { "min": a.minSdk || "?", "target": a.targetSdk || "?" }));
-                    kv(megler.t("app.about.activity"), a.activity || "");
-                    kv(megler.t("app.about.nativeLibrary"), a.nativeLibrary || "");
-                    kv(megler.t("app.about.splits"), a.splits ? megler.t("bb10.yes") : "");
+                    addRow(aboutBox, megler.t("app.about.version"), (a.version || "") + " (" + (a.versionCode || "") + ")");
+                    addRow(aboutBox, megler.t("app.about.abi"), a.abi || megler.t("app.about.noAbi"));
+                    addRow(aboutBox, megler.t("app.about.engine"), a.engine || "");
+                    addRow(aboutBox, megler.t("app.about.sdk"), megler.tf("app.about.sdkLevels", { "min": a.minSdk || "?", "target": a.targetSdk || "?" }));
+                    addRow(aboutBox, megler.t("app.about.activity"), a.activity || "");
+                    addRow(aboutBox, megler.t("app.about.nativeLibrary"), a.nativeLibrary || "");
+                    addRow(aboutBox, megler.t("app.about.splits"), a.splits ? megler.t("bb10.yes") : "");
                 }
                 onCreationCompleted: fill()
             }
@@ -332,5 +344,12 @@ Page {
     onCreationCompleted: {
         megler.appsChanged.connect(update);
         megler.finished.connect(zipDone);
+        megler.finished.connect(function (what, pkg2, ok, message) {
+            if (pkg2 != pkg) return;
+            if (what == "clear-data" || what == "clear-cache" || what == "data-zip") update();
+        });
+        megler.cacheCleared.connect(function (pkg2, done) {
+            if (pkg2 == pkg) update();
+        });
     }
 }
