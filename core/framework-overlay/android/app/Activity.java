@@ -958,7 +958,10 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, Ke
             return;
         }
         Intent i = p.meglerFilled(fill);
-        i.setFlags((i.getFlags() & ~mask) | (values & mask));
+        if (!p.isImmutable()) {
+            int safeMask = mask & ~Intent.IMMUTABLE_FLAGS;
+            i.setFlags((i.getFlags() & ~safeMask) | (values & safeMask));
+        }
         startActivityForResult(i, request, o);
     }
     public void finish() {

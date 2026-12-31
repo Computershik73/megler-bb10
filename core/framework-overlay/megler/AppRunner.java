@@ -1232,7 +1232,17 @@ public final class AppRunner {
         if (i.getSelector() != null && i.getComponent() == null && !(i.getClipData() != null && (Intent.ACTION_SEND.equals(i.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())))) {
             final Intent by = new Intent(i.getSelector());
             if (i.getExtras() != null) by.putExtras(i.getExtras());
-            startActivity(from, by.addFlags(i.getFlags()), request, opts);
+            by.addFlags(i.getFlags());
+            android.content.pm.ResolveInfo ri = null;
+            try { ri = from.getPackageManager().resolveActivity(by, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY); } catch (RuntimeException e) { }
+            if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null && ri.activityInfo.name != null) {
+                final Intent launched = new Intent(i);
+                launched.setSelector(null);
+                launched.setComponent(new android.content.ComponentName(ri.activityInfo.packageName, ri.activityInfo.name));
+                startActivity(from, launched, request, opts);
+                return;
+            }
+            startActivity(from, by, request, opts);
             return;
         }
         // An APK to install (a file manager's, a browser's download, an app store's): Megler's installer has it, as Android's

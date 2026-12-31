@@ -72,12 +72,12 @@ public final class BackDispatcher implements OnBackInvokedDispatcher {
             }
             if (e.getAction() == android.view.KeyEvent.ACTION_UP) {
                 if (e.isCanceled()) ac.onBackCancelled();
-                else { ac.onBackInvoked(); return true; }
+                else { ac.onBackInvoked(); e.cancel(); }
             }
             return false;
         }
         if (e.getAction() == android.view.KeyEvent.ACTION_UP) {
-            if (!e.isCanceled()) { cb.onBackInvoked(); return true; }
+            if (!e.isCanceled()) { cb.onBackInvoked(); e.cancel(); }
         }
         return false;
     }

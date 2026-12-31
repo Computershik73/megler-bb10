@@ -800,6 +800,7 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
         if (child == mDefaultFocus) clearDefaultFocus(child);
         if (child == mFocusedInCluster) clearFocusedInCluster(child);
         cancelTouchTarget(child);
+        meglerHoverChildRemoved(child);
         if (child.hasTransientState()) childHasTransientStateChanged(child, false);
         meglerLeave(child, animate && child.getAnimation() != null);
         onViewRemoved(child);
@@ -869,6 +870,7 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
             if (had) v.unFocus(null);
             if (v == mFocusedInCluster) clearFocusedInCluster(v);
             cancelTouchTarget(v);
+            meglerHoverChildRemoved(v);
             meglerLeave(v, v.getAnimation() != null);
             if (index >= 0) removeFromArray(index);
             if (v.hasTransientState()) childHasTransientStateChanged(v, false);
@@ -1175,6 +1177,8 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
     }
     @Override void dispatchDetachedFromWindow() {
         if (!isAttachedToWindow()) return;
+        meglerCancelTouchTargets();
+        meglerExitHoverTargets();
         // (Each child once, as the group has them now: one whose onDetachedFromWindow takes a sibling out of the group left the
         // child after that sibling attached, its index taken, when they were counted as they went.)
         View[] children = java.util.Arrays.copyOf(mChildren, mChildrenCount);
@@ -1738,6 +1742,36 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
         t.setAction(action);
         return super.dispatchHoverEvent(t);
     }
+    private void meglerHoverChildRemoved(View v) {
+        if (mMeglerHoverTargets == null || !mMeglerHoverTargets.remove(v)) return;
+        if (mMeglerHoverTargets.isEmpty()) mMeglerHoverTargets = null;
+        final long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent e = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_EXIT, 0, 0, 0);
+        e.setSource(android.view.InputDevice.SOURCE_MOUSE);
+        meglerHoverChild(v, e, MotionEvent.ACTION_HOVER_EXIT);
+        e.recycle();
+    }
+    private void meglerExitHoverTargets() {
+        final java.util.ArrayList<View> was = mMeglerHoverTargets;
+        final boolean self = mMeglerHoveredSelf;
+        mMeglerHoverTargets = null;
+        mMeglerHoveredSelf = false;
+        if (was == null && !self) return;
+        final long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent e = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_EXIT, 0, 0, 0);
+        e.setSource(android.view.InputDevice.SOURCE_MOUSE);
+        if (was != null) for (View c : was) if (c != null) meglerHoverChild(c, e, MotionEvent.ACTION_HOVER_EXIT);
+        if (self) meglerHoverSelf(e, MotionEvent.ACTION_HOVER_EXIT);
+        e.recycle();
+    }
+    private void meglerCancelTouchTargets() {
+        if (mFirstTouchTarget == null && mTouchTargetBits == 0) return;
+        final long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent e = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+        e.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+        cancelAllTargets(e);
+        e.recycle();
+    }
     @Override protected boolean dispatchHoverEvent(MotionEvent e) {
         final int action = e.getActionMasked();
         final float x = e.getX(), y = e.getY();
@@ -1940,6 +1974,10 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
             if (c == null) continue;
             for (int k = 0; k < i; k++) if (mTouchTarget[k] == c) continue next;
             if (alreadyDispatched && c == newTarget) { handled = true; continue; }
+            if (am == MotionEvent.ACTION_CANCEL) {
+                handled |= dispatchToChild(e, c, true, -1);
+                continue;
+            }
             int bits = bitsOf(c);
             if (mMotionSplit) {
                 // only if one of its pointers is in this event
@@ -1947,7 +1985,7 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
                 for (int p = 0; p < e.getPointerCount(); p++) if ((bits & (1 << e.getPointerId(p))) != 0) has = true;
                 if (!has) continue;
             }
-            handled |= dispatchToChild(e, c, am == MotionEvent.ACTION_CANCEL, mMotionSplit ? bits : -1);
+            handled |= dispatchToChild(e, c, false, mMotionSplit ? bits : -1);
         }
         if (am == MotionEvent.ACTION_UP || am == MotionEvent.ACTION_CANCEL) clearTargets();
         else if (am == MotionEvent.ACTION_POINTER_UP) { int id = e.getPointerId(e.getActionIndex()); if (id >= 0 && id < 16) clearPointer(id); }

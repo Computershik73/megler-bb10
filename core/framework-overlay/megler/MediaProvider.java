@@ -283,6 +283,7 @@ public final class MediaProvider extends ContentProvider {
                 if (t.kind == null) return null;
                 t.mediaType = MediaFiles.AUDIO;
                 try { t.of = s.get(3).equals("all") && t.kind.equals("genre_members") ? ALL : Long.parseLong(s.get(3)); } catch (NumberFormatException e) { return null; }
+                if (t.of < 0 && !(t.kind.equals("genre_members") && t.of == ALL)) return null;
                 t.collectionPath += "/" + s.get(3) + "/" + s.get(4);
                 idAt = 5;
             }
@@ -298,6 +299,7 @@ public final class MediaProvider extends ContentProvider {
         if (s.size() > idAt) {
             if (s.size() > idAt + 1) return null;
             try { t.id = Long.parseLong(s.get(idAt)); } catch (NumberFormatException e) { return null; }
+            if (t.id < 0) return null;
         }
         return t;
     }
@@ -341,10 +343,12 @@ public final class MediaProvider extends ContentProvider {
     private static boolean legacyWrite() {
         return granted("WRITE_EXTERNAL_STORAGE") || Permissions.asks("android.permission.MANAGE_EXTERNAL_STORAGE");
     }
-    private static String own() { return "owner_package_name = " + DatabaseUtils.sqlEscapeString(Native.packageName()); }
+    private static String own() { return own(""); }
+    private static String own(String q) { return q + "owner_package_name = " + DatabaseUtils.sqlEscapeString(Native.packageName()); }
 
     /** The rows the app may see, as a clause of `files`. */
-    static String visible() {
+    static String visible() { return visible(""); }
+    static String visible(String q) {
         boolean legacy = legacyRead();
         // READ_MEDIA_VISUAL_USER_SELECTED alone is all the images and videos here: see the top.
         boolean visual = granted("READ_MEDIA_VISUAL_USER_SELECTED");
@@ -355,9 +359,9 @@ public final class MediaProvider extends ContentProvider {
         if (images) types.append("1");
         if (video) types.append(types.length() > 0 ? ", " : "").append("3");
         if (audio) types.append(types.length() > 0 ? ", " : "").append("2, 4");
-        StringBuilder b = new StringBuilder("(").append(own());
-        if (types.length() > 0) b.append(" OR media_type IN (").append(types).append(')');
-        if (legacy) b.append(" OR media_type NOT IN (1, 2, 3)");
+        StringBuilder b = new StringBuilder("(").append(own(q));
+        if (types.length() > 0) b.append(" OR ").append(q).append("media_type IN (").append(types).append(')');
+        if (legacy) b.append(" OR ").append(q).append("media_type NOT IN (1, 2, 3)");
         return b.append(')').toString();
     }
 
@@ -505,7 +509,7 @@ public final class MediaProvider extends ContentProvider {
         case "artist_albums":
             return "(SELECT album_id AS _id, album_id, MIN(album) AS album, artist, artist_id, artist_key, album_key,"
                     + " (SELECT COUNT(*) FROM files AS all_of_it WHERE all_of_it.album_id = files.album_id AND all_of_it.media_type = 2 AND all_of_it.is_music = 1"
-                    + " AND all_of_it.is_pending = 0 AND all_of_it.is_trashed = 0) AS numsongs, COUNT(*) AS numsongs_by_artist,"
+                    + " AND all_of_it.is_pending = 0 AND all_of_it.is_trashed = 0 AND " + visible("all_of_it.") + ") AS numsongs, COUNT(*) AS numsongs_by_artist,"
                     + " MIN(year) AS minyear, MAX(year) AS maxyear, NULL AS album_art FROM files WHERE " + where + " AND is_music = 1 AND artist_id = " + t.of + " GROUP BY album_id)";
         case "audio_artists":
             return "(SELECT artist_id AS _id, MIN(artist) AS artist, artist_key, COUNT(DISTINCT album_id) AS number_of_albums, COUNT(*) AS number_of_tracks"
@@ -572,7 +576,7 @@ public final class MediaProvider extends ContentProvider {
         if (t == null) return null;
         if (t.id >= 0 && INTERNAL.equals(t.volume)) return "audio/x-wav";
         if (t.id >= 0 && files(t)) {
-            return DatabaseUtils.stringForQuery(db(), "SELECT mime_type FROM files WHERE _id = " + t.id, null);
+            return DatabaseUtils.stringForQuery(db(), "SELECT mime_type FROM files WHERE _id = " + t.id + " AND " + visible(), null);
         }
         switch (t.kind) {
         case "images": return t.id >= 0 ? "vnd.android.cursor.item/image" : "vnd.android.cursor.dir/image";
@@ -721,7 +725,11 @@ public final class MediaProvider extends ContentProvider {
         String which = " AND _id = " + t.of;
         if (t.of < 0) {
             try (Cursor c = db().rawQuery("SELECT _data FROM covers WHERE album_id = " + t.id, null)) {
-                if (c.moveToFirst() && c.getString(0) != null && new File(c.getString(0)).isFile()) return new File(c.getString(0));
+                if (c.moveToFirst() && c.getString(0) != null) {
+                    String stored = canonical(c.getString(0));
+                    File cover = stored == null ? null : new File(stored);
+                    if (cover != null && cover.isFile() && allowedDataPath(stored)) return cover;
+                }
             }
             readSongs();
             which = " AND album_id = " + t.id;
@@ -1176,7 +1184,7 @@ public final class MediaProvider extends ContentProvider {
         }
         ArrayList<Entry> rootFiles = new ArrayList<>();
         HashSet<String> fileNames = new HashSet<>();
-        for (Entry e : root) if (!e.dir && !e.name.equals(".")) { rootFiles.add(e); fileNames.add(e.name); }
+        for (Entry e : root) if (!e.dir && !e.name.equals(".") && !hidden(e.name)) { rootFiles.add(e); fileNames.add(e.name); }
         diff(s, ROOT, rootFiles);
         Folder rf = new Folder();
         rf.listed = s.now;
@@ -1444,7 +1452,7 @@ public final class MediaProvider extends ContentProvider {
         v.put("generation_added", g);
         v.put("generation_modified", g);
         if (type == MediaFiles.AUDIO) {
-            String top = rel == null ? "" : rel.split("/")[0].toLowerCase(Locale.ROOT);
+            String top = rel == null || rel.equals("/") || rel.isEmpty() ? "" : rel.split("/")[0].toLowerCase(Locale.ROOT);
             v.put("artist", android.provider.MediaStore.UNKNOWN_STRING);
             v.put("album", new File(parent).getName());
             keys(v, path, null);
@@ -1484,6 +1492,17 @@ public final class MediaProvider extends ContentProvider {
         return p;
     }
 
+    /* A path the provider may index or write: in the shared storage, not hidden, and not in Android/data or Android/obb. */
+    private static boolean allowedDataPath(String path) {
+        if (path == null || !path.startsWith(ROOT + "/")) return false;
+        String rel = relativePath(path);
+        if (rel == null) return false;
+        File f = new File(path);
+        for (String part : (rel + f.getName()).split("/")) if (hidden(part)) return false;
+        if (rel.regionMatches(true, 0, "Android/data/", 0, 13) || rel.regionMatches(true, 0, "Android/obb/", 0, 12)) return false;
+        return true;
+    }
+
     // ----------------------------------------------------------------------------------------------------------- insert
 
     private static final String[] IMAGE_DIRS = { "DCIM", "Pictures" }, VIDEO_DIRS = { "DCIM", "Movies", "Pictures" },
@@ -1503,8 +1522,11 @@ public final class MediaProvider extends ContentProvider {
         if (t.kind.equals("cover")) {
             // (A player that found an album's cover itself: a picture's path, kept beside the album's id.)
             Long album = in.getAsLong("album_id");
-            if (album == null || in.getAsString("_data") == null) return null;
-            db().execSQL("INSERT OR REPLACE INTO covers VALUES (?, ?)", new Object[] { album, in.getAsString("_data") });
+            String coverPath = canonical(in.getAsString("_data"));
+            if (album == null || album <= 0 || coverPath == null || !allowedDataPath(coverPath)) return null;
+            File coverFile = new File(coverPath);
+            if (!coverFile.isFile()) return null;
+            db().execSQL("INSERT OR REPLACE INTO covers VALUES (?, ?)", new Object[] { album, coverPath });
             return ContentUris.withAppendedId(uri, album);
         }
         Row r;
@@ -1608,7 +1630,9 @@ public final class MediaProvider extends ContentProvider {
     /* An insert that names its file (_data), as an app did before Android 10 for a file it wrote itself: that file indexed,
        the app its owner; one not there yet made, empty, for the app to write. */
     private Row insertPath(Target t, String path, ContentValues in) {
+        if (!allowedDataPath(path)) throw new IllegalArgumentException("Invalid file path: " + path);
         File f = new File(path);
+        if (f.exists() && !f.isFile()) throw new IllegalArgumentException("Not a file: " + path);
         if (!f.exists()) {
             File parent = f.getParentFile();
             if (parent != null) parent.mkdirs();
@@ -1626,13 +1650,16 @@ public final class MediaProvider extends ContentProvider {
             id = db().insert("files", null, v);
             if (id < 0) throw new IllegalStateException("Failed to insert " + f);
         } else {
+            String owner = DatabaseUtils.stringForQuery(db(), "SELECT owner_package_name FROM files WHERE _id = " + id, null);
+            if (owner != null && !owner.equals(Native.packageName())) throw new SecurityException(Native.packageName() + " does not own " + path);
             v = new ContentValues();
-            v.put("owner_package_name", Native.packageName());
+            if (owner == null) v.put("owner_package_name", Native.packageName());
             copyAllowed(in, v);
             v.put("generation_modified", nextGeneration());
             db().update("files", v, "_id = " + id, null);
         }
         Row r = rowById(id);
+        if (r == null) throw new IllegalStateException("Failed to insert " + f);
         readMeta(r);
         return r;
     }
@@ -1750,7 +1777,7 @@ public final class MediaProvider extends ContentProvider {
                 }
                 ContentValues d = describe(to.getPath(), to.length(), seconds(to), r.owner, -1);
                 for (String k : new String[] { "_data", "_display_name", "title", "relative_path", "bucket_id", "bucket_display_name", "is_download",
-                                               "megler_folder", "mime_type", "media_type" })
+                                               "megler_folder", "mime_type", "media_type", "_size", "megler_mtime", "megler_meta", "date_modified", "datetaken" })
                     putValue(v, k, d.get(k));
                 f = to;
             }
@@ -1768,7 +1795,7 @@ public final class MediaProvider extends ContentProvider {
         }
         if (values.containsKey("_data") && values.getAsString("_data") != null && !v.containsKey("_data")) {
             String path = canonical(values.getAsString("_data"));
-            if (path != null && path.startsWith(ROOT + "/")) {
+            if (allowedDataPath(path)) {
                 File to = new File(path);
                 boolean free = DatabaseUtils.longForQuery(db(), "SELECT COUNT(*) FROM files WHERE _data = ? AND _id != " + r.id,
                         new String[] { to.getPath() }) == 0;
@@ -1779,7 +1806,8 @@ public final class MediaProvider extends ContentProvider {
                 }
                 if (moved) {
                     ContentValues d = describe(to.getPath(), to.length(), seconds(to), r.owner, -1);
-                    for (String k : new String[] { "_data", "_display_name", "title", "relative_path", "bucket_id", "bucket_display_name", "is_download", "megler_folder" })
+                    for (String k : new String[] { "_data", "_display_name", "title", "relative_path", "bucket_id", "bucket_display_name", "is_download",
+                                                   "megler_folder", "mime_type", "media_type", "_size", "megler_mtime", "megler_meta", "date_modified", "datetaken" })
                         putValue(v, k, d.get(k));
                 }
             }
@@ -1807,7 +1835,10 @@ public final class MediaProvider extends ContentProvider {
             to.delete();
             return false;
         }
-        from.delete();
+        if (!from.delete()) {
+            to.delete();
+            return false;
+        }
         return true;
     }
 

@@ -605,7 +605,7 @@ public class PackageManager {
         megler.Manifest.Component c;
         if (other) c = null;
         else {
-            c = megler.Manifest.resolveIn(megler.Manifest.activities, i);
+            c = megler.Manifest.resolveIn(megler.Manifest.activities, i, (flags & MATCH_DEFAULT_ONLY) != 0);
             if (c != null && i.getComponent() != null && (flags & MATCH_DISABLED_COMPONENTS) == 0 && !enabledNow(c)) return l;
         }
         // The system's documents UI, photo picker and camera app (megler.Pickers: Windows' picker and camera), first: what
@@ -644,7 +644,7 @@ public class PackageManager {
             // Every activity of the app's own whose filters take an implicit intent, as Android lists them, not the first
             // alone (Android's Settings finds its own screens for its main list so: com.android.settings.action.SETTINGS);
             // one that the intent names, alone. Each is a system app's where the app is one of the platform's own.
-            java.util.List<megler.Manifest.Component> own = i.getComponent() == null ? megler.Manifest.match(megler.Manifest.activities, i) : null;
+            java.util.List<megler.Manifest.Component> own = i.getComponent() == null ? megler.Manifest.match(megler.Manifest.activities, i, (flags & MATCH_DEFAULT_ONLY) != 0) : null;
             if (own == null || own.isEmpty()) own = java.util.Collections.singletonList(c);
             for (megler.Manifest.Component m : own) {
                 // (An implicit intent does not reach an activity that is disabled, as on Android, unless the flags ask for those
@@ -696,7 +696,7 @@ public class PackageManager {
      *  Then the other apps' services it reaches, which would be bound here (megler.PhoneApps.queryServices). */
     public List<ResolveInfo> queryIntentServices(Intent i, int flags) {
         ArrayList<ResolveInfo> l = new ArrayList<>();
-        for (megler.Manifest.Component c : megler.Manifest.match(megler.Manifest.services, i)) {
+        for (megler.Manifest.Component c : megler.Manifest.match(megler.Manifest.services, i, (flags & MATCH_DEFAULT_ONLY) != 0)) {
             if ((flags & MATCH_DISABLED_COMPONENTS) == 0 && !enabledNow(c)) continue;
             ResolveInfo r = new ResolveInfo(); r.serviceInfo = ownService(c); l.add(withFilter(r, c, i, flags));
         }
@@ -722,7 +722,7 @@ public class PackageManager {
     }
     public List<ResolveInfo> queryBroadcastReceivers(Intent i, int flags) {
         ArrayList<ResolveInfo> l = new ArrayList<>();
-        for (megler.Manifest.Component c : megler.Manifest.match(megler.Manifest.receivers, i)) {
+        for (megler.Manifest.Component c : megler.Manifest.match(megler.Manifest.receivers, i, (flags & MATCH_DEFAULT_ONLY) != 0)) {
             if ((flags & MATCH_DISABLED_COMPONENTS) == 0 && !enabledNow(c)) continue;
             ResolveInfo r = new ResolveInfo(); r.activityInfo = ownActivity(c); l.add(withFilter(r, c, i, flags));
         }
@@ -738,8 +738,9 @@ public class PackageManager {
     private static ResolveInfo withFilter(ResolveInfo r, megler.Manifest.Component c, Intent i, int flags) {
         if (i.getComponent() != null) return r;
         String type = megler.IntentMatch.typeOf(i);
+        final boolean defaultOnly = (flags & MATCH_DEFAULT_ONLY) != 0;
         for (megler.Manifest.Filter f : c.filters) {
-            if (!megler.IntentMatch.matches(f, i, type, false)) continue;
+            if (!megler.IntentMatch.matches(f, i, type, defaultOnly)) continue;
             r.priority = f.priority;
             if ((flags & GET_RESOLVED_FILTER) != 0) r.filter = intentFilter(f);
             break;
