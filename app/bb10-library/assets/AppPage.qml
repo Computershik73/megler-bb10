@@ -105,6 +105,7 @@ Page {
                     Label {
                         text: a.version || ""
                         textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                        topMargin: -20
                     }
                 }
             }
