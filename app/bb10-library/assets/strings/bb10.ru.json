@@ -70,15 +70,17 @@
  "bb10.phone.no.detail": "Приложение не узнаёт о сообщениях и звонках телефона",
  "bb10.phone.yes": "Передавать",
  "bb10.phone.yes.detail": "Новые SMS (например, с кодом) и звонки передаются приложению, пока оно работает. При его следующем запуске BlackBerry 10 ещё раз спросит разрешение",
- "bb10.app.data": "Данные",
+ "bb10.app.data": "Данные пользователя",
+ "bb10.app.appSize": "Размер приложения",
  "bb10.app.cache": "Кэш",
- "bb10.app.measuredOn": "Измерено",
- "app.state.installed.this": "Установлено (этим) Megler {version}",
  "app.state.installed": "Установлено Megler {version}",
  "bb10.checks": "Проверки",
  "bb10.checks.about": "Проба: как на этом телефоне может работать код Android, с замерами; его строки показываются, когда он закончит (около минуты). Полная самопроверка ядра здесь -- отдельная программа (mg_tests, тестовый комплект).",
  "ota.summary.none": "На GitHub пока нет Megler для BlackBerry 10 (файла Megler-BB10-<версия>.bar в выпуске)",
  "bb10.free.packages.detail": "В папке «Загрузки»: {names}",
  "bb10.install.waits.title": "{name}: скачано",
- "bb10.install.waits": "Нажмите, и Megler установит"
+ "bb10.install.waits": "Нажмите, и Megler установит",
+ "app.clearData": "Очистить хранилище",
+ "app.clearData.title": "Удалить данные приложения?",
+ "app.clearData.message": "Данные этого приложения, включая файлы и настройки, будут безвозвратно удалены с этого устройства"
 }

@@ -70,15 +70,17 @@
  "bb10.phone.no.detail": "La aplicación no se entera de los mensajes de texto ni de las llamadas del teléfono",
  "bb10.phone.yes": "Comunicar",
  "bb10.phone.yes.detail": "Los mensajes de texto nuevos (por ejemplo, uno con un código) y las llamadas se comunican a la aplicación mientras funciona. BlackBerry 10 te lo pregunta una vez más en su próximo inicio",
- "bb10.app.data": "Datos",
+ "bb10.app.data": "Datos de usuario",
+ "bb10.app.appSize": "Tamaño de la app",
  "bb10.app.cache": "Caché",
- "bb10.app.measuredOn": "Medido el",
- "app.state.installed.this": "Instalada por (este) Megler {version}",
  "app.state.installed": "Instalada por Megler {version}",
  "bb10.checks": "Comprobaciones",
  "bb10.checks.about": "Sonda: cómo puede funcionar el código de Android en este teléfono, medido; sus líneas se muestran cuando termina (alrededor de un minuto). La autoprueba completa del núcleo es aquí un programa aparte (mg_tests, el conjunto de pruebas).",
  "ota.summary.none": "GitHub aún no tiene ningún Megler para BlackBerry 10 (Megler-BB10-<versión>.bar de una publicación)",
  "bb10.free.packages.detail": "En Descargas: {names}",
  "bb10.install.waits.title": "Se descargó {name}",
- "bb10.install.waits": "Toca para que Megler lo instale"
+ "bb10.install.waits": "Toca para que Megler lo instale",
+ "app.clearData": "Borrar almacenamiento",
+ "app.clearData.title": "¿Eliminar los datos de la aplicación?",
+ "app.clearData.message": "Los datos de esta aplicación, incluidos archivos y ajustes, se eliminarán permanentemente de este dispositivo"
 }

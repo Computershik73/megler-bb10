@@ -637,7 +637,8 @@ QVariantMap Library::storageSizes(const QString &package) const
     }
     foreach (const QString &raw, QString::fromUtf8(f.readAll()).split('\n')) {
         QString line = raw.trimmed();
-        if (line.startsWith("data=")) out["data"] = bytesInWords(line.mid(5).toULongLong());
+        if (line.startsWith("code=")) out["app"] = bytesInWords(line.mid(5).toULongLong());
+        else if (line.startsWith("data=")) out["data"] = bytesInWords(line.mid(5).toULongLong());
         else if (line.startsWith("cache=")) out["cache"] = bytesInWords(line.mid(6).toULongLong());
         else if (line.startsWith("at=")) out["at"] = line.mid(3);
         else if (line.startsWith("time=")) out["at"] = QDateTime::fromMSecsSinceEpoch(line.mid(5).toLongLong()).toString("yyyy-MM-dd hh:mm");
