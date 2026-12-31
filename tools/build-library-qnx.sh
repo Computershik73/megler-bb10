@@ -106,6 +106,8 @@ sed "s/@VERSION@/$VERSION/; s/@BUILD@/$BUILD/" $SRC/bar-descriptor.xml > "$STAGE
 if [ "${MEGLER_BB10_NO_ROOT:-0}" = 1 ] || [ ! -f build/android-root.tar ]; then
 	[ -f build/android-root.tar ] || echo "(no build/android-root.tar: the BAR goes without the Android root -- tools/bb10-android-root.sh makes it)"
 	sed -i '/android-root\|android-large/d' "$STAGE/bar-descriptor.xml"
+	# (No stamp of a root the package does not carry: the app would look for android-root.tar and fail "android root not unpacked".)
+	rm -f "$STAGE/android-root.stamp"
 else
 	# (Its large files as files, the others in a tar.)
 	python tools/bb10-root-split.py build/android-root.tar "$STAGE" || exit 1
