@@ -338,10 +338,15 @@ public final class Installs {
         String file = name.replace('/', '_').replace('\\', '_');
         String lower = file.toLowerCase(java.util.Locale.ROOT);
         if (!lower.endsWith(".apk") && !lower.endsWith(".dm")) file += ".apk";
+        FileOutputStream out;
         String was;
-        synchronized (s.written) { was = s.written.put(name, file); }
+        synchronized (s) {
+            if (s.committed) throw new IllegalStateException("session " + id + " is already committed");
+            out = new FileOutputStream(new File(s.dir, file));
+            synchronized (s.written) { was = s.written.put(name, file); }
+        }
         if (!file.equals(was)) keep(s);
-        return new FileOutputStream(new File(s.dir, file));
+        return out;
     }
 
     public static String[] names(int id) {
@@ -404,6 +409,11 @@ public final class Installs {
         for (File f : files) if (f.getName().equalsIgnoreCase("base.apk")) base = f;
         android.content.pm.PackageInfo apk = base != null ? ArchiveInfo.read(base.getPath()) : null;
         String pkg = s.packageName != null ? s.packageName : apk != null ? apk.packageName : null;
+        if (s.packageName != null && apk != null && !s.packageName.equals(apk.packageName)) {
+            android.util.Log.w("Megler", "install: session " + id + " is for " + s.packageName + ", but its APK is " + apk.packageName + ": refused");
+            finish(s, status, s.packageName, 4 /* STATUS_FAILURE_INVALID */, "the APK is " + apk.packageName + ", not " + s.packageName);
+            return;
+        }
         // A phone maker's list of apps to install at setup (Play Store's restore of "android.autoinstalls.config.google.nexus"):
         // nothing an app on this phone needs, and the user is not asked about it; Play Store goes on without it.
         if (pkg != null && pkg.startsWith("android.autoinstalls.config.")) {

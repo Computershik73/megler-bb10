@@ -515,6 +515,7 @@ public final class PhoneApps {
         String name = activity != null ? activity : a.activity;
         Activity described = activity(a, name);
         if (described != null) return activityInfo(a, described);
+        if (activity != null && activities(a) != null) return null;
         ActivityInfo i = new ActivityInfo();
         i.name = name;
         i.packageName = a.packageName;

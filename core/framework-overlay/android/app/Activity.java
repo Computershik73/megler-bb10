@@ -388,8 +388,21 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, Ke
         mDestroyed = true;
         mFragments.dispatchDestroy();
         onDestroy();
+        if (mMeglerDestroyed != null) {
+            final java.util.ArrayList<Runnable> l = mMeglerDestroyed;
+            mMeglerDestroyed = null;
+            for (Runnable r : l) try { r.run(); } catch (RuntimeException e) { android.util.Log.w("Megler", "an activity destroy listener failed", e); }
+        }
         mFragments.doLoaderDestroy();
         each(c -> c.onActivityPostDestroyed(this));
+    }
+    private java.util.ArrayList<Runnable> mMeglerDestroyed;
+    /** Megler: a callback for what an activity still had open when it is destroyed (a dialog over it, a result still awaited). */
+    public final void meglerOnDestroyed(Runnable r) {
+        if (r == null) return;
+        if (mDestroyed) { r.run(); return; }
+        if (mMeglerDestroyed == null) mMeglerDestroyed = new java.util.ArrayList<>();
+        mMeglerDestroyed.add(r);
     }
     /* Whether its windows other than its own are hidden: it was stopped and is not on the screen again (ViewRoot.ownerStopped). */
     private boolean mWindowsHidden;
@@ -1064,7 +1077,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, Ke
         }
         if (perms == null || perms.length == 0) throw new IllegalArgumentException("permission cannot be null or empty");
         mHasCurrentPermissionsRequest = true;
-        megler.Permissions.request(this, perms.clone(), request, fragment);
+        try { megler.Permissions.request(this, perms.clone(), request, fragment); }
+        catch (RuntimeException | Error e) { mHasCurrentPermissionsRequest = false; throw e; }
     }
     /*
      * Megler: what megler.Permissions answered, on the main thread. Where the user's answer changed something (`asked`) the

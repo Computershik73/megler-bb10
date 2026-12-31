@@ -150,7 +150,7 @@ public final class PendingIntent implements android.os.Parcelable {
         // (A fix of Google Play services' network location on its way to its fused provider: seen by megler.LocationService.)
         megler.LocationService.sent(this, i);
         if (mRemote != null && !(mKind == 0 && megler.GooglePackages.GMS.equals(mRemoteCreator) && !megler.GooglePackages.GMS.equals(megler.Native.packageName()))) {
-            if (!megler.Ipc.sendRemote(mRemote, code, fill) && !megler.Ipc.sendAfter(this, i)) throw new CanceledException("its process says it was canceled, or has ended");
+            if (!megler.Ipc.sendRemote(mRemote, code, fill, requiredPermission, options) && !megler.Ipc.sendAfter(this, i)) throw new CanceledException("its process says it was canceled, or has ended");
         }
         else if (mKind == 0 && mBefore != null) mContext.startActivities(meglerAll(i));
         else if (mKind == 0) mContext.startActivity(i);

@@ -426,7 +426,10 @@ public final class Resolver {
             launch(from, i, request, t);
         }, () -> {
             android.util.Log.i("Megler", "links: " + said(i) + " -> Open with was closed, nothing opened");
-            if (request >= 0 && from instanceof Activity) ((Activity) from).meglerActivityResult(request, Activity.RESULT_CANCELED, null);
+            if (request >= 0 && from instanceof Activity) {
+                final Activity now = AppRunner.currentActivity((Activity) from);
+                if (now != null && !now.isFinishing() && !now.isDestroyed()) now.meglerActivityResult(request, Activity.RESULT_CANCELED, null);
+            }
         });
     }
 
@@ -581,6 +584,36 @@ public final class Resolver {
             if (!l.contains(c)) l.add(c);
         }
         return l;
+    }
+
+    /** The activities the user's "Always" answers name of that package, each with the filter of its kind (getPreferredActivities). */
+    public static java.util.LinkedHashMap<android.content.ComponentName, android.content.IntentFilter> preferredOf(String pkg) {
+        java.util.LinkedHashMap<android.content.ComponentName, android.content.IntentFilter> l = new java.util.LinkedHashMap<>();
+        for (java.util.Map.Entry<String, String> e : Defaults.all().entrySet()) {
+            if (!e.getKey().startsWith(Defaults.ALWAYS)) continue;
+            String v = e.getValue();
+            int slash = v.indexOf('/');
+            if (slash <= 0 || (pkg != null && !pkg.equals(v.substring(0, slash)))) continue;
+            android.content.ComponentName c = new android.content.ComponentName(v.substring(0, slash), v.substring(slash + 1));
+            if (!l.containsKey(c)) l.put(c, filterOfKind(e.getKey().substring(Defaults.ALWAYS.length())));
+        }
+        return l;
+    }
+    private static android.content.IntentFilter filterOfKind(String kind) {
+        android.content.IntentFilter f = new android.content.IntentFilter();
+        if (kind == null || kind.isEmpty()) return f;
+        String[] p = kind.split("\\|", -1);
+        if (p.length > 0 && !p[0].isEmpty()) f.addAction(p[0]);
+        if (p.length > 1 && !p[1].isEmpty()) f.addDataScheme(p[1]);
+        if (p.length > 2 && !p[2].isEmpty()) {
+            try { f.addDataType(p[2]); } catch (android.content.IntentFilter.MalformedMimeTypeException e) {}
+        }
+        for (int k = 3; k < p.length; k++) {
+            if (p[k].isEmpty()) continue;
+            if (p[k].startsWith("android.intent.category.")) f.addCategory(p[k]);
+            else f.addDataAuthority(p[k], null);
+        }
+        return f;
     }
 
     /** clearPackagePreferredActivities: the "Always" answers that name the package forgotten; how many. */

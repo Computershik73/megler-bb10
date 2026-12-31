@@ -71,10 +71,14 @@ public final class ExternalStorage extends DocumentsProvider {
     public static String relativeOf(String id) {
         if (id == null || !id.startsWith(ROOT + ":")) return null;
         String rel = id.substring(ROOT.length() + 1);
-        while (rel.startsWith("/")) rel = rel.substring(1);
-        while (rel.endsWith("/")) rel = rel.substring(0, rel.length() - 1);
-        for (String part : rel.split("/")) if (part.equals("..")) return null;
-        return rel;
+        StringBuilder clean = new StringBuilder();
+        for (String part : rel.split("/")) {
+            if (part.isEmpty() || part.equals(".")) continue;
+            if (part.equals("..")) return null;
+            if (clean.length() > 0) clean.append('/');
+            clean.append(part);
+        }
+        return clean.toString();
     }
 
     private static File fileOf(String id) throws FileNotFoundException {
