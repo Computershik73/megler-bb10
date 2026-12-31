@@ -342,24 +342,22 @@ Page {
                 topPadding: 4
                 bottomPadding: 4
                 Container {
-                    layout: StackLayout {
-                        orientation: LayoutOrientation.LeftToRight
-                    }
+                    layout: DockLayout {}
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
                     }
                     Label {
                         text: leftName
+                        horizontalAlignment: HorizontalAlignment.Left
+                        verticalAlignment: VerticalAlignment.Center
                         multiline: true
                         textStyle.base: SystemDefaults.TextStyles.SubtitleText
                     }
                     Label {
                         text: leftValue
                         horizontalAlignment: HorizontalAlignment.Right
+                        verticalAlignment: VerticalAlignment.Center
                         multiline: true
-                        layoutProperties: StackLayoutProperties {
-                            spaceQuota: 1
-                        }
                     }
                 }
                 Container {
@@ -367,24 +365,22 @@ Page {
                     preferredHeight: 1
                 }
                 Container {
-                    layout: StackLayout {
-                        orientation: LayoutOrientation.LeftToRight
-                    }
+                    layout: DockLayout {}
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
                     }
                     Label {
                         text: rightName
+                        horizontalAlignment: HorizontalAlignment.Left
+                        verticalAlignment: VerticalAlignment.Center
                         multiline: true
                         textStyle.base: SystemDefaults.TextStyles.SubtitleText
                     }
                     Label {
                         text: rightValue
                         horizontalAlignment: HorizontalAlignment.Right
+                        verticalAlignment: VerticalAlignment.Center
                         multiline: true
-                        layoutProperties: StackLayoutProperties {
-                            spaceQuota: 1
-                        }
                     }
                 }
             }
