@@ -631,19 +631,28 @@ QVariantMap Library::storageSizes(const QString &package) const
     out["at"] = QString();
     if (package.isEmpty()) return out;
     QFile f(sharedPath("storage/apps/" + package + "/storage.txt"));
-    if (!f.open(QIODevice::ReadOnly)) {
+    bool recorded = f.open(QIODevice::ReadOnly);
+    if (!recorded) {
         f.setFileName(sharedPath("apps/" + package + "/storage.txt"));
-        if (!f.open(QIODevice::ReadOnly)) return out;
+        recorded = f.open(QIODevice::ReadOnly);
     }
     qulonglong code = 0, data = 0, cache = 0;
     bool hasCode = false, hasData = false, hasCache = false;
-    foreach (const QString &raw, QString::fromUtf8(f.readAll()).split('\n')) {
-        QString line = raw.trimmed();
-        if (line.startsWith("code=")) { code = line.mid(5).toULongLong(); hasCode = true; }
-        else if (line.startsWith("data=")) { data = line.mid(5).toULongLong(); hasData = true; }
-        else if (line.startsWith("cache=")) { cache = line.mid(6).toULongLong(); hasCache = true; }
-        else if (line.startsWith("at=")) out["at"] = line.mid(3);
-        else if (line.startsWith("time=")) out["at"] = QDateTime::fromMSecsSinceEpoch(line.mid(5).toLongLong()).toString("yyyy-MM-dd hh:mm");
+    if (recorded) {
+        foreach (const QString &raw, QString::fromUtf8(f.readAll()).split('\n')) {
+            QString line = raw.trimmed();
+            if (line.startsWith("code=")) { code = line.mid(5).toULongLong(); hasCode = true; }
+            else if (line.startsWith("data=")) { data = line.mid(5).toULongLong(); hasData = true; }
+            else if (line.startsWith("cache=")) { cache = line.mid(6).toULongLong(); hasCache = true; }
+            else if (line.startsWith("at=")) out["at"] = line.mid(3);
+            else if (line.startsWith("time=")) out["at"] = QDateTime::fromMSecsSinceEpoch(line.mid(5).toLongLong()).toString("yyyy-MM-dd hh:mm");
+        }
+    } else {
+        /* (An app that has not run yet has no record: its APK is its App size, and it has no user data or cache yet.) */
+        QFileInfo apk(sharedPath("apks/" + package + ".apk"));
+        if (!apk.exists()) return out;
+        code = (qulonglong)apk.size();
+        hasCode = hasData = hasCache = true;
     }
     /* (What Clear Storage or Clear Cache asked for goes at the app's next start: the page counts it as gone at once.) */
     if (QFile::exists(sharedPath("storage/clear-data/" + package))) { data = 0; hasData = true; }
