@@ -70,15 +70,17 @@
  "bb10.phone.no.detail": "Ứng dụng không biết gì về tin nhắn SMS và cuộc gọi của điện thoại",
  "bb10.phone.yes": "Báo",
  "bb10.phone.yes.detail": "Tin nhắn SMS mới (ví dụ tin có mã xác nhận) và cuộc gọi được báo cho ứng dụng khi nó đang chạy. BlackBerry 10 sẽ hỏi bạn thêm một lần ở lần khởi động tới của nó",
- "bb10.app.data": "Dữ liệu",
+ "bb10.app.data": "Dữ liệu người dùng",
+ "bb10.app.appSize": "Kích thước ứng dụng",
  "bb10.app.cache": "Bộ nhớ đệm",
- "bb10.app.measuredOn": "Đo lúc",
- "app.state.installed.this": "Đã cài bởi Megler (này) {version}",
  "app.state.installed": "Đã cài bởi Megler {version}",
  "bb10.checks": "Kiểm tra",
  "bb10.checks.about": "Phép thử: mã Android có thể chạy thế nào trên điện thoại này, kèm số đo; các dòng của nó hiện ra khi xong (khoảng một phút). Bài tự kiểm tra đầy đủ của phần lõi ở đây là một chương trình riêng (mg_tests, bộ kiểm thử).",
  "ota.summary.none": "GitHub chưa có Megler nào cho BlackBerry 10 (Megler-BB10-<phiên bản>.bar trong một bản phát hành)",
  "bb10.free.packages.detail": "Trong Tải xuống: {names}",
  "bb10.install.waits.title": "Đã tải xong {name}",
- "bb10.install.waits": "Chạm để Megler cài đặt"
+ "bb10.install.waits": "Chạm để Megler cài đặt",
+ "app.clearData": "Xóa bộ nhớ",
+ "app.clearData.title": "Xóa dữ liệu ứng dụng?",
+ "app.clearData.message": "Dữ liệu của ứng dụng này, bao gồm tệp và cài đặt, sẽ bị xóa vĩnh viễn khỏi thiết bị này"
 }

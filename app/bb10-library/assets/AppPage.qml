@@ -110,8 +110,7 @@ Page {
                 }
             }
             Label {
-                property string made: (a.homeVersion || "").split(" ").pop()
-                text: a.home ? megler.tf(made && made != megler.version ? "app.state.installed" : "app.state.installed.this", { "version": made || megler.version }) : megler.t("app.state.notInstalled")
+                text: a.home ? megler.tf("app.state.installed", { "version": (a.homeVersion || "").split(" ").pop() || megler.version }) : megler.t("app.state.notInstalled")
                 multiline: true
             }
             Label {
@@ -130,16 +129,16 @@ Page {
                 title: megler.t("app.manage.section")
             }
             // What its files take, as its own app last measured them going out of sight (the player's storage.txt);
-            // filled anew after Clear Data and Clear Cache, and as the library is read again.
+            // filled anew after Clear Storage and Clear Cache, and as the library is read again.
             Container {
                 id: sizesBox
                 function fill() {
                     removeAll();
                     var s = megler.storageSizes(pkg);
-                    if (s.at == undefined || s.at == "") return;
+                    if (s.app == undefined && s.data == undefined && s.cache == undefined) return;
+                    addRow(sizesBox, megler.t("bb10.app.appSize"), s.app);
                     addRow(sizesBox, megler.t("bb10.app.data"), s.data);
                     addRow(sizesBox, megler.t("bb10.app.cache"), s.cache);
-                    addRow(sizesBox, megler.t("bb10.app.measuredOn"), s.at);
                 }
             }
             Container {
