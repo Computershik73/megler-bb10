@@ -343,6 +343,7 @@
   "app.clearData.failed": "无法清除数据",
   "app.clear.notWritten": "Megler 无法将该请求写入其存储。",
   "app.restore.section": "从 ZIP 恢复应用数据",
+  "app.manage.section": "管理应用",
   "app.restore.description": "从 .zip 文件恢复 {app} 的数据。\n内部数据：/data/data/{package}（shared_prefs、databases、files），会在应用下次启动时放入。在 Android 上访问此目录需要 root 权限。\n外部数据：Android/obb/{package}（其中的 .obb 文件）和 Android/data/{package}。位于内部存储或 microSD 卡上（如果有）。",
   "app.restore": "恢复应用数据",
   "app.restore.title": "为 {app} 恢复应用数据？",

@@ -17,6 +17,7 @@ Page {
             return;
         }
         title.title = a.label;
+        aboutBox.fill();
     }
 
     onPkgChanged: update()
@@ -51,57 +52,7 @@ Page {
                 nav.push(p);
             }
         },
-        ActionItem {
-            title: megler.t("app.clearCache")
-            imageSource: "asset:///images/clear_cache.png"
-            onTriggered: {
-                ask.what = "cache";
-                ask.title = megler.tf("app.clearCache.title", { "app": a.label });
-                ask.body = megler.tf("app.clearCache.message", { "package": pkg });
-                ask.show();
-            }
-        },
-        ActionItem {
-            title: megler.t("app.clearData")
-            imageSource: "asset:///images/clear_data.png"
-            onTriggered: {
-                ask.what = "data";
-                ask.title = megler.tf("app.clearData.title", { "app": a.label });
-                ask.body = megler.t("app.clearData.message");
-                ask.show();
-            }
-        },
-        ActionItem {
-            title: megler.t("bb10.uninstallHome")
-            imageSource: "asset:///images/remove_home.png"
-            enabled: a.home == true
-            onTriggered: {
-                ask.what = "uninstall";
-                ask.title = megler.tf("uninstall.confirm.title", { "app": a.label });
-                ask.body = megler.t("app.uninstall.message");
-                ask.show();
-            }
-        },
-        ActionItem {
-            title: megler.t("app.uninstallApp")
-            imageSource: "asset:///images/remove_library.png"
-            onTriggered: {
-                ask.what = "uninstall-app";
-                ask.title = megler.tf("app.uninstallApp.title", { "app": a.label });
-                ask.body = megler.tf("app.uninstallApp.message", { "app": a.label });
-                ask.show();
-            }
-        },
-        ActionItem {
-            title: megler.t("app.restore")
-            imageSource: "asset:///images/restore_zip.png"
-            onTriggered: {
-                ask.what = "data-zip";
-                ask.title = megler.tf("app.restore.title", { "app": a.label });
-                ask.body = megler.tf("app.restore.message", { "package": pkg });
-                ask.show();
-            }
-        },
+        // (The rest of what the page does is its own buttons: the overflow carries what is not on the page.)
         ActionItem {
             title: megler.t("bb10.log")
             imageSource: "asset:///images/log.png"
@@ -166,6 +117,9 @@ Page {
                 text: visible ? megler.tf("bb10.app.storage", { "data": sizes.data, "cache": sizes.cache, "at": sizes.at }) : ""
                 multiline: true
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
+            }
+            Header {
+                title: megler.t("app.manage.section")
             }
             Container {
                 layout: StackLayout {
@@ -246,15 +200,27 @@ Page {
             Header {
                 title: megler.t("app.about")
             }
-            Label {
-                multiline: true
-                text: megler.t("app.about.version") + ": " + (a.version || "") + " (" + (a.versionCode || "") + ")\n"
-                    + megler.t("app.about.abi") + ": " + (a.abi || megler.t("app.about.noAbi")) + "\n"
-                    + megler.t("app.about.engine") + ": " + (a.engine || "") + "\n"
-                    + megler.t("app.about.sdk") + ": " + megler.tf("app.about.sdkLevels", { "min": a.minSdk || "?", "target": a.targetSdk || "?" }) + "\n"
-                    + megler.t("app.about.activity") + ": " + (a.activity || "") + "\n"
-                    + (a.nativeLibrary ? megler.t("app.about.nativeLibrary") + ": " + a.nativeLibrary + "\n" : "")
-                    + (a.splits ? megler.t("app.about.splits") + ": " + megler.t("bb10.yes") + "\n" : "")
+            Container {
+                id: aboutBox
+                // (Not "add": that is the Container's own, which puts the row in.)
+                function kv(name, value) {
+                    if (!value) return;
+                    var r = kvRow.createObject();
+                    r.name = name;
+                    r.value = value;
+                    add(r);
+                }
+                function fill() {
+                    removeAll();
+                    kv(megler.t("app.about.version"), (a.version || "") + " (" + (a.versionCode || "") + ")");
+                    kv(megler.t("app.about.abi"), a.abi || megler.t("app.about.noAbi"));
+                    kv(megler.t("app.about.engine"), a.engine || "");
+                    kv(megler.t("app.about.sdk"), megler.tf("app.about.sdkLevels", { "min": a.minSdk || "?", "target": a.targetSdk || "?" }));
+                    kv(megler.t("app.about.activity"), a.activity || "");
+                    kv(megler.t("app.about.nativeLibrary"), a.nativeLibrary || "");
+                    kv(megler.t("app.about.splits"), a.splits ? megler.t("bb10.yes") : "");
+                }
+                onCreationCompleted: fill()
             }
             Label {
                 multiline: true
@@ -316,6 +282,31 @@ Page {
             id: told
             confirmButton.label: megler.t("common.ok")
             cancelButton.label: ""
+        },
+        ComponentDefinition {
+            id: kvRow
+            Container {
+                property string name
+                property string value
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
+                topPadding: 4
+                bottomPadding: 4
+                Label {
+                    text: name
+                    preferredWidth: 220
+                    multiline: true
+                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                }
+                Label {
+                    text: value
+                    multiline: true
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                }
+            }
         }
     ]
 
