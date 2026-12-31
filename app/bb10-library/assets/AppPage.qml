@@ -156,6 +156,7 @@ Page {
                 }
                 Button {
                     text: megler.t("app.clearData")
+                    enabled: a.home == true
                     horizontalAlignment: HorizontalAlignment.Fill
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
@@ -174,6 +175,7 @@ Page {
                 }
                 Button {
                     text: megler.t("app.clearCache")
+                    enabled: a.home == true
                     horizontalAlignment: HorizontalAlignment.Fill
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
@@ -188,8 +190,8 @@ Page {
                 }
             }
             Button {
-                visible: a.home == true
                 text: megler.t("bb10.uninstallHome")
+                enabled: a.home == true
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
                     ask.what = "uninstall";
@@ -201,6 +203,7 @@ Page {
             }
             Button {
                 text: megler.t("app.uninstallApp")
+                enabled: a.home == true
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
                     ask.what = "uninstall-app";
