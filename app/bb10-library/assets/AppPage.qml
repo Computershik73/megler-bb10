@@ -25,11 +25,12 @@ Page {
     }
 
     // (Not "add": that is the Container's own, which puts the row in.)
-    function addRow(box, name, value) {
+    function addRow(box, name, value, nameWidth) {
         if (!value) return;
         var r = kvRow.createObject();
         r.name = name;
         r.value = value;
+        r.nameWidth = nameWidth || 220;
         box.add(r);
     }
 
@@ -221,9 +222,9 @@ Page {
                 id: restoreBox
                 function fill() {
                     removeAll();
-                    addRow(restoreBox, megler.t("app.restore.internal"), "/data/data/" + pkg + "/");
-                    addRow(restoreBox, megler.t("app.restore.obb"), "Android/obb/" + pkg + "/");
-                    addRow(restoreBox, megler.t("app.restore.external"), "Android/data/" + pkg + "/");
+                    addRow(restoreBox, megler.t("app.restore.internal"), "/data/data/" + pkg + "/", 150);
+                    addRow(restoreBox, megler.t("app.restore.obb"), "Android/obb/" + pkg + "/", 150);
+                    addRow(restoreBox, megler.t("app.restore.external"), "Android/data/" + pkg + "/", 150);
                 }
             }
             Label {
@@ -328,6 +329,7 @@ Page {
             Container {
                 property string name
                 property string value
+                property real nameWidth: 220
                 layout: StackLayout {
                     orientation: LayoutOrientation.LeftToRight
                 }
@@ -335,7 +337,7 @@ Page {
                 bottomPadding: 4
                 Label {
                     text: name
-                    preferredWidth: 220
+                    preferredWidth: nameWidth
                     multiline: true
                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
                 }
