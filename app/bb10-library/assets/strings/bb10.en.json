@@ -4,6 +4,7 @@
  "bb10.home": "Restore",
  "bb10.home.again": "Make Again for the Home Screen",
  "bb10.uninstallHome": "Archive",
+ "bb10.unarchive": "Unarchive",
  "bb10.home.footer": "An app of its own on the home screen: Megler and this APK in a BAR with the app's name and icon, made here and installed by BlackBerry's installer as root. It opens the app at once, in a process of its own with its own memory and its own private files; its /sdcard is shared with the other apps.",
  "bb10.installing": "Installing {name}…",
  "bb10.androidRoot": "Preparing Android's files…",

@@ -4,6 +4,7 @@
  "bb10.home": "恢复",
  "bb10.home.again": "为主屏幕重新制作",
  "bb10.uninstallHome": "归档",
+ "bb10.unarchive": "取消归档",
  "bb10.home.footer": "主屏幕上的独立应用：Megler 和此 APK 被打包成一个带有该应用名称和图标的 BAR，在此制作，并由 BlackBerry 的安装程序以 root 身份安装。它会立即打开，在自己的进程中运行，拥有自己的内存和私有文件；它的 /sdcard 与其他应用共享。",
  "bb10.installing": "正在安装 {name}…",
  "bb10.androidRoot": "正在准备 Android 的文件…",
