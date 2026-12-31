@@ -1,9 +1,9 @@
 {
  "player.openWith": "打开方式",
  "bb10.open": "打开",
- "bb10.home": "添加到主屏幕",
+ "bb10.home": "恢复",
  "bb10.home.again": "为主屏幕重新制作",
- "bb10.uninstallHome": "从主屏幕移除",
+ "bb10.uninstallHome": "归档",
  "bb10.home.footer": "主屏幕上的独立应用：Megler 和此 APK 被打包成一个带有该应用名称和图标的 BAR，在此制作，并由 BlackBerry 的安装程序以 root 身份安装。它会立即打开，在自己的进程中运行，拥有自己的内存和私有文件；它的 /sdcard 与其他应用共享。",
  "bb10.installing": "正在安装 {name}…",
  "bb10.androidRoot": "正在准备 Android 的文件…",
@@ -49,7 +49,6 @@
  "settings.location.footer": "应用请求位置时被告知的手机所在位置。BlackBerry 会询问一次是否允许该应用知道手机在哪里。在此设置的地点会代替实际位置告知应用（需开启定位），便于在其他地点进行测试。",
  "settings.location.phone.detail": "由手机确定：卫星、WLAN、移动网络",
  "library.empty": "在此手机上选择一个 Android 应用的 APK，或一组拆分 APK（.apks、.xapk、.apkm）：Megler 会在此读取它，告诉您它能否运行，并将其制作成主屏幕上的独立应用。",
- "app.uninstall.message": "它的应用将连同私有文件一起从主屏幕移除。它在 Android 存储中的内容会保留在共享文件夹中，APK 也会保留在 Megler 中：「添加到主屏幕」可以将其恢复。",
  "bb10.ota.offer": "GitHub 上有更新的 Megler：{version}（当前为 {current}）。其适用于 BlackBerry 10 的 BAR 大小为 {size}：Megler 会下载并校验它，然后以 root 身份安装。BlackBerry 10 安装期间 Megler 会关闭，大约两分钟；之后请重新打开 Megler：它会自动更新主屏幕上的应用。",
  "bb10.ota.inPart": "（只下载其中有变化的部分）",
  "bb10.ota.noRoom": "手机可用空间为 {free}：该文件以及 BlackBerry 10 安装它需要 {needed}",
@@ -87,5 +86,8 @@
  "app.clearCache.title": "清除缓存？",
  "app.clearCache.message": "这将永久清除此应用的全部缓存数据。",
  "app.uninstallApp.title": "卸载应用？",
- "app.uninstallApp.message": "要卸载此应用吗？"
+ "app.uninstallApp.message": "要卸载此应用吗？",
+ "bb10.archive": "归档",
+ "bb10.archive.title": "归档 {app}？",
+ "bb10.archive.message": "要归档此应用吗？您的个人数据将被保留"
 }

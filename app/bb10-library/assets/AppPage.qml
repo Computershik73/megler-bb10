@@ -56,7 +56,7 @@ Page {
         },
         ActionItem {
             title: megler.t("bb10.home")
-            imageSource: "asset:///images/home.png"
+            imageSource: "asset:///images/restore.png"
             ActionBar.placement: ActionBarPlacement.OnBar
             enabled: a.runnable == true && a.home != true
             onTriggered: megler.installHome(pkg)
@@ -162,6 +162,7 @@ Page {
                     }
                     onClicked: {
                         ask.what = "data";
+                        ask.confirmButton.label = megler.t("common.ok");
                         ask.title = megler.tf("app.clearData.title", { "app": a.label });
                         ask.body = megler.t("app.clearData.message");
                         ask.show();
@@ -179,6 +180,7 @@ Page {
                     }
                     onClicked: {
                         ask.what = "cache";
+                        ask.confirmButton.label = megler.t("common.ok");
                         ask.title = megler.tf("app.clearCache.title", { "app": a.label });
                         ask.body = megler.tf("app.clearCache.message", { "package": pkg });
                         ask.show();
@@ -191,8 +193,9 @@ Page {
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
                     ask.what = "uninstall";
-                    ask.title = megler.tf("uninstall.confirm.title", { "app": a.label });
-                    ask.body = megler.t("app.uninstall.message");
+                    ask.confirmButton.label = megler.t("bb10.archive");
+                    ask.title = megler.tf("bb10.archive.title", { "app": a.label });
+                    ask.body = megler.t("bb10.archive.message");
                     ask.show();
                 }
             }
@@ -201,6 +204,7 @@ Page {
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
                     ask.what = "uninstall-app";
+                    ask.confirmButton.label = megler.t("common.ok");
                     ask.title = megler.tf("app.uninstallApp.title", { "app": a.label });
                     ask.body = megler.tf("app.uninstallApp.message", { "app": a.label });
                     ask.show();
@@ -221,6 +225,7 @@ Page {
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
                     ask.what = "data-zip";
+                    ask.confirmButton.label = megler.t("common.ok");
                     ask.title = megler.tf("app.restore.title", { "app": a.label });
                     ask.body = megler.tf("app.restore.message", { "package": pkg });
                     ask.show();

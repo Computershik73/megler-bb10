@@ -1,9 +1,9 @@
 {
  "player.openWith": "Abrir com",
  "bb10.open": "Abrir",
- "bb10.home": "Adicionar à tela inicial",
+ "bb10.home": "Restaurar",
  "bb10.home.again": "Criar de novo para a tela inicial",
- "bb10.uninstallHome": "Remover da tela inicial",
+ "bb10.uninstallHome": "Arquivar",
  "bb10.home.footer": "Um app próprio na tela inicial: o Megler e este APK em um BAR com o nome e o ícone do app, criado aqui e instalado pelo instalador da BlackBerry como root. Ele abre na hora, em um processo próprio, com memória própria e arquivos privados próprios; o /sdcard dele é compartilhado com os outros apps.",
  "bb10.installing": "Instalando {name}…",
  "bb10.androidRoot": "Preparando os arquivos do Android…",
@@ -49,7 +49,6 @@
  "settings.location.footer": "Onde o app é informado de que o telefone está, quando pergunta. O BlackBerry pergunta uma vez se o app pode saber onde o telefone está. Um lugar definido aqui é o que o app recebe em vez disso, com a localização ativada, para testá-lo em outro lugar.",
  "settings.location.phone.detail": "Onde o telefone a encontra: satélites, Wi-Fi, rede celular",
  "library.empty": "Escolha o APK de um app Android neste telefone, ou um pacote de APKs divididos (.apks, .xapk, .apkm): o Megler o lê aqui, diz se ele pode rodar e faz dele um app próprio na tela inicial.",
- "app.uninstall.message": "O app dele sairá da tela inicial junto com seus arquivos privados. O que ele tem no armazenamento do Android fica na pasta compartilhada, e o APK fica no Megler: “Adicionar à tela inicial” o traz de volta.",
  "bb10.ota.offer": "Há um Megler mais novo no GitHub: {version} (este é o {current}). O BAR dele para o BlackBerry 10 tem {size}: o Megler o baixa, verifica e instala como root. O Megler fecha enquanto o BlackBerry 10 o instala, cerca de dois minutos; depois abra o Megler de novo: ele atualiza sozinho os apps da tela inicial.",
  "bb10.ota.inPart": "(só é baixado o que mudou nele)",
  "bb10.ota.noRoom": "O telefone tem {free} livres: são necessários {needed} para o arquivo e para o BlackBerry 10 instalá-lo",
@@ -87,5 +86,8 @@
  "app.clearCache.title": "Limpar cache?",
  "app.clearCache.message": "Isso limpará permanentemente todos os dados de cache do aplicativo.",
  "app.uninstallApp.title": "Desinstalar o app?",
- "app.uninstallApp.message": "Deseja desinstalar este app?"
+ "app.uninstallApp.message": "Deseja desinstalar este app?",
+ "bb10.archive": "Arquivar",
+ "bb10.archive.title": "Arquivar {app}?",
+ "bb10.archive.message": "Deseja arquivar este app? Seus dados pessoais serão salvos"
 }

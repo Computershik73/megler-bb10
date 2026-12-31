@@ -1,9 +1,9 @@
 {
  "player.openWith": "Abrir con",
  "bb10.open": "Abrir",
- "bb10.home": "Añadir a la pantalla de inicio",
+ "bb10.home": "Restaurar",
  "bb10.home.again": "Volver a crear para la pantalla de inicio",
- "bb10.uninstallHome": "Quitar de la pantalla de inicio",
+ "bb10.uninstallHome": "Archivar",
  "bb10.home.footer": "Una aplicación propia en la pantalla de inicio: Megler y este APK en un BAR con el nombre y el icono de la aplicación, creado aquí e instalado por el instalador de BlackBerry como root. Se abre al momento, en un proceso propio, con su propia memoria y sus propios archivos privados; su /sdcard la comparte con las demás aplicaciones.",
  "bb10.installing": "Instalando {name}…",
  "bb10.androidRoot": "Preparando los archivos de Android…",
@@ -49,7 +49,6 @@
  "settings.location.footer": "Dónde se le dice a una aplicación que está el teléfono cuando lo pregunta. BlackBerry pregunta una vez si la aplicación puede saber dónde está el teléfono. Un lugar fijado aquí es lo que se le dice a la aplicación en su lugar, con la ubicación activada, para probarla en otro sitio.",
  "settings.location.phone.detail": "Donde la encuentra el teléfono: satélites, Wi-Fi, la red móvil",
  "library.empty": "Elige el APK de una aplicación Android en este teléfono, o un conjunto de APK divididos (.apks, .xapk, .apkm): Megler lo lee aquí, dice si puede funcionar y lo convierte en una aplicación propia en la pantalla de inicio.",
- "app.uninstall.message": "Su aplicación se quitará de la pantalla de inicio junto con sus archivos privados. Lo que tenga en el almacenamiento de Android se queda en la carpeta compartida, y el APK se queda en Megler: «Añadir a la pantalla de inicio» la vuelve a poner.",
  "bb10.ota.offer": "Hay un Megler más nuevo en GitHub: {version} (este es {current}). Su BAR para BlackBerry 10 ocupa {size}: Megler lo descarga, lo comprueba y lo instala como root. Megler se cierra mientras BlackBerry 10 lo instala, unos dos minutos; después vuelve a abrir Megler: actualiza por sí solo las aplicaciones de la pantalla de inicio.",
  "bb10.ota.inPart": "(solo se descarga lo que ha cambiado)",
  "bb10.ota.noRoom": "El teléfono tiene {free} libres: hacen falta {needed} para el archivo y para que BlackBerry 10 lo instale",
@@ -87,5 +86,8 @@
  "app.clearCache.title": "¿Borrar caché?",
  "app.clearCache.message": "Esto borrará permanentemente todos los datos de caché de la aplicación.",
  "app.uninstallApp.title": "¿Desinstalar la aplicación?",
- "app.uninstallApp.message": "¿Quieres desinstalar esta aplicación?"
+ "app.uninstallApp.message": "¿Quieres desinstalar esta aplicación?",
+ "bb10.archive": "Archivar",
+ "bb10.archive.title": "¿Archivar {app}?",
+ "bb10.archive.message": "¿Quieres archivar esta aplicación? Tus datos personales se guardarán"
 }

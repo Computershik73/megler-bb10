@@ -1,9 +1,9 @@
 {
  "player.openWith": "Mở bằng",
  "bb10.open": "Mở",
- "bb10.home": "Thêm vào màn hình chính",
+ "bb10.home": "Khôi phục",
  "bb10.home.again": "Tạo lại cho màn hình chính",
- "bb10.uninstallHome": "Gỡ khỏi màn hình chính",
+ "bb10.uninstallHome": "Lưu trữ",
  "bb10.home.footer": "Một ứng dụng riêng trên màn hình chính: Megler và APK này trong một BAR mang tên và biểu tượng của ứng dụng, được tạo tại đây và được trình cài đặt của BlackBerry cài bằng quyền root. Ứng dụng mở ngay, trong tiến trình riêng với bộ nhớ riêng và các tệp riêng của nó; /sdcard của nó dùng chung với các ứng dụng khác.",
  "bb10.installing": "Đang cài đặt {name}…",
  "bb10.androidRoot": "Đang chuẩn bị các tệp của Android…",
@@ -49,7 +49,6 @@
  "settings.location.footer": "Vị trí của điện thoại được báo cho ứng dụng khi nó hỏi. BlackBerry hỏi một lần xem ứng dụng có được biết điện thoại đang ở đâu không. Địa điểm đặt tại đây sẽ được báo cho ứng dụng thay thế, khi vị trí bật, để thử ứng dụng ở nơi khác.",
  "settings.location.phone.detail": "Nơi điện thoại xác định được: vệ tinh, Wi-Fi, mạng di động",
  "library.empty": "Chọn APK của một ứng dụng Android trên điện thoại này, hoặc một gói split APK (.apks, .xapk, .apkm): Megler đọc nó tại đây, cho biết nó có chạy được không, rồi biến nó thành một ứng dụng riêng trên màn hình chính.",
- "app.uninstall.message": "Ứng dụng sẽ được gỡ khỏi màn hình chính cùng các tệp riêng của nó. Những gì nó có trong bộ nhớ Android vẫn ở lại trong thư mục chung, và APK vẫn ở trong Megler: “Thêm vào màn hình chính” sẽ đưa nó trở lại.",
  "bb10.ota.offer": "Có bản Megler mới hơn trên GitHub: {version} (bản này là {current}). BAR của nó cho BlackBerry 10 nặng {size}: Megler tải về, kiểm tra và cài bằng quyền root. Megler sẽ đóng trong khi BlackBerry 10 cài đặt, khoảng hai phút; sau đó hãy mở lại Megler: nó tự cập nhật các ứng dụng trên màn hình chính.",
  "bb10.ota.inPart": "(chỉ tải về phần đã thay đổi)",
  "bb10.ota.noRoom": "Điện thoại còn trống {free}: cần {needed} cho tệp này và để BlackBerry 10 cài đặt nó",
@@ -87,5 +86,8 @@
  "app.clearCache.title": "Xóa bộ nhớ đệm?",
  "app.clearCache.message": "Thao tác này sẽ xóa vĩnh viễn toàn bộ dữ liệu bộ nhớ đệm của ứng dụng.",
  "app.uninstallApp.title": "Gỡ cài đặt ứng dụng?",
- "app.uninstallApp.message": "Bạn có muốn gỡ cài đặt ứng dụng này không?"
+ "app.uninstallApp.message": "Bạn có muốn gỡ cài đặt ứng dụng này không?",
+ "bb10.archive": "Lưu trữ",
+ "bb10.archive.title": "Lưu trữ {app}?",
+ "bb10.archive.message": "Bạn có muốn lưu trữ ứng dụng này không? Dữ liệu cá nhân của bạn sẽ được giữ lại"
 }
