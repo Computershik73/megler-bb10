@@ -284,6 +284,50 @@ static struct {
 static size_t g_bitmap_bytes;                /* of the bitmaps made textures (bitmap_tex) */
 static bool g_frame_other;                   /* the views' frame going on drew something besides WebView holes */
 static unsigned g_skipped;                   /* frames of the views' not shown: only a WebView's hole, its own window already has the frame */
+/*
+ * What the views' frame draws, call by call, to tell a frame that draws again what the last frame shown drew (its views
+ * unchanged: a page animating in its own window among them, a browser's chrome around it) from one that changed them: the
+ * views' window then keeps its buffer, as for a frame of nothing but a WebView's hole.
+ */
+#define SIG_CAP 16384
+static unsigned char g_sig_now[SIG_CAP], g_sig_shown[SIG_CAP];
+static size_t g_sig_now_n, g_sig_shown_n;
+static bool g_sig_over, g_sig_shown_ok;
+enum { SIG_SAVE = 1, SIG_RESTORE, SIG_MATRIX, SIG_CLIP, SIG_CLIPPATH, SIG_LAYER, SIG_LAYER_PAINT, SIG_LAYER_BLUR,
+       SIG_COLOR, SIG_RECT, SIG_RRECT, SIG_OVAL, SIG_PATH, SIG_BITMAP, SIG_TEXT, SIG_TEXTURE, SIG_HOLE, SIG_CANVAS };
+static void sig_add(const void *p, size_t n)
+{
+    if (g_sig_over) return;
+    if (g_sig_now_n + n > SIG_CAP) { g_sig_over = true; return; }
+    memcpy(g_sig_now + g_sig_now_n, p, n);
+    g_sig_now_n += n;
+}
+static void sig_i(int v) { int32_t w = (int32_t)v; sig_add(&w, sizeof(w)); }
+static void sig_u(uint32_t v) { sig_add(&v, sizeof(v)); }
+static void sig_f(float v) { sig_add(&v, sizeof(v)); }
+static void sig_p(const void *p) { unsigned long v = (unsigned long)p; sig_add(&v, sizeof(v)); }
+static void sig_paint(const megler_gfx_paint *p)
+{
+    if (!p) { sig_i(0); return; }
+    sig_i(1);
+    sig_u(p->color); sig_i(p->style); sig_f(p->stroke_width); sig_i(p->flags); sig_i(p->cap); sig_i(p->join); sig_f(p->miter_limit);
+    sig_f(p->text_size); sig_i(p->text_align); sig_f(p->text_scale_x); sig_f(p->text_skew_x); sig_f(p->letter_spacing);
+    sig_i(p->blend); sig_i(p->filter_mode); sig_u(p->filter_color);
+    sig_f(p->shadow_radius); sig_f(p->shadow_dx); sig_f(p->shadow_dy); sig_u(p->shadow_color);
+    if (p->filter_matrix) { sig_i(1); sig_add(p->filter_matrix, 20 * sizeof(float)); } else sig_i(0);
+}
+static void sig_reset(void) { g_sig_now_n = 0; g_sig_over = false; }
+static void sig_shown_take(void)
+{
+    if (g_sig_over) { g_sig_shown_ok = false; return; }
+    memcpy(g_sig_shown, g_sig_now, g_sig_now_n);
+    g_sig_shown_n = g_sig_now_n;
+    g_sig_shown_ok = true;
+}
+static bool sig_same_shown(void)
+{
+    return g_sig_shown_ok && !g_sig_over && g_sig_now_n == g_sig_shown_n && memcmp(g_sig_now, g_sig_shown, g_sig_now_n) == 0;
+}
 static int g_timing = -1;                    /* the flag gfx-gpu-timing: the GPU's work waited for, and timed */
 
 /*
@@ -1573,7 +1617,7 @@ static void said_maybe(void)
                g_said.draws, g_said.patched, g_said.read_back, g_said.base_ms, g_said.kept, (double)g_kept_bytes / 1048576, g_said.layers, g_said.bitmaps_made, g_said.glyphs_made, g_said.masks_made,
                g_said.bitmaps_gone, (double)g_bitmap_bytes / 1048576);
     if (g_skipped) {
-        player_log("gpu: 10 s: %u frames of the views' not shown (only a WebView's hole; its own window had the frame)", g_skipped);
+        player_log("gpu: 10 s: %u frames of the views' not shown (only a WebView's hole, or what was shown last; its own window had the frame)", g_skipped);
         g_skipped = 0;
     }
     {
@@ -2517,6 +2561,7 @@ static void MEGLER_CB w_canvas_free(void *user, void *canvas)
         c->g = NULL;
         if (g_window == c) {
             g_window = NULL;
+            g_sig_shown_ok = false;
             window_hide();
         }
     }
@@ -2552,6 +2597,7 @@ static void MEGLER_CB w_flush(void *user, void *canvas)
         batch_flush();
         from_gpu(c);
         g_window = NULL;
+        g_sig_shown_ok = false;
         pthread_mutex_unlock(&g_lock);
         player_log("gpu: the window's memory is shown from now on (OpenGL frames composed with it): drawn by base again");
         if (B.flush) B.flush(user, c->soft);
@@ -2589,7 +2635,11 @@ static void MEGLER_CB w_save(void *user, void *canvas)
             return;
         }
         /* (A frame of the views' window begins: what the frame before drew in it, whether it was shown or not, is past.) */
-        if (c == g_window && g->depth == 0) g_frame_other = false;
+        if (c == g_window && g->depth == 0) {
+            g_frame_other = false;
+            sig_reset();
+        }
+        sig_i(SIG_SAVE);
         g->st[g->depth + 1] = g->st[g->depth];
         g->depth++;
         g->st[g->depth].layer = -1;
@@ -2657,6 +2707,9 @@ static void layer_open(void *user, gcan *c, const float *bounds, int alpha, int 
 static void MEGLER_CB w_save_layer(void *user, void *canvas, const float *bounds, int alpha, int blend)
 {
     gcan *c = C;
+    sig_i(SIG_LAYER);
+    if (bounds) sig_add(bounds, 4 * sizeof(float));
+    sig_i(alpha); sig_i(blend);
     if (!c->g) {
         B.save_layer(user, c->soft, bounds, alpha, blend);
         return;
@@ -2669,6 +2722,9 @@ static void MEGLER_CB w_save_layer_paint(void *user, void *canvas, const float *
 {
     gcan *c = C;
     int lost;
+    sig_i(SIG_LAYER_PAINT);
+    if (bounds) sig_add(bounds, 4 * sizeof(float));
+    sig_paint(paint);
     if (!c->g) {
         B.save_layer_paint(user, c->soft, bounds, paint);
         return;
@@ -2686,6 +2742,9 @@ static void MEGLER_CB w_save_layer_blur(void *user, void *canvas, const float *b
 {
     gcan *c = C;
     const float *m;
+    sig_i(SIG_LAYER_BLUR);
+    if (bounds) sig_add(bounds, 4 * sizeof(float));
+    sig_i(alpha); sig_f(rx); sig_f(ry); sig_i(clamp ? 1 : 0);
     float scale, sx, sy;
     int lost;
     if (!c->g) {
@@ -2915,6 +2974,7 @@ static bool layer_blurred(gcan *c, glayer *l, gblurred *out, float *src)
 static void MEGLER_CB w_restore(void *user, void *canvas)
 {
     gcan *c = C;
+    sig_i(SIG_RESTORE);
     B.restore(user, c->soft);
     if (c->g) {
         gpu_canvas *g = c->g;
@@ -2977,6 +3037,8 @@ static void MEGLER_CB w_restore(void *user, void *canvas)
 static void MEGLER_CB w_set_matrix(void *user, void *canvas, const float *matrix)
 {
     gcan *c = C;
+    sig_i(SIG_MATRIX);
+    if (matrix) sig_add(matrix, 6 * sizeof(float));
     B.set_matrix(user, c->soft, matrix);
     if (c->g && !c->g->lost) memcpy(top(c)->m, matrix, sizeof(float) * 6);
 }
@@ -2984,6 +3046,7 @@ static void MEGLER_CB w_set_matrix(void *user, void *canvas, const float *matrix
 static void MEGLER_CB w_clip_rect(void *user, void *canvas, float l, float t, float r, float b, int op)
 {
     gcan *c = C;
+    sig_i(SIG_CLIP); sig_f(l); sig_f(t); sig_f(r); sig_f(b); sig_i(op);
     B.clip_rect(user, c->soft, l, t, r, b, op);
     if (c->g && !c->g->lost) {
         gstate *s = top(c);
@@ -3027,6 +3090,8 @@ static void path_bounds(const float *path, int count, float *out)
 static void MEGLER_CB w_clip_path(void *user, void *canvas, const float *path, int count, int fill, int op)
 {
     gcan *c = C;
+    sig_i(SIG_CLIPPATH); sig_i(count); sig_i(fill); sig_i(op);
+    if (path && count > 0) sig_add(path, (size_t)count * sizeof(float));
     B.clip_path(user, c->soft, path, count, fill, op);
     if (c->g && !c->g->lost) {
         gstate *s = top(c);
@@ -3055,6 +3120,7 @@ static bool native_ok(gcan *c)
 static void MEGLER_CB w_draw_color(void *user, void *canvas, uint32_t color, int blend)
 {
     if (blend != MEGLER_GFX_BLEND_CLEAR) g_frame_other = true;
+    sig_i(SIG_COLOR); sig_u(color); sig_i(blend);
     gcan *c = C;
     if (c->g && !c->g->lost) {
         gstate *s;
@@ -3099,6 +3165,7 @@ static void MEGLER_CB w_draw_color(void *user, void *canvas, uint32_t color, int
 static void MEGLER_CB w_draw_rect(void *user, void *canvas, float l, float t, float r, float b, const megler_gfx_paint *paint, void *shader)
 {
     g_frame_other = true;
+    sig_i(SIG_RECT); sig_f(l); sig_f(t); sig_f(r); sig_f(b); sig_p(shader); sig_paint(paint);
     gcan *c = C;
     if (c->g && !c->g->lost && gpu_ready(c)) {
         char rb[48];
@@ -3126,6 +3193,7 @@ static void MEGLER_CB w_draw_round_rect(void *user, void *canvas, float l, float
                                         void *shader)
 {
     g_frame_other = true;
+    sig_i(SIG_RRECT); sig_f(l); sig_f(t); sig_f(r); sig_f(b); sig_f(rx); sig_f(ry); sig_p(shader); sig_paint(paint);
     gcan *c = C;
     if (c->g && !c->g->lost && gpu_ready(c)) {
         char rb[48];
@@ -3153,6 +3221,7 @@ static void MEGLER_CB w_draw_round_rect(void *user, void *canvas, float l, float
 static void MEGLER_CB w_draw_oval(void *user, void *canvas, float l, float t, float r, float b, const megler_gfx_paint *paint, void *shader)
 {
     g_frame_other = true;
+    sig_i(SIG_OVAL); sig_f(l); sig_f(t); sig_f(r); sig_f(b); sig_p(shader); sig_paint(paint);
     gcan *c = C;
     if (c->g && !c->g->lost && gpu_ready(c)) {
         char rb[48];
@@ -3180,6 +3249,8 @@ static void MEGLER_CB w_draw_oval(void *user, void *canvas, float l, float t, fl
 static void MEGLER_CB w_draw_path(void *user, void *canvas, const float *path, int count, int fill, const megler_gfx_paint *paint, void *shader)
 {
     g_frame_other = true;
+    sig_i(SIG_PATH); sig_i(count); sig_i(fill); sig_p(shader); sig_paint(paint);
+    if (path && count > 0) sig_add(path, (size_t)count * sizeof(float));
     gcan *c = C;
     if (c->g && !c->g->lost && gpu_ready(c)) {
         float pb[4], rc[8];
@@ -3504,6 +3575,11 @@ static bool round_shape(gcan *c, float l, float t, float r, float b, float rx, f
 static void MEGLER_CB w_draw_bitmap(void *user, void *canvas, const megler_gfx_image *im, const float *src, const float *dst, const megler_gfx_paint *paint)
 {
     g_frame_other = true;
+    sig_i(SIG_BITMAP);
+    if (im) { sig_i(1); sig_u(im->id); sig_u(im->version); sig_i(im->width); sig_i(im->height); sig_i(im->stride); } else sig_i(0);
+    if (src) sig_add(src, 4 * sizeof(float));
+    if (dst) sig_add(dst, 4 * sizeof(float));
+    sig_paint(paint);
     gcan *c = C;
     if (c->g && !c->g->lost && gpu_ready(c)) {
         bool tint = paint->filter_mode == MEGLER_GFX_BLEND_SRC_IN && !paint->filter_matrix;
@@ -3931,6 +4007,8 @@ static void MEGLER_CB w_draw_text(void *user, void *canvas, const uint16_t *text
                                   void *shader)
 {
     g_frame_other = true;
+    sig_i(SIG_TEXT); sig_i(count); sig_f(x); sig_f(y); sig_p(tf); sig_p(shader); sig_paint(paint);
+    if (text && count > 0) sig_add(text, (size_t)count * sizeof(*text));
     gcan *c = C;
     if (c->g && !c->g->lost && gpu_ready(c)) {
         float w, size = paint->text_size, l, r, pad;
@@ -4427,12 +4505,16 @@ static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, 
         const bool fits = page_let_through(c, p, l, t, r, b, alpha);
         const bool ask = !fits && p->direct;
         if (ask) p->direct = false;
-        if (fits && p->drawn) g_frame_other = false;      /* (the hole is drawn over what came before it in its box: the views' picture there is see-through) */
+        if (fits && p->drawn) {
+            g_frame_other = false;      /* (the hole is drawn over what came before it in its box: the views' picture there is see-through) */
+            sig_i(SIG_HOLE); sig_i(id); sig_f(l); sig_f(t); sig_f(r); sig_f(b); sig_i(alpha);
+        }
         pthread_mutex_unlock(&g_wv_lock);
         if (ask) megler_redraw();
         return;
     }
     g_frame_other = true;
+    sig_i(SIG_TEXTURE); sig_i(id); sig_f(l); sig_f(t); sig_f(r); sig_f(b); sig_i(alpha);
     if (webview_get(id, &wv)) {
         if (p) {
             int box[4];
@@ -4490,12 +4572,16 @@ static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, 
                 box_or(v->open, open);
                 v->holed = true;
                 g_frame_other = true;
+                sig_i(SIG_HOLE); sig_i(id);
+                sig_add(place, 4 * sizeof(int));
+                sig_i(alpha);
                 player_video_release(f);
                 return;
             }
         }
         if (video_tex(f)) {
             g_kind = K_VIDEO;
+            sig_i(SIG_TEXTURE); sig_i(id); sig_f(l); sig_f(t); sig_f(r); sig_f(b); sig_i(alpha);
             if (upright) {
                 rect_cut(c, f->tex, x0, y0, x1, y1, 0, 0, 1, 1, col, ex, 1);
             } else {
@@ -4513,6 +4599,7 @@ static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, 
         player_video_release(f);
         return;
     }
+    g_sig_over = true;                       /* (drawn another way: what the frame drew is not known here) */
     {
         /* Onto a canvas in the memory (a view drawn into a bitmap): the picture made B, G, R, A. */
         const float src[4] = { 0, 0, (float)f->w, (float)f->h }, dst[4] = { l, t, r, b };
@@ -4841,6 +4928,10 @@ EGLDisplay player_gpu_display(void) { return g_dpy; }
 static bool MEGLER_CB w_draw_canvas(void *user, void *canvas, void *source, const float *src, const float *dst, const megler_gfx_paint *paint)
 {
     g_frame_other = true;
+    sig_i(SIG_CANVAS); sig_p(source);
+    if (src) sig_add(src, 4 * sizeof(float));
+    if (dst) sig_add(dst, 4 * sizeof(float));
+    sig_paint(paint);
     gcan *c = C, *from = (gcan *)source;
     /* (On the GPU, or from one: not done here, and the layer draws the source's memory as a bitmap.) */
     if (c->g || (from && from->g) || !B.draw_canvas) return false;
@@ -4943,6 +5034,7 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
             if ((g_ctx != EGL_NO_CONTEXT ? window_fit(c->w, c->h) : window_make(c->w, c->h)) && current() && to_gpu(c)) {
                 g_window = c;
                 g_covers = true;
+                g_sig_shown_ok = false;
             } else {
                 player_log("gpu: the window stays drawn by base");
                 g_failed = true;
@@ -4959,7 +5051,7 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
          * (the WebView's render thread swapped it into its own window): the views' window shows the same picture as before,
          * the hole see-through, so it is neither drawn nor swapped -- the page's own window shows the new frame by itself.
          */
-        if (!g_frame_other && !g_covers && g_see_through && !player_shot_wanted() && !box_empty(part)) {
+        if ((!g_frame_other || sig_same_shown()) && !g_covers && g_see_through && !player_shot_wanted() && !box_empty(part)) {
             int k, skip = -1;
             pthread_mutex_lock(&g_wv_lock);
             for (k = 0; k < PAGES; k++) {
@@ -4975,7 +5067,10 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
                 gpage *pr = &g_pages[skip];
                 if (said < 5) {
                     said++;
-                    player_log("gpu: the views' frame not shown: only the WebView's hole %d,%d-%d,%d (part %d,%d-%d,%d), its own window has the frame", pr->open[0], pr->open[1], pr->open[2], pr->open[3], part[0], part[1], part[2], part[3]);
+                    if (g_frame_other)
+                        player_log("gpu: the views' frame not shown: what it draws is what was shown last, the WebView's hole %d,%d-%d,%d (part %d,%d-%d,%d) has the frame", pr->open[0], pr->open[1], pr->open[2], pr->open[3], part[0], part[1], part[2], part[3]);
+                    else
+                        player_log("gpu: the views' frame not shown: only the WebView's hole %d,%d-%d,%d (part %d,%d-%d,%d), its own window has the frame", pr->open[0], pr->open[1], pr->open[2], pr->open[3], part[0], part[1], part[2], part[3]);
                 }
                 box_or(pr->hole, pr->open);
                 pr->holed_now = true;
@@ -5068,6 +5163,7 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
         t1 = now_us();
         ok = p_eglSwapBuffers(g_dpy, g_surf) == EGL_TRUE;
         if (!ok) player_log("gpu: the swap failed (EGL error 0x%x)", p_eglGetError());
+        if (ok) sig_shown_take();
         g_said.swap_ms += (double)(now_us() - t1) / 1000.0;
         g_said.show_ms += (double)(now_us() - t0) / 1000.0;
         g_said.frames++;
