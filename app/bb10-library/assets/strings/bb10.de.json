@@ -73,6 +73,7 @@
  "bb10.app.data": "Nutzerdaten",
  "bb10.app.appSize": "App-Größe",
  "bb10.app.cache": "Cache",
+ "bb10.app.total": "Gesamt",
  "app.state.installed": "Installiert von Megler {version}",
  "bb10.checks": "Prüfungen",
  "bb10.checks.about": "Probe: wie Android-Code auf diesem Telefon laufen kann, gemessen. Ihre Zeilen werden gezeigt, wenn sie fertig ist (nach etwa einer Minute). Der vollständige Selbsttest des Kerns ist hier ein eigenes Programm (mg_tests, der Testsatz).",
@@ -82,5 +83,9 @@
  "bb10.install.waits": "Tippen, damit Megler es installiert",
  "app.clearData": "Speicher leeren",
  "app.clearData.title": "App-Daten löschen?",
- "app.clearData.message": "Die Daten dieser App, einschließlich Dateien und Einstellungen, werden dauerhaft von diesem Gerät gelöscht"
+ "app.clearData.message": "Die Daten dieser App, einschließlich Dateien und Einstellungen, werden dauerhaft von diesem Gerät gelöscht",
+ "app.clearCache.title": "Cache leeren?",
+ "app.clearCache.message": "Dadurch werden alle Cache-Daten der Anwendung dauerhaft gelöscht.",
+ "app.uninstallApp.title": "App deinstallieren?",
+ "app.uninstallApp.message": "Möchten Sie diese App deinstallieren?"
 }
