@@ -359,6 +359,7 @@
   "app.clearData.failed": "Daten konnten nicht gelöscht werden",
   "app.clear.notWritten": "Megler konnte die Anforderung nicht in seinen Speicher schreiben.",
   "app.restore.section": "App-Daten aus ZIP wiederherstellen",
+  "app.manage.section": "App verwalten",
   "app.restore.description": "Daten von {app} aus einer .zip-Datei wiederherstellen.\nInterne Daten: /data/data/{package} (shared_prefs, databases, files); sie kommen beim nächsten Start der App hinein. Für den Zugriff darauf ist auf Android Root erforderlich.\nExterne Daten: Android/obb/{package} (ihre .obb-Dateien) und Android/data/{package}. Liegen im internen Speicher oder auf der microSD-Karte (falls vorhanden).",
   "app.restore": "App-Daten wiederherstellen",
   "app.restore.title": "App-Daten für {app} wiederherstellen?",

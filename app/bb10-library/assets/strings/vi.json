@@ -343,6 +343,7 @@
   "app.clearData.failed": "Không thể xóa dữ liệu",
   "app.clear.notWritten": "Megler không thể ghi yêu cầu vào bộ nhớ của nó.",
   "app.restore.section": "Khôi phục dữ liệu ứng dụng từ ZIP",
+  "app.manage.section": "Quản lý ứng dụng",
   "app.restore.description": "Khôi phục dữ liệu của {app} từ tệp .zip.\nDữ liệu nội bộ: /data/data/{package} (shared_prefs, databases, files); chúng được đưa vào khi ứng dụng khởi động lần sau. Cần quyền root để truy cập mục này trên Android.\nDữ liệu bên ngoài: Android/obb/{package} (các tệp .obb của nó) và Android/data/{package}. Nằm trong bộ nhớ trong hoặc trên thẻ microSD (nếu có).",
   "app.restore": "Khôi phục dữ liệu ứng dụng",
   "app.restore.title": "Khôi phục dữ liệu của {app}?",
