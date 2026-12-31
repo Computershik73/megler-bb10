@@ -101,7 +101,6 @@ Page {
                     Label {
                         text: a.package || ""
                         textStyle.base: SystemDefaults.TextStyles.SubtitleText
-                        multiline: true
                     }
                     Label {
                         text: a.version || ""
@@ -110,7 +109,8 @@ Page {
                 }
             }
             Label {
-                text: a.home ? megler.tf("app.state.installed", { "version": (a.homeVersion || "").split(" ").pop() || megler.version }) : megler.t("app.state.notInstalled")
+                property string made: (a.homeVersion || "").split(" ").pop()
+                text: a.home ? megler.tf(made && made != megler.version ? "app.state.installed" : "app.state.installed.this", { "version": made || megler.version }) : megler.t("app.state.notInstalled")
                 multiline: true
             }
             Label {

@@ -73,6 +73,8 @@
  "bb10.app.data": "Dữ liệu",
  "bb10.app.cache": "Bộ nhớ đệm",
  "bb10.app.measuredOn": "Đo lúc",
+ "app.state.installed.this": "Đã cài bởi Megler (này) {version}",
+ "app.state.installed": "Đã cài bởi Megler {version}",
  "bb10.checks": "Kiểm tra",
  "bb10.checks.about": "Phép thử: mã Android có thể chạy thế nào trên điện thoại này, kèm số đo; các dòng của nó hiện ra khi xong (khoảng một phút). Bài tự kiểm tra đầy đủ của phần lõi ở đây là một chương trình riêng (mg_tests, bộ kiểm thử).",
  "ota.summary.none": "GitHub chưa có Megler nào cho BlackBerry 10 (Megler-BB10-<phiên bản>.bar trong một bản phát hành)",
