@@ -59,6 +59,9 @@ public:
     Q_INVOKABLE void open(const QString &package);
     Q_INVOKABLE void uninstall(const QString &package);
     Q_INVOKABLE void remove(const QString &package);
+    /* An app taken out of the library: its data in Megler's storage goes now, not at a next start it will not have
+     * (megler-lib.sh's step clear-data-now). */
+    Q_INVOKABLE void clearDataNow(const QString &package);
     Q_INVOKABLE void clearData(const QString &package);
     Q_INVOKABLE void clearCache(const QString &package);
     Q_INVOKABLE void checkRoot();

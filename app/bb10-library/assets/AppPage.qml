@@ -24,6 +24,94 @@ Page {
     titleBar: TitleBar {
         id: title
     }
+    actions: [
+        ActionItem {
+            title: a.home ? megler.t("bb10.open") : megler.t("install.button")
+            imageSource: "asset:///images/open.png"
+            ActionBar.placement: ActionBarPlacement.Signature
+            enabled: a.runnable == true
+            onTriggered: megler.open(pkg)
+        },
+        ActionItem {
+            title: megler.t("bb10.home")
+            imageSource: "asset:///images/home.png"
+            ActionBar.placement: ActionBarPlacement.OnBar
+            enabled: a.runnable == true && a.home != true
+            onTriggered: megler.installHome(pkg)
+        },
+        ActionItem {
+            title: megler.t("bb10.settings")
+            imageSource: "asset:///images/settings.png"
+            ActionBar.placement: ActionBarPlacement.OnBar
+            onTriggered: {
+                var p = appSettingsDef.createObject();
+                p.pkg = pkg;
+                p.appLabel = a.label;
+                p.ready = true;
+                nav.push(p);
+            }
+        },
+        ActionItem {
+            title: megler.t("app.clearCache")
+            imageSource: "asset:///images/clear_cache.png"
+            onTriggered: {
+                ask.what = "cache";
+                ask.title = megler.tf("app.clearCache.title", { "app": a.label });
+                ask.body = megler.tf("app.clearCache.message", { "package": pkg });
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("app.clearData")
+            imageSource: "asset:///images/clear_data.png"
+            onTriggered: {
+                ask.what = "data";
+                ask.title = megler.tf("app.clearData.title", { "app": a.label });
+                ask.body = megler.t("app.clearData.message");
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("bb10.uninstallHome")
+            imageSource: "asset:///images/remove_home.png"
+            enabled: a.home == true
+            onTriggered: {
+                ask.what = "uninstall";
+                ask.title = megler.tf("uninstall.confirm.title", { "app": a.label });
+                ask.body = megler.t("app.uninstall.message");
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("app.uninstallApp")
+            imageSource: "asset:///images/remove_library.png"
+            onTriggered: {
+                ask.what = "uninstall-app";
+                ask.title = megler.tf("app.uninstallApp.title", { "app": a.label });
+                ask.body = megler.tf("app.uninstallApp.message", { "app": a.label });
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("app.restore")
+            imageSource: "asset:///images/restore_zip.png"
+            onTriggered: {
+                ask.what = "data-zip";
+                ask.title = megler.tf("app.restore.title", { "app": a.label });
+                ask.body = megler.tf("app.restore.message", { "package": pkg });
+                ask.show();
+            }
+        },
+        ActionItem {
+            title: megler.t("bb10.log")
+            imageSource: "asset:///images/log.png"
+            onTriggered: {
+                var p = logDef.createObject();
+                p.pkg = pkg;
+                nav.push(p);
+            }
+        }
+    ]
 
     ScrollView {
         Container {
@@ -36,7 +124,7 @@ Page {
                     orientation: LayoutOrientation.LeftToRight
                 }
                 ImageView {
-                    imageSource: a.icon || ""
+                    imageSource: a.icon || "asset:///images/android.png"
                     preferredWidth: 144
                     preferredHeight: 144
                     scalingMethod: ScalingMethod.AspectFit
@@ -71,29 +159,6 @@ Page {
                 multiline: true
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
-            Button {
-                text: megler.t("bb10.open")
-                horizontalAlignment: HorizontalAlignment.Fill
-                enabled: a.runnable == true
-                onClicked: megler.open(pkg)
-            }
-            Button {
-                text: a.home ? megler.t("bb10.home.again") : megler.t("bb10.home")
-                horizontalAlignment: HorizontalAlignment.Fill
-                enabled: a.runnable == true
-                onClicked: megler.installHome(pkg)
-            }
-            Button {
-                text: megler.t("app.settings")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    var p = appSettingsDef.createObject();
-                    p.pkg = pkg;
-                    p.appLabel = a.label;
-                    p.ready = true;
-                    nav.push(p);
-                }
-            }
             // What its files take, as its own app last measured them going out of sight (the player's storage.txt).
             Label {
                 property variant sizes: megler.storageSizes(pkg)
@@ -102,24 +167,39 @@ Page {
                 multiline: true
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
-            Button {
-                text: megler.t("app.clearCache")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    ask.what = "cache";
-                    ask.title = megler.tf("app.clearCache.title", { "app": a.label });
-                    ask.body = megler.tf("app.clearCache.message", { "package": pkg });
-                    ask.show();
+            Container {
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
                 }
-            }
-            Button {
-                text: megler.t("app.clearData")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    ask.what = "data";
-                    ask.title = megler.tf("app.clearData.title", { "app": a.label });
-                    ask.body = megler.t("app.clearData.message");
-                    ask.show();
+                Button {
+                    text: megler.t("app.clearData")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: {
+                        ask.what = "data";
+                        ask.title = megler.tf("app.clearData.title", { "app": a.label });
+                        ask.body = megler.t("app.clearData.message");
+                        ask.show();
+                    }
+                }
+                Container {
+                    preferredWidth: 16
+                    preferredHeight: 1
+                }
+                Button {
+                    text: megler.t("app.clearCache")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: {
+                        ask.what = "cache";
+                        ask.title = megler.tf("app.clearCache.title", { "app": a.label });
+                        ask.body = megler.tf("app.clearCache.message", { "package": pkg });
+                        ask.show();
+                    }
                 }
             }
             Button {
@@ -134,51 +214,33 @@ Page {
                 }
             }
             Button {
-                text: megler.t("app.removeFromLibrary")
+                text: megler.t("app.uninstallApp")
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
-                    ask.what = "remove";
-                    ask.title = megler.tf("app.remove.title", { "app": a.label });
-                    ask.body = megler.t("app.remove.message");
+                    ask.what = "uninstall-app";
+                    ask.title = megler.tf("app.uninstallApp.title", { "app": a.label });
+                    ask.body = megler.tf("app.uninstallApp.message", { "app": a.label });
                     ask.show();
                 }
             }
-            // Data from a ZIP (the W10M shell's installDataZip): a game's OBB and Android/data, or a ZIP into /sdcard.
+            Header {
+                title: megler.t("app.restore.section")
+            }
+            Label {
+                multiline: true
+                text: megler.tf("app.restore.description", { "app": a.label, "package": pkg })
+                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+            }
+            // The app's own data from a ZIP (the W10M shell's installDataZip): its private files under data/data (kept
+            // in put-data and laid in at its next start), and its Android/obb and Android/data on the shared storage.
             Button {
-                text: megler.t("app.dataZip")
+                text: megler.t("app.restore")
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
                     ask.what = "data-zip";
-                    ask.title = megler.tf("app.dataZip.title", { "app": a.label });
-                    ask.body = megler.tf("app.dataZip.message", { "package": pkg });
+                    ask.title = megler.tf("app.restore.title", { "app": a.label });
+                    ask.body = megler.tf("app.restore.message", { "package": pkg });
                     ask.show();
-                }
-            }
-            Button {
-                text: megler.t("app.sdcardZip")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    zipPicker.zipMode = "sdcard";
-                    zipPicker.open();
-                }
-            }
-            Button {
-                text: megler.t("app.sdcardRemove")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    ask.what = "sdcard-remove";
-                    ask.title = megler.tf("app.sdcard.remove.title", { "app": a.label });
-                    ask.body = megler.tf("app.sdcard.remove", { "app": a.label, "list": "" });
-                    ask.show();
-                }
-            }
-            Button {
-                text: megler.t("bb10.log")
-                horizontalAlignment: HorizontalAlignment.Fill
-                onClicked: {
-                    var p = logDef.createObject();
-                    p.pkg = pkg;
-                    nav.push(p);
                 }
             }
             Header {
@@ -221,41 +283,33 @@ Page {
                 if (what == "cache") megler.clearCache(pkg);
                 else if (what == "data") megler.clearData(pkg);
                 else if (what == "uninstall") megler.uninstall(pkg);
-                else if (what == "remove") megler.remove(pkg);
-                else if (what == "data-zip") {
-                    zipPicker.zipMode = "data";
-                    zipPicker.open();
-                } else if (what == "sdcard-remove") megler.dataZip(pkg, "", "remove", "");
+                else if (what == "uninstall-app") {
+                    askData.title = megler.tf("app.uninstallApp.data.title", { "app": a.label });
+                    askData.body = megler.tf("app.uninstallApp.data.message", { "app": a.label });
+                    askData.show();
+                } else if (what == "data-zip") zipPicker.open();
+            }
+        },
+        SystemDialog {
+            id: askData
+            confirmButton.label: megler.t("app.uninstallApp.removeData")
+            cancelButton.label: megler.t("app.uninstallApp.keepData")
+            onFinished: {
+                if (value == SystemUiResult.ConfirmButtonSelection) {
+                    megler.remove(pkg);
+                    megler.clearDataNow(pkg);
+                } else if (value == SystemUiResult.CancelButtonSelection) megler.remove(pkg);
             }
         },
         FilePicker {
             id: zipPicker
-            property string zipMode
             type: FileType.Other
             title: megler.t("app.pickZip")
             mode: FilePickerMode.Picker
             filter: [ "*.zip", "*.ZIP" ]
             directories: [ "/accounts/1000/shared/downloads" ]
             onFileSelected: {
-                if (selectedFiles.length == 0) return;
-                if (zipPicker.zipMode == "sdcard") {
-                    folder.zip = selectedFiles[0];
-                    folder.inputField.defaultText = pkg.indexOf("com.gameloft.android.ANMP.Gloft") == 0 && pkg.length > 31 ? "gameloft/games/" + pkg.substring(31) + "/main" : "";
-                    folder.body = megler.tf("app.sdcardZip.message", { "app": a.label });
-                    folder.show();
-                } else megler.dataZip(pkg, selectedFiles[0], "data", "");
-            }
-        },
-        SystemPrompt {
-            id: folder
-            property string zip
-            title: megler.t("app.sdcardZip.title")
-            confirmButton.label: megler.t("app.sdcardZip")
-            cancelButton.label: megler.t("common.cancel")
-            onFinished: {
-                if (value != SystemUiResult.ConfirmButtonSelection) return;
-                var f = inputFieldTextEntry().replace(/^[\/ ]+|[\/ ]+$/g, "");
-                megler.dataZip(pkg, folder.zip, "sdcard", f);
+                if (selectedFiles.length > 0) megler.dataZip(pkg, selectedFiles[0], "data", "");
             }
         },
         SystemDialog {
@@ -265,9 +319,10 @@ Page {
         }
     ]
 
-    // What a ZIP step did, said as the W10M shell says it (the core's JSON after "result: ").
+    // What the ZIP step did, said as the W10M shell says it (the core's JSON after "result: "); the step's package is
+    // what comes before the first '|' of its argument.
     function zipDone(what, p, ok, message) {
-        if (p != pkg || (what != "data-zip" && what != "sdcard-zip" && what != "sdcard-remove")) return;
+        if (what != "data-zip" || p.split("|")[0] != pkg) return;
         var at = message.indexOf("result: "), r = null;
         if (at >= 0) {
             try { r = JSON.parse(message.substring(at + 8).split("\n")[0]); } catch (e) { r = null; }
@@ -275,15 +330,10 @@ Page {
         if (!ok || !r || !r.ok) {
             told.title = megler.t("app.data.failed");
             told.body = r && r.error ? r.error : (ok ? megler.t("app.data.zipUnreadable") : message);
-        } else if (what == "sdcard-remove") {
-            told.title = r.failed ? megler.t("app.sdcard.partly.title") : megler.t("app.sdcard.removed.title");
-            told.body = r.failed ? megler.tn("app.sdcard.partly", r.failed, {}) : r.files ? megler.tn("app.sdcard.removed", r.files, { "size": Math.round((r.bytes || 0) / 1048576) + " MB" })
-                : megler.tf("app.sdcard.nothing", { "app": a.label });
         } else {
             told.title = megler.t("app.data.installed");
-            told.body = what == "sdcard-zip" ? megler.tn("app.data.doneSdcard", r.files, { "size": Math.round(r.bytes / 1048576) + " MB", "folder": "/sdcard" })
-                : megler.tn("app.data.done", r.files, { "size": Math.round(r.bytes / 1048576) + " MB", "obbs": r.obbs, "app": a.label })
-                    + (r["private"] ? " " + megler.tn("app.data.private", r["private"], { "app": a.label }) : "");
+            told.body = megler.tn("app.data.done", r.files, { "size": Math.round(r.bytes / 1048576) + " MB", "obbs": r.obbs, "app": a.label })
+                + (r["private"] ? " " + megler.tn("app.data.private", r["private"], { "app": a.label }) : "");
         }
         told.show();
     }
