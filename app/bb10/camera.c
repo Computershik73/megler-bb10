@@ -202,6 +202,22 @@ static double rate_of(camera_handle_t h, double asked)
     return best > 0 ? best : most > 0 ? most : asked;
 }
 
+static camera_error_t vf_properties(cam *c, int width, int height, double rate)
+{
+    camera_error_t e = camera_set_vf_property(c->h, CAMERA_IMGPROP_CREATEWINDOW, 0, CAMERA_IMGPROP_FORMAT, CAMERA_FRAMETYPE_NV12, CAMERA_IMGPROP_WIDTH, width,
+                                              CAMERA_IMGPROP_HEIGHT, height, CAMERA_IMGPROP_FRAMERATE, rate);
+    if (e != CAMERA_EOK) {
+        /*
+         * One of them refused is all of them refused, and the camera is then as it was: with a window of its own, and pictures of a kind nobody takes. So each by itself: what the app's picture depends on first.
+         */
+        const camera_error_t form = camera_set_vf_property(c->h, CAMERA_IMGPROP_CREATEWINDOW, 0, CAMERA_IMGPROP_FORMAT, CAMERA_FRAMETYPE_NV12);
+        const camera_error_t size = camera_set_vf_property(c->h, CAMERA_IMGPROP_WIDTH, width, CAMERA_IMGPROP_HEIGHT, height);
+        const camera_error_t speed = camera_set_vf_property(c->h, CAMERA_IMGPROP_FRAMERATE, rate);
+        player_log("camera: the viewfinder's %dx%d at %.1f a second (%d asked) refused (error %d); by themselves: kind %d, size %d, rate %d", width, height, rate, c->fps, (int)e, (int)form, (int)size, (int)speed);
+    }
+    return e;
+}
+
 static bool MEGLER_CB c_start(void *user, void *camera, int width, int height, int fps, megler_camera_frame_fn frame, void *core)
 {
     cam *c = (cam *)camera;
@@ -213,19 +229,24 @@ static bool MEGLER_CB c_start(void *user, void *camera, int width, int height, i
     c->width = width;
     c->height = height;
     c->fps = fps;
-    e = camera_set_vf_property(c->h, CAMERA_IMGPROP_CREATEWINDOW, 0, CAMERA_IMGPROP_FORMAT, CAMERA_FRAMETYPE_NV12, CAMERA_IMGPROP_WIDTH, width,
-                               CAMERA_IMGPROP_HEIGHT, height, CAMERA_IMGPROP_FRAMERATE, rate);
-    if (e != CAMERA_EOK) {
-        /*
-         * One of them refused is all of them refused, and the camera is then as it was: with a window of its own, and pictures of a kind nobody takes. So each by itself: what the app's picture depends on first.
-         */
-        const camera_error_t form = camera_set_vf_property(c->h, CAMERA_IMGPROP_CREATEWINDOW, 0, CAMERA_IMGPROP_FORMAT, CAMERA_FRAMETYPE_NV12);
-        const camera_error_t size = camera_set_vf_property(c->h, CAMERA_IMGPROP_WIDTH, width, CAMERA_IMGPROP_HEIGHT, height);
-        const camera_error_t speed = camera_set_vf_property(c->h, CAMERA_IMGPROP_FRAMERATE, rate);
-        player_log("camera: the viewfinder's %dx%d at %.1f a second (%d asked) refused (error %d); by themselves: kind %d, size %d, rate %d", width, height, rate, fps, (int)e, (int)form, (int)size, (int)speed);
-    }
+    vf_properties(c, width, height, rate);
     c->running = true;
-    if ((e = camera_start_viewfinder(c->h, vf_buffer, vf_status, c)) != CAMERA_EOK) {
+    if ((e = camera_start_viewfinder(c->h, vf_buffer, vf_status, c)) != CAMERA_EOK && c->snapshot) {
+        /*
+         * The video snapshot viewfinder lists sizes it will not stream at (a front camera at 640x480 and 320x240 refused with
+         * CAMERA_EINVAL, while the video viewfinder took them): fall back to the video viewfinder, whose photos are taken in the
+         * photo viewfinder's place (c_photo) for the rest of this camera's use.
+         */
+        c->running = false;
+        player_log("camera: the snapshot viewfinder refused %dx%d (error %d); the video viewfinder instead", width, height, (int)e);
+        c->snapshot = false;
+        if ((e = camera_set_vf_mode(c->h, CAMERA_VFMODE_VIDEO)) == CAMERA_EOK) {
+            vf_properties(c, width, height, rate);
+            c->running = true;
+            e = camera_start_viewfinder(c->h, vf_buffer, vf_status, c);
+        }
+    }
+    if (e != CAMERA_EOK) {
         c->running = false;
         player_log("camera: the viewfinder would not start (error %d)", (int)e);
         return false;
