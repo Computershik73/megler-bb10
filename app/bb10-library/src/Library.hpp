@@ -30,6 +30,7 @@ class Library : public QObject {
     Q_PROPERTY(int appsRevision READ appsRevision NOTIFY appsChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY statusChanged)
+    Q_PROPERTY(QString busyApp READ busyApp NOTIFY statusChanged)
     Q_PROPERTY(bool otaRuns READ otaRuns NOTIFY statusChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString otaState READ otaState NOTIFY otaChanged)
@@ -43,6 +44,8 @@ public:
     /* What the library is doing; and while it does nothing else, whose code is being compiled (Compile.cpp). */
     QString status() const { return !m_status.isEmpty() ? m_status : otaRuns() ? m_otaState : compileStatus(); }
     bool busy() const { return m_proc != 0 || otaRuns(); }
+    /* The app the status is about: the one whose step runs, or whose code compiles; empty when it is about none, several, or Megler itself. */
+    QString busyApp() const;
     /* A newer Megler is being downloaded. */
     bool otaRuns() const { return m_otaProc != 0 && m_otaTimer != 0 && m_otaTimer->isActive(); }
     QString version() const;

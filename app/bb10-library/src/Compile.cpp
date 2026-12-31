@@ -442,3 +442,16 @@ QString Library::compileStatus() const
     if (!m_toCompile.isEmpty()) s += " " + tn("library.compiling.waiting", m_toCompile.size(), QVariantMap());
     return s;
 }
+
+QString Library::busyApp() const
+{
+    if (!m_status.isEmpty()) return app(m_current.arg).isEmpty() ? QString() : m_current.arg;
+    if (otaRuns()) return QString();
+    QString pkg;
+    for (int i = 0; i < COMPILES; i++) {
+        if (!m_compiles[i].process) continue;
+        if (!pkg.isEmpty()) return QString();
+        pkg = m_compiles[i].package;
+    }
+    return pkg;
+}
