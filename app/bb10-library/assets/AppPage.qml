@@ -150,6 +150,7 @@ Page {
                 }
                 Button {
                     text: megler.t("app.clearData")
+                    focusAutoShow: FocusAutoShow.None
                     enabled: a.home == true
                     horizontalAlignment: HorizontalAlignment.Fill
                     layoutProperties: StackLayoutProperties {
@@ -169,6 +170,7 @@ Page {
                 }
                 Button {
                     text: megler.t("app.clearCache")
+                    focusAutoShow: FocusAutoShow.None
                     enabled: a.home == true
                     horizontalAlignment: HorizontalAlignment.Fill
                     layoutProperties: StackLayoutProperties {
@@ -185,6 +187,7 @@ Page {
             }
             Button {
                 text: megler.t("bb10.uninstallHome")
+                focusAutoShow: FocusAutoShow.None
                 enabled: a.home == true
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
@@ -197,6 +200,7 @@ Page {
             }
             Button {
                 text: megler.t("app.uninstallApp")
+                focusAutoShow: FocusAutoShow.None
                 enabled: a.home == true
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
@@ -219,6 +223,7 @@ Page {
             // in put-data and laid in at its next start), and its Android/obb and Android/data on the shared storage.
             Button {
                 text: megler.t("app.restore")
+                focusAutoShow: FocusAutoShow.None
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: {
                     ask.what = "data-zip";
