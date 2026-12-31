@@ -58,7 +58,7 @@ Page {
             title: megler.t("bb10.home")
             imageSource: "asset:///images/restore.png"
             ActionBar.placement: ActionBarPlacement.OnBar
-            enabled: a.runnable == true && a.home != true
+            enabled: a.runnable == true && a.home != true && a.archived == true
             onTriggered: megler.installHome(pkg)
         },
         ActionItem {

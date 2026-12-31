@@ -290,6 +290,8 @@ void Library::reload()
         QString icon = shared("library/" + pkg + ".png");
         a["icon"] = QFile::exists(icon) ? QString("file://") + icon : QString("asset:///images/android.png");
         a["home"] = home.exists();
+        /* (A BAR of the app was made before: it was on the home screen once, so it can be Restored after Archive.) */
+        a["archived"] = !home.exists() && QFile::exists(shared("library/" + pkg + ".form"));
         if (home.open(QIODevice::ReadOnly)) a["homeVersion"] = QString::fromUtf8(home.readAll()).trimmed();
         QString st;
         if (r.isEmpty()) st = t("library.reading");
