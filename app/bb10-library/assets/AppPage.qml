@@ -31,6 +31,16 @@ Page {
         box.add(r);
     }
 
+    // Two of the Space used figures side by side: each its label on the left, its number on the right.
+    function addSizeRow(box, leftName, leftValue, rightName, rightValue) {
+        var r = sizeRow.createObject();
+        r.leftName = leftName;
+        r.leftValue = leftValue || "";
+        r.rightName = rightName;
+        r.rightValue = rightValue || "";
+        box.add(r);
+    }
+
     onPkgChanged: update()
 
     titleBar: TitleBar {
@@ -136,10 +146,8 @@ Page {
                     removeAll();
                     var s = megler.storageSizes(pkg);
                     if (s.total == undefined) return;
-                    addRow(sizesBox, megler.t("bb10.app.appSize"), s.app);
-                    addRow(sizesBox, megler.t("bb10.app.data"), s.data);
-                    addRow(sizesBox, megler.t("bb10.app.cache"), s.cache);
-                    addRow(sizesBox, megler.t("bb10.app.total"), s.total);
+                    addSizeRow(sizesBox, megler.t("bb10.app.appSize"), s.app, megler.t("bb10.app.data"), s.data);
+                    addSizeRow(sizesBox, megler.t("bb10.app.total"), s.total, megler.t("bb10.app.cache"), s.cache);
                 }
             }
             Container {
@@ -317,6 +325,66 @@ Page {
                     multiline: true
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
+                    }
+                }
+            }
+        },
+        ComponentDefinition {
+            id: sizeRow
+            Container {
+                property string leftName
+                property string leftValue
+                property string rightName
+                property string rightValue
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
+                topPadding: 4
+                bottomPadding: 4
+                Container {
+                    layout: StackLayout {
+                        orientation: LayoutOrientation.LeftToRight
+                    }
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    Label {
+                        text: leftName
+                        multiline: true
+                        textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                    }
+                    Label {
+                        text: leftValue
+                        horizontalAlignment: HorizontalAlignment.Right
+                        multiline: true
+                        layoutProperties: StackLayoutProperties {
+                            spaceQuota: 1
+                        }
+                    }
+                }
+                Container {
+                    preferredWidth: 40
+                    preferredHeight: 1
+                }
+                Container {
+                    layout: StackLayout {
+                        orientation: LayoutOrientation.LeftToRight
+                    }
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    Label {
+                        text: rightName
+                        multiline: true
+                        textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                    }
+                    Label {
+                        text: rightValue
+                        horizontalAlignment: HorizontalAlignment.Right
+                        multiline: true
+                        layoutProperties: StackLayoutProperties {
+                            spaceQuota: 1
+                        }
                     }
                 }
             }
