@@ -2147,6 +2147,10 @@ public final class AppRunner {
      * Native or Flutter app's Back goes on to JavaScript or Dart, which may send it to the back a little later.
      */
     private static boolean sBackLeaves;
+    private static int sBackKeys;
+    /** Whether a Back key is going through the app now, or just did: a last activity that finishes then goes to the back instead. */
+    public static boolean backJustHandled() { return sBackKeys > 0 || (sBackAt != 0 && SystemClock.uptimeMillis() - sBackAt < 500); }
+    static void backKey(boolean on) { if (on) { sBackKeys++; sBackAt = SystemClock.uptimeMillis(); } else sBackKeys--; }
     private static void back(int seq) {
         sBackAt = SystemClock.uptimeMillis();
         int frames = ViewRoot.frameRequests();
