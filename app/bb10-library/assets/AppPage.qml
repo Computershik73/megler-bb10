@@ -15,10 +15,12 @@ Page {
         if (!a.package) {
             title.title = megler.t("app.gone.title");
             sizesBox.removeAll();
+            restoreBox.removeAll();
             return;
         }
         title.title = a.label;
         sizesBox.fill();
+        restoreBox.fill();
         aboutBox.fill();
     }
 
@@ -213,7 +215,19 @@ Page {
             }
             Label {
                 multiline: true
-                text: megler.tf("app.restore.description", { "app": a.label, "package": pkg })
+                text: megler.tf("app.restore.description", { "app": a.label })
+            }
+            Container {
+                id: restoreBox
+                function fill() {
+                    removeAll();
+                    addRow(restoreBox, megler.t("app.restore.internal"), "/data/data/" + pkg + "/");
+                    addRow(restoreBox, megler.t("app.restore.external"), "Android/obb/" + pkg + "/, Android/data/" + pkg + "/");
+                }
+            }
+            Label {
+                multiline: true
+                text: megler.t("app.restore.note")
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
             // The app's own data from a ZIP (the W10M shell's installDataZip): its private files under data/data (kept
