@@ -362,6 +362,7 @@
  "app.manage.section": "Belegter Speicher",
  "app.restore.description": "Daten von {app} aus einer .zip-Datei wiederherstellen.",
  "app.restore.internal": "Interne Daten",
+ "app.restore.obb": "OBB-Dateien",
  "app.restore.external": "Externe Daten",
  "app.restore.note": "Wird beim nächsten Start der App übernommen. Erfordert Root auf Android.",
  "app.restore": "App-Daten wiederherstellen",

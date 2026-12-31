@@ -346,6 +346,7 @@
  "app.manage.section": "已用空间",
  "app.restore.description": "从 .zip 文件恢复 {app} 的数据。",
  "app.restore.internal": "内部数据",
+ "app.restore.obb": "OBB 文件",
  "app.restore.external": "外部数据",
  "app.restore.note": "将在应用下次启动时应用。在 Android 上需要 root 权限。",
  "app.restore": "恢复应用数据",

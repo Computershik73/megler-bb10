@@ -362,6 +362,7 @@
  "app.manage.section": "Space used",
  "app.restore.description": "Restore {app}'s data from a .zip file.",
  "app.restore.internal": "Internal data",
+ "app.restore.obb": "OBB files",
  "app.restore.external": "External data",
  "app.restore.note": "Applied on the app's next launch. Requires root on Android.",
  "app.restore": "Restore App Data",

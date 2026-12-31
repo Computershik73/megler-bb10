@@ -346,6 +346,7 @@
  "app.manage.section": "Dung lượng đã dùng",
  "app.restore.description": "Khôi phục dữ liệu của {app} từ tệp .zip.",
  "app.restore.internal": "Dữ liệu nội bộ",
+ "app.restore.obb": "Tệp OBB",
  "app.restore.external": "Dữ liệu bên ngoài",
  "app.restore.note": "Được áp dụng vào lần khởi động tiếp theo của ứng dụng. Trên Android cần quyền root.",
  "app.restore": "Khôi phục dữ liệu ứng dụng",

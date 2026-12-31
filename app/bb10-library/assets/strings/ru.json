@@ -378,6 +378,7 @@
  "app.manage.section": "Занятое место",
  "app.restore.description": "Восстановить данные {app} из .zip-файла.",
  "app.restore.internal": "Внутренние данные",
+ "app.restore.obb": "Файлы OBB",
  "app.restore.external": "Внешние данные",
  "app.restore.note": "Применяются при следующем запуске приложения. На Android нужен root.",
  "app.restore": "Восстановить данные приложения",

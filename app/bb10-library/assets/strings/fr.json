@@ -362,6 +362,7 @@
  "app.manage.section": "Espace utilisé",
  "app.restore.description": "Restaurer les données de {app} depuis un fichier .zip.",
  "app.restore.internal": "Données internes",
+ "app.restore.obb": "Fichiers OBB",
  "app.restore.external": "Données externes",
  "app.restore.note": "Appliquées au prochain démarrage de l'application. Nécessite root sur Android.",
  "app.restore": "Restaurer les données de l'application",

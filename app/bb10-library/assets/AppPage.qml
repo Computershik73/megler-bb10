@@ -222,7 +222,8 @@ Page {
                 function fill() {
                     removeAll();
                     addRow(restoreBox, megler.t("app.restore.internal"), "/data/data/" + pkg + "/");
-                    addRow(restoreBox, megler.t("app.restore.external"), "Android/obb/" + pkg + "/, Android/data/" + pkg + "/");
+                    addRow(restoreBox, megler.t("app.restore.obb"), "Android/obb/" + pkg + "/");
+                    addRow(restoreBox, megler.t("app.restore.external"), "Android/data/" + pkg + "/");
                 }
             }
             Label {
