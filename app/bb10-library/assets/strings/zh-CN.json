@@ -305,7 +305,7 @@
   "app.unreadable": "无法读取此 APK",
   "app.uninstallApp": "卸载",
   "app.uninstallApp.title": "卸载 {app}？",
-  "app.uninstallApp.message": "该应用将从手机和 Megler 的库中移除。Megler 保存的 APK 副本会被删除；如需再次安装或更新，需要重新添加。",
+  "app.uninstallApp.message": "正在从主屏幕和 Megler 的库中移除 {app}。APK 文件也将被删除。",
   "app.uninstallApp.data.title": "同时移除 {app} 的数据？",
   "app.uninstallApp.data.message": "该应用在 Android 存储中的数据——存档、设置和文件——可以保留或移除。保留：再次添加应用时会恢复原样；移除：应用从头开始。",
   "app.uninstallApp.removeData": "移除数据",

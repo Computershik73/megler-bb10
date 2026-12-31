@@ -395,7 +395,6 @@ NavigationPane {
         megler.otaOffer.connect(function (version, size, notes) {
             nav.updating = false;
             var news = Notes.plain(notes, megler.languageName(), 1500);
->>>>>>> 45f30bc7a (Library: About and Update in the swipe-down menu)
             otaOffer.version = version;
             otaOffer.body = megler.tf("bb10.ota.offer", { "version": version, "current": megler.version, "size": size })
                 + (news ? "\n\n" + megler.t("ota.offer.news") + "\n" + news : "");

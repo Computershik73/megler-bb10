@@ -321,7 +321,7 @@
   "app.unreadable": "This APK Couldn't Be Read",
   "app.uninstallApp": "Uninstall",
   "app.uninstallApp.title": "Uninstall {app}?",
-  "app.uninstallApp.message": "The app goes from the phone and from Megler's library. Megler's copy of the APK is deleted; to install or update it again you would add it again.",
+  "app.uninstallApp.message": "Removing {app} from both Home Screen and Megler's library. The APK is also being deleted.",
   "app.uninstallApp.data.title": "Remove {app}'s data too?",
   "app.uninstallApp.data.message": "Its data in Android's storage — saves, settings and files — can be kept or removed. Kept, adding the app again finds it as it was; removed, the app starts fresh.",
   "app.uninstallApp.removeData": "Remove Data",
