@@ -397,6 +397,7 @@ void Library::onFront()
         m_compileWait->stop();
         compileNext();
     }
+    pushLook();
 }
 
 void Library::onBehind() { m_front = false; }

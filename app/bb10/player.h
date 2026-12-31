@@ -55,6 +55,7 @@ void *mg_java_webview_fence(int id);
 bool player_window_gl(int width, int height);
 /* The GPU's window covers the app's own from its first frame on: what the player keeps for that one goes (window.c). */
 void player_window_covered(void);
+void player_window_again(void);
 /* A window's buffers of `size`, shown over all of it, and its own size as the app is held (window.c). */
 bool player_window_shape(screen_window_t win, const int size[2]);
 
@@ -84,7 +85,7 @@ megler_audio_host player_audio_host(void);
 void player_audio_path(const char *path);                                   /* the device the phone's sound goes to, by its path (devices.c) */
 void player_volume_apply(void);
 
-/* devices.c: sensors, location and microphone; the main loop applies what is wanted and hands over the events. */
+/* devices.c: sensors and location, mic.c: the microphone; the main loop applies what is wanted and hands over the events. */
 #include <bps/bps.h>
 bool player_turn_event(bps_event_t *ev);
 megler_sensor_host player_sensor_host(void);
@@ -117,6 +118,14 @@ typedef struct player_bitmap_shader {
     int w, h, tile;
 } player_bitmap_shader;
 bool player_shader_bitmap(const void *shader, player_bitmap_shader *out);
+/* A program of the app's own (megler_gfx_host.shader_program), for gpu.c: which of gpu.c's it is, the drawing's coordinates to its own, and its uniforms' values, one after another. */
+typedef struct player_program {
+    int number;
+    double inv[6];
+    const float *values;
+} player_program;
+void *player_shader_program_new(const megler_gfx_program *p, int number);
+bool player_shader_program(const void *shader, player_program *out);
 bool player_shader_image(const void *shader, megler_gfx_image *out);
 /* drawbench.c: --tool drawbench, the stand-in's costliest calls in TikTok's feed timed. */
 int player_drawbench(void);
@@ -155,6 +164,19 @@ megler_wifi_host player_wifi_host(void);
 megler_bluetooth_host player_bluetooth_host(void);
 void player_devices_apply(void);
 bool player_devices_event(bps_event_t *ev);
+/* pushed.c: the messages Google sent this app, where megler-push takes them in. */
+void player_push_begin(const char *package, const char *storage);
+void player_push_look(void);
+bool player_push_asked(void);
+void player_push_alone(void);
+bool player_push_give_way(pid_t other, pid_t (*holder)(void));
+bool player_hub_show(const char *key, const char *title, const char *text, int how);
+void player_hub_read(const char *key);
+bool player_hub_pressed(char *key, size_t cap);
+void player_notice_pressed(const char *key);     /* notices.c */
+/* location.c: the phone's location (LocationManager), of which devices.c's two are asked. */
+void player_location_apply(void);
+bool player_location_event(bps_event_t *ev);
 bool player_volume_event(bps_event_t *ev);
 /* The phone's battery, network and SIM, told the core before the app starts (begin, told) and as they change (phone.c). */
 void player_phone_begin(void);

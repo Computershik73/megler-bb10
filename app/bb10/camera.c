@@ -202,10 +202,30 @@ static double rate_of(camera_handle_t h, double asked)
     return best > 0 ? best : most > 0 ? most : asked;
 }
 
+/* What the camera says it can do, into the log, where it would not do what was asked. */
+static void said_of(cam *c)
+{
+    double rates[32];
+    camera_res_t res[MEGLER_CAMERA_MAX_SIZES];
+    uint32_t n = 0, i;
+    bool range = false;
+    char line[500];
+    size_t at = 0;
+    line[0] = 0;
+    if (camera_get_supported_vf_framerates(c->h, CAMERA_FRAMETYPE_NV12, 32, &n, rates, &range) != CAMERA_EOK) n = 0;
+    for (i = 0; i < n && i < 32 && at < sizeof(line) - 20; i++) at += (size_t)snprintf(line + at, sizeof(line) - at, "%s%.1f", i ? ", " : "", rates[i]);
+    player_log("camera: its rates%s: %s", range ? " (the most and the least)" : "", line);
+    at = 0;
+    n = 0;
+    if (camera_get_supported_vf_resolutions(c->h, MEGLER_CAMERA_MAX_SIZES, &n, res) != CAMERA_EOK) n = 0;
+    for (i = 0; i < n && i < MEGLER_CAMERA_MAX_SIZES && at < sizeof(line) - 20; i++) at += (size_t)snprintf(line + at, sizeof(line) - at, "%s%ux%u", i ? ", " : "", (unsigned)res[i].width, (unsigned)res[i].height);
+    player_log("camera: its sizes in this mode: %s", line);
+}
+
 static bool MEGLER_CB c_start(void *user, void *camera, int width, int height, int fps, megler_camera_frame_fn frame, void *core)
 {
     cam *c = (cam *)camera;
-    const double rate = rate_of(c->h, fps > 0 ? fps : 30);
+    double rate = rate_of(c->h, fps > 0 ? fps : 30);
     camera_error_t e;
     (void)user;
     c->frame = frame;
@@ -226,9 +246,25 @@ static bool MEGLER_CB c_start(void *user, void *camera, int width, int height, i
     }
     c->running = true;
     if ((e = camera_start_viewfinder(c->h, vf_buffer, vf_status, c)) != CAMERA_EOK) {
-        c->running = false;
-        player_log("camera: the viewfinder would not start (error %d)", (int)e);
-        return false;
+        int k;
+        player_log("camera: the viewfinder would not start at %dx%d, %.1f a second (error %d)", width, height, rate, (int)e);
+        said_of(c);
+        /* (What it took as settings it may refuse as it starts: then its other rate, and without photos beside.) */
+        for (k = 0; k < 4 && e != CAMERA_EOK; k++) {
+            const double other = k & 1 ? 15 : 30;
+            if (k == 2) {
+                if (!c->snapshot || camera_set_vf_mode(c->h, CAMERA_VFMODE_VIDEO) != CAMERA_EOK) break;
+                c->snapshot = false;
+            }
+            camera_set_vf_property(c->h, CAMERA_IMGPROP_CREATEWINDOW, 0, CAMERA_IMGPROP_FORMAT, CAMERA_FRAMETYPE_NV12, CAMERA_IMGPROP_WIDTH, width, CAMERA_IMGPROP_HEIGHT, height, CAMERA_IMGPROP_FRAMERATE,
+                                   rate = rate_of(c->h, other));
+            e = camera_start_viewfinder(c->h, vf_buffer, vf_status, c);
+            player_log("camera: at %.1f a second%s: %d", rate, k >= 2 ? ", with no photos beside" : "", (int)e);
+        }
+        if (e != CAMERA_EOK) {
+            c->running = false;
+            return false;
+        }
     }
     player_log("camera: streaming %dx%d", width, height);
     return true;

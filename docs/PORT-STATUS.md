@@ -2242,3 +2242,117 @@ to the five app dirs on 976e (TextNow's is gone from the phone) and the 14 on c1
   (the typed character itself, up to ten times) and `keys: a key came with Alt, and goes as Android's key %d ...` (the key code,
   which names the character). They now say only `keys: Alt typed its other character (the key's modifiers 0x%x)` and `keys: a key
   came with Alt, and goes as Android's key of its other character`; `shift_said`'s lines never had a letter in them.
+
+## 0.1.0.88: Chrome whole and fast, an app's first frame seen as it is drawn, TikTok Lite's first video (2026-12-30, on a Leap)
+
+- **Chrome's pages in pieces on a Passport.** `--enable-low-end-device-mode`, which Megler gives Chromium on such phones, keeps
+  a page's tiles in 8 MB; 1440x1440 at four bytes a pixel is 8.3. What did not fit was never drawn. The core gives
+  `--force-gpu-mem-available-mb` by the screen now, four screens of it, 8 to 64 MB (`page_pictures_mb`). Seen on the Leap with
+  Chrome told of 2 and 4 MB: the same missing tiles as in a user's film. Not run on a Passport.
+- **OpenGL ES views have windows of the system's own** (`gl_window`, `app/bb10/gpu.c`; `own_window`, `core/src/drivers/mg_java_gl.c`).
+  Each frame was read back with glReadPixels before. Chrome 138, the same swipes: 1.2 to 1.6 frames a second before, 12 to 22
+  after; a swap 600 to 750 ms before, 3 ms after. The flag `no-gl-window` is the old way. The driver has
+  EGL_NV_post_sub_buffer for a window and not for a pbuffer; the extension is not told to apps.
+- **An app's first frame** was drawn and then waited for the graphics processor's window, which a thread below the main one's
+  priority makes. That thread has the waiter's priority meanwhile. In the log "startup: the first frame" is when it was drawn, "the
+  app's first frame is on the screen" when it could be seen. Play Store: 3.6, 6.7 and twice more than 10 s before; 4.2, 3.3, 3.5
+  and later 3.7 after, 9.8 at its first start after an hour.
+- **TikTok Lite's first video at 3 to 9 frames a second** was a setting of its server's: `force_first_video_soft_decode`. The app
+  keeps its settings as JSON in `files/keva/repo/KEY_REPO_COMMON_DIFF_MODE/KEY_CURRENT_LIBRA_CONFIG.sgv`. How a log shows it:
+  `libttffmpeg.so` has 20 to 40 % of "code the threads were stopped in", and there is neither "ByteVC1_dec" (its own decoder of
+  H.265, 25 to 30 frames a second) nor "the phone's H.264 decoder up". The app's profile gives the setting's name as another
+  (`core/src/drivers/mg_java_compat.c`). Its code is in the split `df_edit_filter`, not in the base APK.
+  Open: its films of H.265 have files of H.264 beside them, which the phone's decoder plays for next to nothing; where the app chooses
+  between the two is not found.
+- **A compile at its end** (97 % and more) went on beside an app in front for as long as it took; four seconds at most now.
+- *Measuring.* From 42 degrees of its battery the Leap's processor goes at half its speed and less. A shell loop of 60000 takes 5.6 s
+  at full speed. `slay -f megler-player` ends the library's compiles too: after four cut short an app is not compiled again
+  (`....classes.dex.megler-cuts` beside its code counts them).
+
+## 0.1.0.91: messages of closed apps, chats in the Hub, the location (2026-12-30, night)
+
+**Messages and chats** have their own page, [PUSH-BB10.md](PUSH-BB10.md). On the Leap with a test messenger (`core/tests/app/push`): from the start of the closed app to its entry in the Hub 1.6 to
+1.8 s, no page of it made; the entry has the app's name and icon, sounds and lights the phone up; pressed, it opens the app on that chat, started or not; the process that was started for the message ends 49 s
+later. A real message of Google's, for Reddit, came a second after the first sign-in. What the phone's own log says is the way to learn how the Hub works: `slog2info -b navigator` names why an
+invocation finds nobody ("expected 72, actual 1": a windowless program may ask for others of its kind alone), and `notification_service` why a notice is silent.
+
+- **Reading that log**: `slog2info | tail -900`, and only then grep. An entry pressed in the Hub is `bb.action.VIEW` of the entry's MIME type at an address `pim:…`; the account's target name is not used.
+- **Pictures for the Hub** are read by the phone's own program, which may not look into the shared folder. `/apps/<package>/public/native/icon.png` is every program's.
+- A service of the phone's is asked by `on -u 100:<the app's group>,1000,1001,1005,750` as the app itself would ask.
+
+**The location** (`app/bb10/location.c`, `wifi.c`; not tried on a phone, by its owner's wish):
+
+- BPS takes a request's period only with the request; errors (`GEOLOCATION_ERROR`) end one, and were not heard. The last known place is asked first. Until the first fix a place is asked each second.
+- `location_manager_get_status` says whether the location is on in the phone's settings.
+- A Wi-Fi scan can be asked for by an app with `access_wifi_public`: `msg::wifi_set_app_scan`, `dat:json:{"type":"active","channels":[1,6,11]}` (four channels at most) into
+  `/pps/services/wifi/restricted/control`, then `msg::wifi_get_scan_results`. From the table of commands in `wpa_pps`: each has a mask of the doors it is taken at, 1 `control`, 2 `limited`, 4 `restricted`.
+- In a phone's log to look for: `location: a fix after … s`, `location: no fix in … s: … satellites heard`, `wifi: scan … found … networks`, `wifi: the service takes no scan`.
+
+**TikTok Lite over Wi-Fi** has its H.265 addresses hidden, so that the phone's decoder is used: a quarter of a Leap's two processors instead of 1.2 of 2, videos 1.6 times as large (the median of 17).
+
+**The Settings of Android** are in the library's list where they are not installed; `library/android-settings.offered` was written on phones where they had not been put on the home screen.
+
+## 0.1.0.92: a thread with no context, the microphone, a WebView's frames (2026-12-31)
+
+**OpenGL ES with no context current** (`app/bb10/egl.c`, no_context_begin; `probe/nocontext.c`). libGLESv2 takes a context from libEGL's `_egl_tls`, and where the thread has none, `_egl_default_context`,
+whose tables of functions (from byte 24 on) are one of 188 entries, each `eglFaultHandler`. That asks `dladdr` who called and goes on to the display's function of that name, which is a null pointer as long as
+no context was ever made; the look itself reads through one too (`libEGL.so.1+0x6998`, address 0x64) where the display's tables are not there. The entries are a function that gives 0 now. The library is the same on a Leap and
+on a Passport with 10.3.3; a table of another make is left alone and the log says so. Telegram calls OpenGL ES so in its first seconds.
+
+**The microphone** (`app/bb10/mic.c`, `tools/test-mic.c`; `probe/miclook.c`, `probe/miccall.c` on the Leap, which look at the loudness alone):
+
+- Fragments of 21.3 ms at every rate. A read comes back when all that was asked for is there, so a read is one of them.
+- One stream at a time: another is refused, why 10, as long as the first is open.
+- As the app's sound becomes a call's (`audio_manager_set_handle_type`) one read is refused, and the stream goes on once it is made ready again. The phone's own way of a call then takes the noise of the
+  room away: a quiet room's average falls from 40-190 to 4-10 within a second.
+- The camera's viewfinder takes nothing from the microphone. `camera_start_viewfinder` gives 4100, CAMERA_EPOWERDOWN, to a program that is not in front of an unlocked phone's user.
+- Each recording's end says in the log how long and how loud it was, how much the app took and how much was lost: `audio: a recording ended after ...`.
+
+A user's words of WhatsApp on a Passport: in video calls one's own camera is not shown and one's voice not heard, the voice sounds like a robot's in the others' ears, voice notes are silent. The log that came with them
+has no call in it. The lumps and the losses above fit the robot's voice; the camera and the silent notes are open. Wanted: a log saved right after such a call, with WhatsApp still open.
+
+**Opus** (`core/src/opus`, `core/third_party/opus`: libopus 1.5.2's decoder; `mg_java_media.c`, KIND_OPUS). MediaCodec had none, and Telegram's player, ExoPlayer's, takes the system's for a voice message: it was
+silent. The wrapper is the one of megler-w10m, whose port had made its own within the same day; the two are one now. As Android's own decoder: 48 kHz whatever the head says, up to 8 channels, the head's gain, the first samples left
+out, 80 ms after a seek decoded and not given; a broken packet is concealed. MediaPlayer plays Opus in Ogg, WebM and MP4 by it. The steps codec-opus, opus-decoded, opus-found and opus-played, and the group opus.
+
+**The keyboard and FLAG_ALT_FOCUSABLE_IM** (`megler.ViewRoot`, typedTo). Who is typed to is looked at as each traversal is done, not as the focus comes alone. The step typed-without-flag.
+
+**Kodi 21.3**, six things one behind the other. The first three: `HOME` was set for apps, which Android does not do; QNX sends SIGFPE for an instruction of NEON's that the processor has not, where Linux sends SIGILL
+(`mg_host_posix.c`, on_signal), which is how OpenSSL finds out what there is; and a SurfaceView was drawn for the first OpenGL surface made on it alone, while its place is said as it is drawn and forgotten
+with its last surface, so that the second surface's window was never put on the screen (`SurfaceView.meglerSetGL`; the step surface-anew). What an app has drawn into a window can be looked at from
+outside: `/dev/screen/<pid>/win-<n>/win-<n>-<k>.bmp`, and the file `win-<n>` beside it says where the window is and whether it is seen.
+
+- *A touch before the app's first frame* was kept and given to it, and ended it (`mg_java.c`, java_touch).
+- *Threads that wait on a pipe as the process is copied* were never woken again: a fork moves the pipes into memory the copies share (`mg_libc_io.c`, mg_fd_fork_pipes). That is the shared core's, for every
+  app that makes a copy of itself, a `Runtime.exec` too. The guest's t_fork_waits.
+- *A listener of the display* heard of the turn that its own activity's manifest had asked for, which on Android is over by then (`DisplayManager.meglerTurnFor`). Of seven starts four ended so.
+
+Open: an app that is sent behind another while it starts is turned all the same; Android turns the screen for nobody it does not show.
+
+**The navigator's queue of starts** (found with Kodi's hung main thread): it waits six seconds for a post by the app it brings back from its card, and without one it writes "failed to re-post. Restore cancelled" and
+starts nothing more, no app of anybody's and none by a timer, until another card is opened. The player's own loop posts its window at `NAVIGATOR_WINDOW_ACTIVE` and at the cover's exit now (`player_window_again`).
+What a thread of an app waits for can be looked at with `probe/stackof <pid> <tid> 1 0 64 apps/org`: the words of its stack that point into the app's libraries.
+
+**A WebView's frames** (pull request 11, vietsman's; `gpu.c`, page_alone): a frame of the views' in which a page's place alone was let through is not shown where the window has it already. What the
+window has is kept for each page (`gpage.clear`), since what the new frame draws does not say what the last one left on the screen.
+
+**Telegram's round video messages** ended it at once: its view of the camera overrides `invalidate()` and looks there at what its constructor makes later, and `TextureView.setOpaque()`, called in that
+constructor, called it (`TextureView.java`; the data app's textureview-looks). Then there was no picture: the Leap's front camera takes every property of `CAMERA_VFMODE_VIDEO_SNAPSHOT` and refuses to start
+with EINVAL, and starts with `CAMERA_VFMODE_VIDEO` (`camera.c`, c_start). And each frame was read back: glReadPixels of 720 x 720 is 100 to 150 ms on the Adreno 225. An OpenGL ES frame for a TextureView
+or an encoder is drawn on a Screen pixmap now and read from its memory after glFinish, 3.3 ms and 5.7 for the copy (`gl_memory`, `probe/pixmapsurf.c`; the flag no-gl-memory). EGL10's swap for a
+TextureView (`MeglerEGL.swapTexture`, the way Telegram's camera view goes) read its frame back in Java by itself, and takes it from there since `EGLNative.memoryFrame`; the encoder's went by `read_back`.
+The flag is looked for in the app's own flags folder, not in the shared one. An EGLImage of such a pixmap was refused by the driver, so a copy there still is. The test app megler.test.note does what Telegram's InstantCameraView does and says how each step went.
+
+**Layers** (`Canvas.saveLayer`) in the middle of a frame cost 13 to 15 ms each: a tiled graphics processor stores the picture and loads it again. `probe/layercost.c` has the eight ways that were measured; made
+before the picture, each in a texture of its own size and with no stencil, they are 0.6 ms (720 x 96) to 4 ms (720 x 800). So `gpu.c` writes OpenGL's calls down in a list for the picture and one for each open
+layer (rec_*): a layer's is done at its restore, the picture's in one pass at the present. What makes, fills, reads or deletes a texture is done at once, and has all the lists done first where one still draws
+from that texture. **A list that is done in part begins its rest with the state said again (st_again)**: a layer's list may be done before that rest is and leaves another state; without it a path was drawn
+through a layer's scissor, which one scene in 160 of `tools/test-gpu.py` found, and which looked like a fault of Mesa's for a while. On the Leap (megler.test.layers): eight layers 15 frames a second before, 50 to
+56 now; of the whole screen 11 and 19; without layers 58 to 60. The view of the camera in megler.test.note: 6 frames a second before, 12 to 15 now, 24 to 33 ms a swap for 150. The flag gfx-gpu-inline leaves the lists out.
+
+**Telegram's clock stood still while it recorded** (the owner, on the Leap): the glow round its voice panel is a RuntimeShader, 720 x 155 pixels with another time in each frame, and the core worked it out on
+the main thread, which did not answer for 10 s at a time beside the camera. `megler_gfx_host.shader_program` hands the program to the shell and `gpu.c` (agsl_make, agsl_draw) has the graphics processor run
+it: the glow of megler.test.note has 50 frames a second and the main thread's clock is 33 to 50 ms late at the most. A program with inputs (`shader.eval()`) is the core's still. Telegram records by Camera2, whose
+way is another than the first camera's: its stream is 576 x 1024 on a phone of two cores now where the app samples the picture itself. What is left: the camera's view has 11 to 13 frames a second, one
+thread's 29 ms for the picture's texture, 7 for the drawing and 53 for the frame's end, where it waits for the graphics processor, which draws the app's screen meanwhile. That the view was there and not there was not
+seen in megler.test.note (colours in the camera's place, a point of the screen looked at in each frame).
