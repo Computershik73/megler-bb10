@@ -379,7 +379,7 @@ void player_keyboard_apply(void)
             static bool said_auto;
             if (auto_alt != said_auto) {
                 said_auto = auto_alt;
-                player_capsule_state(auto_alt ? PLAYER_CAPSULE_ALT : PLAYER_CAPSULE_NONE);
+                player_capsule_state(auto_alt ? PLAYER_CAPSULE_ALT_LOCKED : PLAYER_CAPSULE_NONE);
             }
         }
         {
@@ -565,8 +565,8 @@ static void capsule_say(const keytext *k, bool shift, bool caps, bool alt)
 {
     int state = PLAYER_CAPSULE_NONE;
     if (!k->keys || row_phone()) return;
-    if (k->alt == KX_ALL) state = PLAYER_CAPSULE_ALT_LOCKED;
-    else if (alt || k->alt == KX_ONCE || g_num) state = PLAYER_CAPSULE_ALT;
+    if (k->alt == KX_ALL || g_num) state = PLAYER_CAPSULE_ALT_LOCKED;
+    else if (alt || k->alt == KX_ONCE) state = PLAYER_CAPSULE_ALT;
     else if (caps || k->next == KX_ALL) state = PLAYER_CAPSULE_SHIFT_LOCKED;
     else if (shift || k->down || k->next == KX_ONCE) state = PLAYER_CAPSULE_SHIFT;
     player_capsule_state(state);
