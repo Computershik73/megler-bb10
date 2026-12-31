@@ -1283,14 +1283,63 @@ static size_t count_tp_reads(const lib_source *src, u64 off, size_t size)
 #define MG_ISLAND_PER_TP_READ 16
 #endif
 
-/* How much island a library may need, from its file alone: PLT entries and thread-pointer reads, plus a stub per import. */
-static size_t island_estimate(const lib_source *src, const ElfW(Phdr) *ph, int phnum)
+static bool exec_seg(const lib_source *src, const ElfW(Phdr) *p)
 {
+    return p->p_type == PT_LOAD && (p->p_flags & PF_X) && p->p_offset <= src->size && p->p_filesz <= src->size - p->p_offset;
+}
+
+/* Where segment `p`'s bytes are in lib->exec_copy, or NULL: only an executable segment is in it. */
+const u8 *mg_ld_exec_copy(const mg_lib *lib, const lib_source *src, const ElfW(Phdr) *p)
+{
+    size_t at = 0;
+    int i;
+    if (!lib->exec_copy || !exec_seg(src, p)) return NULL;
+    for (i = 0; i < lib->phnum; i++) {
+        const ElfW(Phdr) *q = &lib->phdr[i];
+        if (q == p) return lib->exec_copy + at;
+        if (exec_seg(src, q)) at += q->p_filesz;
+    }
+    return NULL;
+}
+
+/* The executable segments read once, into lib->exec_copy (the file's bytes as they are). */
+static bool exec_copy_read(mg_lib *lib, const lib_source *src)
+{
+    size_t total = 0, at = 0;
+    u8 *buf;
+    int i;
+    if (lib->exec_copy) return true;
+    for (i = 0; i < lib->phnum; i++)
+        if (exec_seg(src, &lib->phdr[i])) total += lib->phdr[i].p_filesz;
+    if (!total) return false;
+    buf = (u8 *)malloc(total);
+    if (!buf) return false;
+    for (i = 0; i < lib->phnum; i++) {
+        const ElfW(Phdr) *p = &lib->phdr[i];
+        if (!exec_seg(src, p)) continue;
+        if (!src_read(src, p->p_offset, buf + at, p->p_filesz)) {
+            free(buf);
+            return false;
+        }
+        at += p->p_filesz;
+    }
+    lib->exec_copy = buf;
+    lib->exec_copy_size = total;
+    return true;
+}
+
+/* How much island a library may need, from its file alone: PLT entries and thread-pointer reads, plus a stub per import. */
+static size_t island_estimate(mg_lib *lib, const lib_source *src)
+{
+    const ElfW(Phdr) *ph = lib->phdr;
+    const int phnum = lib->phnum;
     size_t need = 8192, size = src->size;
     int i;
     for (i = 0; i < phnum; i++) {
-        if (ph[i].p_type == PT_LOAD && (ph[i].p_flags & PF_X) && ph[i].p_offset <= size && ph[i].p_filesz <= size - ph[i].p_offset)
-            need += count_tp_reads(src, ph[i].p_offset, ph[i].p_filesz) * MG_ISLAND_PER_TP_READ;
+        if (ph[i].p_type == PT_LOAD && (ph[i].p_flags & PF_X) && ph[i].p_offset <= size && ph[i].p_filesz <= size - ph[i].p_offset) {
+            const u8 *copy = mg_ld_exec_copy(lib, src, &ph[i]);
+            need += (copy ? mg_patch_count_tp_reads(copy, ph[i].p_filesz) : count_tp_reads(src, ph[i].p_offset, ph[i].p_filesz)) * MG_ISLAND_PER_TP_READ;
+        }
         if (ph[i].p_type == PT_DYNAMIC && ph[i].p_offset <= size && ph[i].p_filesz <= size - ph[i].p_offset) {
             ElfW(Dyn) *d = (ElfW(Dyn) *)mg_alloc(ph[i].p_filesz + sizeof(ElfW(Dyn)));
             size_t n = (size_t)(ph[i].p_filesz / sizeof(ElfW(Dyn))), k;
@@ -1484,6 +1533,7 @@ static u64 segment_pages_in(const mg_lib *lib, mg_addr a, mg_addr b)
     return n;
 }
 
+static MG_THREAD_LOCAL u32 g_reserve_ms;
 static MG_THREAD_LOCAL u64 t_map_steps[6];     /* (the last: how long the thread had waited for the places before, mg_mem_places_waited) */
 
 /* When this file was compiled: what a patch's record on disk is good for (mg_ld_text.c, record_build). */
@@ -1569,6 +1619,7 @@ static mg_lib *map_library(const char *name, const lib_source *src, bool *again)
     t_map_steps[5] = mg_mem_places_waited();
     read_code_sections(lib, src, eh);
     t_map_steps[1] = mg_time_monotonic_ns();
+    { u64 r0 = mg_time_monotonic_ns();
 
     /*
      * One reservation: [island] image [island]. A Thumb branch reaches 16 MB,
@@ -1577,7 +1628,10 @@ static mg_lib *map_library(const char *name, const lib_source *src, bool *again)
      * but where another copy's text, or the record an earlier start left of one, has it (mg_ld_text_islands).
      */
     isl = mg_ld_text_islands(lib, src, &held);
-    if (!isl) isl = island_estimate(src, ph, (int)phnum);
+    if (!isl) {
+        exec_copy_read(lib, src);
+        isl = island_estimate(lib, src);
+    }
     image = MG_ALIGN_UP((size_t)(vmax - vmin), 65536);
     below = image > g_below_from ? isl : 0;
     if (g_place.active && (g_place.first || g_place.recursive)) {
@@ -1695,6 +1749,8 @@ static mg_lib *map_library(const char *name, const lib_source *src, bool *again)
     }
 
     t_map_steps[2] = mg_time_monotonic_ns();
+    g_reserve_ms = (u32)((t_map_steps[2] - r0) / 1000000u);
+    }
     for (i = 0; i < lib->phnum; i++) {
         const ElfW(Phdr) *p = &lib->phdr[i];
         mg_addr lo, hi;
@@ -1730,9 +1786,13 @@ static mg_lib *map_library(const char *name, const lib_source *src, bool *again)
             mg_err("ld: %s: out of memory mapping a %u KB segment", name, (unsigned)((hi - lo) >> 10));
             goto bad;
         }
-        if (!src_read(src, p->p_offset, lib->base + p->p_vaddr, p->p_filesz)) {
-            mg_err("ld: %s: a %u KB segment cannot be read", name, (unsigned)(p->p_filesz >> 10));
-            goto bad;
+        {
+            const u8 *copy = mg_ld_exec_copy(lib, src, p);
+            if (copy) memcpy(lib->base + p->p_vaddr, copy, p->p_filesz);
+            else if (!src_read(src, p->p_offset, lib->base + p->p_vaddr, p->p_filesz)) {
+                mg_err("ld: %s: a %u KB segment cannot be read", name, (unsigned)(p->p_filesz >> 10));
+                goto bad;
+            }
         }
         committed += hi - lo;
     }
@@ -1760,6 +1820,9 @@ static mg_lib *map_library(const char *name, const lib_source *src, bool *again)
         if (lib->text) committed = committed - segment_pages_in(lib, lib->tlo, lib->thi) + mg_ld_text_span_committed(lib);
     }
     t_map_steps[4] = mg_time_monotonic_ns();
+    free(lib->exec_copy);
+    lib->exec_copy = NULL;
+    lib->exec_copy_size = 0;
     /* (A placed image is in the app's own mapping, a reservation of no access to it, which mg_mmap_usage does not count.) */
     lib->committed = committed;
     mg_lock_acquire(&g_lock);
@@ -1768,6 +1831,9 @@ static mg_lib *map_library(const char *name, const lib_source *src, bool *again)
     return lib;
 bad:
     mg_ld_text_let_go(held);
+    free(lib->exec_copy);
+    lib->exec_copy = NULL;
+    lib->exec_copy_size = 0;
     /* (A placed image's range is the app's: only what the loader reserved itself is given back, and what was taken out of the range for it is the app's again.
        One that was lost is somebody else's in part: no hand is laid on it.) */
     if (lib->placed) {
@@ -1942,10 +2008,12 @@ static void say_slow_steps(const char *name, const u64 *t, int n)
     for (i = 1; i < n && at < sizeof(line); i++)
         at += mg_put(line + at, sizeof(line) - at, "%s%s %u", i > 1 ? ", " : "", k[i - 1], (unsigned)((t[i] - t[i - 1]) / 1000000u));
     mg_info("ld: %s: %u ms to load before its constructors: %s (ms); mapping: code sections read %u, reserved %u, segments %u, its text made %u; "
-            "waited for others' places %u",
+            "waited for others' places %u; reserved: %u; text made: patch %u, record %u, make %u, write %u, map %u, protect %u, save %u (ms)",
             name, (unsigned)((t[n - 1] - t[0]) / 1000000u), line, (unsigned)((t_map_steps[1] - t_map_steps[0]) / 1000000u),
             (unsigned)((t_map_steps[2] - t_map_steps[1]) / 1000000u), (unsigned)((t_map_steps[3] - t_map_steps[2]) / 1000000u),
-            (unsigned)((t_map_steps[4] - t_map_steps[3]) / 1000000u), (unsigned)((mg_mem_places_waited() - t_map_steps[5]) / 1000000u));
+            (unsigned)((t_map_steps[4] - t_map_steps[3]) / 1000000u), (unsigned)((mg_mem_places_waited() - t_map_steps[5]) / 1000000u),
+            (unsigned)g_reserve_ms, (unsigned)mg_ld_text_steps[0], (unsigned)mg_ld_text_steps[1], (unsigned)mg_ld_text_steps[2],
+            (unsigned)mg_ld_text_steps[3], (unsigned)mg_ld_text_steps[4], (unsigned)mg_ld_text_steps[5], (unsigned)mg_ld_text_steps[6]);
 }
 
 /*

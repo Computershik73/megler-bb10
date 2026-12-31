@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<!-- A page that stands still for WV Bench: nothing animates, so the WebView should stop asking for frames. -->
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>static</title><style>
+body { margin: 0; background: #f4f1ea; color: #222; font: 16px/1.5 sans-serif }
+#p { padding: 16px } h1 { font-size: 22px } .k { display: inline-block; width: 28vw; height: 28vw; margin: 2vw; border-radius: 8px }
+</style></head><body><div id="p"><h1>standing still</h1><p>No script, no animation, no layout: a WebView that has nothing to draw should draw nothing.</p>
+<div class="k" style="background:#c0392b"></div><div class="k" style="background:#2471a3"></div><div class="k" style="background:#1e8449"></div>
+<p>Text below the boxes, to be laid out once.</p></div></body></html>

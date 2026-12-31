@@ -1613,33 +1613,39 @@ static bool textrel(const mg_lib *lib)
 static bool record_edits(mg_ld_text *t, const mg_lib *lib, const lib_source *src)
 {
     enum { PIECE = 1 << 20, CLOSE = 16 };
-    u8 *buf = (u8 *)malloc(PIECE);
+    u8 *buf = lib->exec_copy ? NULL : (u8 *)malloc(PIECE);
     size_t pool_cap = 0, pool_len = 0;
     u32 cap = 0;
     int i;
-    if (!buf) return false;
+    if (!buf && !lib->exec_copy) return false;
     for (i = 0; i < lib->phnum; i++) {
         const ElfW(Phdr) *p = &lib->phdr[i];
+        const u8 *copy = NULL;
         mg_addr done = 0;
         if (p->p_type != PT_LOAD || !(p->p_flags & PF_X)) continue;
+        copy = mg_ld_exec_copy(lib, src, p);
         while (done < p->p_filesz) {
             size_t n = p->p_filesz - done > PIECE ? PIECE : (size_t)(p->p_filesz - done), k = 0;
-            const u8 *mem = lib->base + p->p_vaddr + done;
-            if (!mg_ld_src_read(src, p->p_offset + done, buf, n)) goto fail;
+            const u8 *mem = lib->base + p->p_vaddr + done, *f;
+            if (copy) f = copy + done;
+            else {
+                if (!mg_ld_src_read(src, p->p_offset + done, buf, n)) goto fail;
+                f = buf;
+            }
             while (k < n) {
                 size_t start, end, gap;
-                if (mem[k] == buf[k]) {
+                if (mem[k] == f[k]) {
                     /* Fast-skip unchanged pages and 64-byte blocks (almost all of a large .so is untouched by the patcher). */
-                    while (n - k >= MG_PAGE && !memcmp(mem + k, buf + k, MG_PAGE)) k += MG_PAGE;
-                    while (n - k >= 64 && !memcmp(mem + k, buf + k, 64)) k += 64;
-                    while (k < n && mem[k] == buf[k]) k++;
+                    while (n - k >= MG_PAGE && !memcmp(mem + k, f + k, MG_PAGE)) k += MG_PAGE;
+                    while (n - k >= 64 && !memcmp(mem + k, f + k, 64)) k += 64;
+                    while (k < n && mem[k] == f[k]) k++;
                     if (k >= n) break;
                 }
                 start = k;
                 end = k + 1;
                 /* (A run goes on over equal bytes up to CLOSE of them: a patched instruction is one run, not one per byte.) */
                 for (gap = 0, k = end; k < n && gap < CLOSE; k++) {
-                    if (mem[k] != buf[k]) {
+                    if (mem[k] != f[k]) {
                         end = k + 1;
                         gap = 0;
                     } else {
@@ -1901,6 +1907,8 @@ static void hook_reads(void)
 static void record_made(mg_ld_text *t, mg_lib *lib, const lib_source *src);
 #endif
 
+u32 mg_ld_text_steps[8];        /* ms: the last slow make's steps (mg_ld.c's log) */
+
 bool mg_ld_text_make(mg_lib *lib, const lib_source *src, size_t map_size, size_t below, size_t isl)
 {
     mg_ld_text *t;
@@ -1919,9 +1927,13 @@ bool mg_ld_text_make(mg_lib *lib, const lib_source *src, size_t map_size, size_t
     if (mg_patch_lib_watched(lib)) return true;
 #endif
     /* Patched where it is, before it is relocated (relocation writes nothing into its code, and the patch reads nothing relocation writes). */
-    for (i = 0; i < lib->phnum; i++) {
-        const ElfW(Phdr) *p = &lib->phdr[i];
-        if (p->p_type == PT_LOAD && (p->p_flags & PF_X)) mg_patch_segment(lib, lib->base + p->p_vaddr, p->p_filesz);
+    {
+        u64 ts = mg_time_monotonic_ns();
+        for (i = 0; i < lib->phnum; i++) {
+            const ElfW(Phdr) *p = &lib->phdr[i];
+            if (p->p_type == PT_LOAD && (p->p_flags & PF_X)) mg_patch_segment(lib, lib->base + p->p_vaddr, p->p_filesz);
+        }
+        mg_ld_text_steps[0] = (u32)((mg_time_monotonic_ns() - ts) / 1000000u);
     }
     lib->patched = true;
     lib->island_patched[0] = lib->island_used[0];
@@ -1934,9 +1946,18 @@ bool mg_ld_text_make(mg_lib *lib, const lib_source *src, size_t map_size, size_t
     /* Filled as touched where it can be read again and nothing refuses it; else filled whole, and only worth it shared, or shown from its file. */
     eager = !src->refill ? "its library cannot be read again (deflated in its APK)" : demand_refused(lib);
     if (eager && !src->keyed && !straight_wanted(src)) return true;
-    t = text_record(lib, src, map_size, below, isl);
+    {
+        u64 ts = mg_time_monotonic_ns();
+        t = text_record(lib, src, map_size, below, isl);
+        mg_ld_text_steps[1] = (u32)((mg_time_monotonic_ns() - ts) / 1000000u);
+    }
     if (!t) return true;
-    if (whole_copy(lib, src) || (no_sections() && !straight_make(t, src, eager != NULL))) {
+    {
+        u64 ts = mg_time_monotonic_ns();
+        bool wc = whole_copy(lib, src);
+        bool sm = !wc && no_sections() && !straight_make(t, src, eager != NULL);
+        mg_ld_text_steps[2] = (u32)((mg_time_monotonic_ns() - ts) / 1000000u);
+        if (wc || sm) {
         /* (It stays as it is, a copy of its own; what the patch found is kept for the next start, where it can be read again.) */
         if (eager) {
             text_free(t);
@@ -1951,6 +1972,7 @@ bool mg_ld_text_make(mg_lib *lib, const lib_source *src, size_t map_size, size_t
 #endif
         text_free(t);
         return true;
+        }
     }
     if (!t->shown && !straight_make(t, src, eager != NULL) && eager && !src->keyed) {
         text_free(t);
@@ -1978,11 +2000,16 @@ bool mg_ld_text_make(mg_lib *lib, const lib_source *src, size_t map_size, size_t
             }
         }
     }
-    if ((t->sec_size && !t->sec) || (!t->demand && t->sec_size && !span_write(t, span))) {
+    if (1) {
+        u64 ts = mg_time_monotonic_ns();
+        bool bad = (t->sec_size && !t->sec) || (!t->demand && t->sec_size && !span_write(t, span));
+        mg_ld_text_steps[3] = (u32)((mg_time_monotonic_ns() - ts) / 1000000u);
+        if (bad) {
         mg_warn("ld: %s: no section for its code (%u KB): a private copy of it", lib->name, (unsigned)(size >> 10));
         if (t->demand) pages_drop(lib);
         text_free(t);
         return true;
+        }
     }
     /*
      * Its granules of its own kept while the span is swapped: the views go where the span's reservation was, at once. (Their
@@ -2008,12 +2035,16 @@ bool mg_ld_text_make(mg_lib *lib, const lib_source *src, size_t map_size, size_t
         return true;
     }
     lib->text = t;
+    {
+    u64 ts = mg_time_monotonic_ns();
     taken = test_takes(lib);
     if (!taken) mg_mem_hold_places(true);
     mg_mem_release(span, size);
     lib->parts[i] = lib->parts[--lib->nparts];
     if (taken) test_take_span(lib, span, size);
     mapped = map_span(lib, t, span);
+    mg_ld_text_steps[4] = (u32)((mg_time_monotonic_ns() - ts) / 1000000u);
+    }
     had = mapped || mg_mem_reserve_at(span, size) == span;
     if (!taken) mg_mem_hold_places(false);
     if (!mapped) {
@@ -2061,14 +2092,23 @@ bool mg_ld_text_make(mg_lib *lib, const lib_source *src, size_t map_size, size_t
     own_free(own_bytes, t->granules);
     t->users = 1;
     lib->text_made = true;
-    if (!span_protected(lib, t, src->fh != NULL)) return false;
+    {
+        u64 ts = mg_time_monotonic_ns();
+        bool ok = span_protected(lib, t, src->fh != NULL);
+        mg_ld_text_steps[5] = (u32)((mg_time_monotonic_ns() - ts) / 1000000u);
+        if (!ok) return false;
+    }
     mg_lock_acquire(&g_texts_lock);
     t->next = g_texts;
     g_texts = t;
     mg_lock_release(&g_texts_lock);
     if (t->demand) hook_reads();
 #if MG_ARCH_ARM32
-    record_made(t, lib, src);
+    {
+        u64 ts = mg_time_monotonic_ns();
+        record_made(t, lib, src);
+        mg_ld_text_steps[6] = (u32)((mg_time_monotonic_ns() - ts) / 1000000u);
+    }
 #endif
     if (t->shown)
         mg_info("ld: %s: %u KB of its %u KB of code and read-only data are views of its file%s, %u pages of them made the app's own for the patch",
@@ -2519,8 +2559,9 @@ static mg_ld_text *record_load(const mg_lib *lib, const lib_source *src)
     if (h.stats.tp_reads && memcmp(h.tp, tp, sizeof(tp))) {
         static volatile i32 said;
         if (!mg_atomic_xchg(&said, 1))
-            mg_info("ld: %s: the record of its patch is of another place of the guest's thread pointer (%u, 0x%x; now %u, 0x%x): it is patched anew (said once)",
-                    lib->name, (unsigned)h.tp[1], (unsigned)h.tp[2], (unsigned)tp[1], (unsigned)tp[2]);
+            mg_info("ld: %s: the record of its patch is of another place of the guest's thread pointer (rec %u %x %u %x %x %x %x %x; now %u %x %u %x %x %x %x %x): it is patched anew (said once)",
+                    lib->name, (unsigned)h.tp[0], (unsigned)h.tp[1], (unsigned)h.tp[2], (unsigned)h.tp[3], (unsigned)h.tp[4], (unsigned)h.tp[5], (unsigned)h.tp[6], (unsigned)h.tp[7],
+                    (unsigned)tp[0], (unsigned)tp[1], (unsigned)tp[2], (unsigned)tp[3], (unsigned)tp[4], (unsigned)tp[5], (unsigned)tp[6], (unsigned)tp[7]);
         goto out;
     }
     t = text_new(lib, src, h.map_size, h.below, h.isl);

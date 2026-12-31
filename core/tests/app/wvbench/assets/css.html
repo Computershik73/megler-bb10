@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- Compositor-only animation for WV Bench: boxes moved, turned and faded by CSS alone, no script and no layout. -->
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>css</title><style>
+body { margin: 0; background: #f4f1ea; overflow: hidden }
+.b { position: absolute; width: 20vw; height: 20vw; border-radius: 10px; will-change: transform, opacity;
+     animation: go 2.2s ease-in-out infinite alternate }
+.b:nth-of-type(2n) { animation-duration: 3.1s } .b:nth-of-type(3n) { animation-duration: 1.7s }
+.b:nth-of-type(1) { background: #c0392b; top: 4vh; left: 4vw }
+.b:nth-of-type(2) { background: #2471a3; top: 20vh; left: 10vw }
+.b:nth-of-type(3) { background: #1e8449; top: 36vh; left: 16vw }
+.b:nth-of-type(4) { background: #b7950b; top: 52vh; left: 22vw }
+.b:nth-of-type(5) { background: #6c3483; top: 68vh; left: 28vw }
+.b:nth-of-type(6) { background: #117a65; top: 80vh; left: 40vw }
+@keyframes go { from { transform: translateX(0) rotate(0); opacity: 1 } to { transform: translateX(50vw) rotate(180deg); opacity: .45 } }
+</style></head><body>
+<div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div>
+</body></html>

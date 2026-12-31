@@ -243,6 +243,13 @@ struct mg_lib {
     size_t island_patched[2];  /* island_used once patched, before relocation's stubs */
     mg_ld_stats patch_stats;
     mg_lib *next;
+    /*
+     * The executable segments as the file has them, read once while the library loads: the island estimate counts its
+     * thread-pointer reads there, the image is copied from it, and the edits are found against it. Reading the file a
+     * second and a third time for them cost a large library 5 s on BlackBerry 10 (the WebView's 71 MB, 27 MB/s).
+     */
+    u8 *exec_copy;
+    size_t exec_copy_size;
 };
 
 /*
@@ -353,6 +360,9 @@ u8 *mg_island_alloc(mg_lib *lib, mg_addr near_addr, size_t size, size_t reach);
 
 /* arm/mg_patch.c: everything done to one executable segment before it is made executable. */
 void mg_patch_segment(mg_lib *lib, u8 *seg, size_t size);
+extern u32 mg_ld_text_steps[8];
+/* Where executable segment `p`'s bytes are in lib->exec_copy (the file's, read once while it loads), or NULL. */
+const u8 *mg_ld_exec_copy(const mg_lib *lib, const lib_source *src, const ElfW(Phdr) *p);
 #if MG_ARCH_ARM64
 /* arm64/mg_patch_arm64.c: whether `at` (from base) is among the data its mapping symbols mark among a library's code. */
 bool mg_patch_in_data(const mg_lib *lib, mg_addr at);

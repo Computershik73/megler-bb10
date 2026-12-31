@@ -941,6 +941,7 @@ MG_HOSTAPI void mg_heap_look_after(bool all, char *out, size_t size);
  * coprocessor register c13, c0, <opc2> (the host's own thread block), then
  * load the word at <offset> from it.
  */
+MG_HOSTAPI void mg_guest_tp_early(void);
 MG_HOSTAPI void mg_guest_tp_set(void *tp);
 MG_HOSTAPI void *mg_guest_tp_get(void);
 /*

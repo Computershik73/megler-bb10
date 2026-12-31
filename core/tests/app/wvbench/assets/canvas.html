@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- A 2D canvas redrawn every frame for WV Bench: fills, strokes and text, the raster path rather than the compositor's. -->
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>canvas</title><style>
+body { margin: 0; background: #101418; overflow: hidden } canvas { display: block; width: 100vw; height: 100vh }
+</style></head><body><canvas id="c"></canvas><script>
+const c = document.getElementById("c"), g = c.getContext("2d");
+function size() { const d = window.devicePixelRatio || 1; c.width = Math.round(innerWidth * d); c.height = Math.round(innerHeight * d) }
+size(); addEventListener("resize", size);
+const cols = ["#e74c3c", "#3498db", "#2ecc71", "#f1c40f", "#9b59b6", "#1abc9c"];
+let t = 0;
+(function frame() {
+  const w = c.width, h = c.height, r = Math.min(w, h) * 0.18;
+  t += 0.04;
+  g.fillStyle = "#101418"; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 24; i++) {
+    const a = t + i * Math.PI / 12, x = w / 2 + Math.cos(a) * (w * 0.32 + Math.sin(t * 3 + i) * w * 0.08), y = h / 2 + Math.sin(a * 1.3) * (h * 0.32);
+    g.fillStyle = cols[i % cols.length]; g.globalAlpha = 0.85;
+    g.beginPath(); g.arc(x, y, r * (0.5 + 0.5 * Math.abs(Math.sin(t + i))), 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 1; g.strokeStyle = "#ecf0f1"; g.lineWidth = Math.max(1, w / 360);
+    g.beginPath(); g.moveTo(w / 2, h / 2); g.lineTo(x, y); g.stroke();
+  }
+  g.fillStyle = "#ecf0f1"; g.font = Math.round(h / 14) + "px sans-serif"; g.fillText("canvas " + Math.round(t * 100) / 100, w * 0.04, h * 0.1);
+  requestAnimationFrame(frame);
+})();
+</script></body></html>

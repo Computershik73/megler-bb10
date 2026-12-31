@@ -1964,6 +1964,7 @@ static bool tp_ready(void)
     return true;
 }
 
+void mg_guest_tp_early(void) { }
 void mg_guest_tp_set(void *tp)
 {
     if (tp_ready()) pthread_setspecific(g_tp_key, tp);

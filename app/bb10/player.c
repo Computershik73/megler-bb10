@@ -1224,6 +1224,7 @@ int main(int argc, char **argv)
     bool java, compile = false, more = false, in_place = false, second = false, light = false;
 
     if (argc > 1 && !strcmp(argv[1], "--tool")) return player_tool(argc - 1, argv + 1);
+    mg_guest_tp_early();   /* the key at the first of the process: a library's patch record holds its slot */
     g_main_loop = pthread_self();
     term_let(false);
     signal(SIGPIPE, SIG_IGN);

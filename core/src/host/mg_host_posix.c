@@ -3882,7 +3882,17 @@ static pthread_key_t g_guest_tp_key;
 static volatile int g_guest_tp_keyed; /* 1 when the key was made, -1 when it could not be */
 static pthread_once_t g_guest_tp_once = PTHREAD_ONCE_INIT;
 
-static void guest_tp_key_make(void) { g_guest_tp_keyed = pthread_key_create(&g_guest_tp_key, NULL) == 0 ? 1 : -1; }
+static void guest_tp_key_make(void)
+{
+    g_guest_tp_keyed = pthread_key_create(&g_guest_tp_key, NULL) == 0 ? 1 : -1;
+}
+
+/*
+ * The key made at the first of the process (app/bb10/player.c, main): a record of a library's patch holds the key's slot,
+ * and made later, once libscreen and others have made keys of their own, its number varied from start to start, and
+ * libart.so's record was refused every time (0.4 s to patch it anew each start).
+ */
+void mg_guest_tp_early(void) { pthread_once(&g_guest_tp_once, guest_tp_key_make); }
 
 void mg_guest_tp_set(void *tp)
 {
@@ -3910,6 +3920,8 @@ bool mg_guest_tp_chain(mg_addr *start, u32 *offsets, int *count)
 #else
 void mg_guest_tp_set(void *tp) { g_guest_tp = tp; }
 void *mg_guest_tp_get(void) { return g_guest_tp; }
+void mg_guest_tp_early(void) { }
+int mg_guest_tp_key_no(void) { return -1; }
 #endif
 
 #if !defined(MG_HOST_ANDROID) && !(defined(__QNXNTO__) && defined(__arm__))

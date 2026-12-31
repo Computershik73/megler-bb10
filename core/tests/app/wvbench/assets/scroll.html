@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- A long document scrolled by script for WV Bench: painting and scrolling rather than compositor transforms. -->
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>scroll</title><style>
+body { margin: 0; background: #fbfaf6; color: #222; font: 15px/1.45 sans-serif }
+#p { padding: 12px } .r { padding: 10px 12px; border-bottom: 1px solid #ddd }
+.r b { color: #8a3b2f } .h { height: 240px; background: linear-gradient(135deg, #d7e3ea, #f0e4cf) }
+</style></head><body><div id="p"></div><script>
+const p = document.getElementById("p");
+for (let i = 0; i < 120; i++) {
+  const d = document.createElement("div"); d.className = "r";
+  if (i % 12 === 6) { d.className = "h" } else { d.innerHTML = "<b>" + i + "</b> the quick brown fox jumps over the lazy dog, again and again, for the page to scroll." }
+  p.appendChild(d);
+}
+let dir = 1;
+(function frame() {
+  const max = document.documentElement.scrollHeight - innerHeight, y = window.scrollY || document.documentElement.scrollTop || 0;
+  if (y <= 0) dir = 1; else if (y >= max) dir = -1;
+  window.scrollBy(0, 14 * dir);
+  requestAnimationFrame(frame);
+})();
+</script></body></html>

@@ -393,6 +393,10 @@ typedef struct wv_functor {
     u32 draws;
     u64 draw_ns;
     u64 setup_ns, chromium_ns, swap_ns;
+    u64 last_draw_ns, fast_until_ns;   /* when it last drew, and until when it draws too often for a window of its own (wv_window) */
+    u32 fast_run;                      /* how many of its last frames came in quick succession, up to 3 */
+    bool window_last;                  /* the last draw that was told of went into its own window, or a texture */
+    u64 window_said_ns;
 } wv_functor;
 
 /* The functors, the render thread and what is asked of it, under g_wv_lock; one draw is asked for at a time (g_wv_serial). */
@@ -425,7 +429,7 @@ static struct {
     EGLSurface (*create_window_surface)(EGLDisplay, EGLConfig, void *, const EGLint *);
     u32 (*swap)(EGLDisplay, EGLSurface);
     u32 (*swap_interval)(EGLDisplay, EGLint);
-    i32 windows;                       /* whether pages may have windows of their own (the flag no-webview-direct: not): 0 not asked yet, 1, -1 */
+    i32 windows;                       /* whether pages may have windows of their own: 0 not asked yet, 1 while the page draws rarely, 2 always (the flag webview-direct), -1 never (no-webview-direct, or no surface) */
     u32 (*destroy_surface)(EGLDisplay, EGLSurface);
     u32 (*make_current)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
     EGLint (*get_error)(void);
@@ -934,12 +938,14 @@ static void wv_window_free(wv_functor *f)
  * the shell leaves open where the page is drawn. No texture, no fence, no picture handed over, and nothing of the page for the shell to draw. True: its surface is current. False: the frame goes
  * into a texture, as where there is no such window: the shell says so for each frame, by what the views do with the page. (Alex Nguyen's, on a BlackBerry Classic.)
  */
-static bool wv_window(wv_functor *f, const megler_gfx_host *sh, int pw, int ph)
+static bool wv_window(wv_functor *f, const megler_gfx_host *sh, int pw, int ph, u64 now)
 {
     void *win;
     if (!sh || !sh->webview_window || !sh->webview_window_shown || !W.create_window_surface || !W.swap || !mg_java_gl_shares_textures()) return false;
-    if (!W.windows) W.windows = mg_flag("no-webview-direct") ? -1 : 1;
+    if (!W.windows) W.windows = mg_flag("no-webview-direct") ? -1 : mg_flag("webview-direct") ? 2 : 1;
     if (W.windows < 0) return false;
+    /* (A page that draws often is drawn into a texture: the swap of its own window is waited for on this thread, which then holds the UI thread's frame and the page's next one.) */
+    if (W.windows == 1 && now < f->fast_until_ns) return false;
     if (f->win && (f->win_w != pw || f->win_h != ph)) wv_window_free(f);
     win = sh->webview_window(sh->user, WV_PICTURES + f->id, pw, ph);
     if (!win) return false;
@@ -982,7 +988,27 @@ static i64 wv_draw(wv_functor *f, int l, int t, int w, int h, bool solid)
     if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || !f->cb.draw_gl || !wv_egl()) return 0;
     pw = wv_round(w);
     ph = wv_round(h);
-    window = solid && wv_window(f, sh, pw, ph);
+    if (!W.windows) W.windows = mg_flag("no-webview-direct") ? -1 : mg_flag("webview-direct") ? 2 : 1;
+    /*
+     * Its frames' spacing (where pages may have windows of their own, neither flag forcing one way): three in a row within 50 ms of the last (20 a second or more), it is
+     * drawing fast, and stays so in a texture for a second after the last such frame. Two frames close together are a page loading, not an animation. Once it has stopped,
+     * the render thread has the shell ask for a frame again after that second (wv_main), drawn into the page's own window.
+     */
+    if (W.windows == 1) {
+        if (f->last_draw_ns && t0 - f->last_draw_ns < 50000000ull) {
+            if (f->fast_run < 3) f->fast_run++;
+            if (f->fast_run >= 3) f->fast_until_ns = t0 + 1000000000ull;
+        } else {
+            f->fast_run = 0;
+        }
+        f->last_draw_ns = t0;
+    }
+    window = solid && wv_window(f, sh, pw, ph, t0);
+    if ((window != f->window_last || !f->window_said_ns) && t0 - f->window_said_ns >= 500000000ull) {
+        f->window_last = window;
+        f->window_said_ns = t0;
+        mg_info("webview: draw functor %d draws into %s", (int)f->id, window ? "its own window" : "a texture the shell draws");
+    }
     if (!window) {
         /* A new pbuffer where the part has outgrown this one, or shrunk to under half of it either way. */
         if (!f->surface || pw > f->pw || ph > f->ph || pw * 2 < f->pw || ph * 2 < f->ph) {
@@ -1189,7 +1215,34 @@ static MG_HOSTCB void wv_main(void *arg)
     mg_thread_set_priority(NULL, 1);
     mg_lock_acquire(&g_wv_lock);
     for (;;) {
-        while (!W.asked && W.releases <= 0 && !W.behind) mg_cond_wait(&g_wv_wake, &g_wv_lock);
+        while (!W.asked && W.releases <= 0 && !W.behind) {
+            u64 now, next = 0;
+            bool poked = false;
+            int i;
+            now = mg_time_monotonic_ns();
+            for (i = 0; i < WV_FUNCTORS; i++) {
+                wv_functor *g = &W.f[i];
+                if (!g->id || !g->fast_until_ns) continue;
+                if (now >= g->fast_until_ns) {
+                    g->fast_until_ns = 0;
+                    poked = true;
+                } else if (!next || g->fast_until_ns < next) {
+                    next = g->fast_until_ns;
+                }
+            }
+            if (poked) {
+                /* (A page that drew fast has stopped: the shell asks for a frame again, drawn into the page's own window.) */
+                mg_lock_release(&g_wv_lock);
+                mg_java_redraw();
+                mg_lock_acquire(&g_wv_lock);
+                continue;
+            }
+            if (!next) {
+                mg_cond_wait(&g_wv_wake, &g_wv_lock);
+            } else {
+                mg_cond_wait_ns(&g_wv_wake, &g_wv_lock, next - now);
+            }
+        }
         if (W.behind) {
             /* Back from what kept it while a request waited and was withdrawn (wv_ask): draws are asked for again. */
             W.behind = false;

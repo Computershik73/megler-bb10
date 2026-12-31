@@ -4850,6 +4850,7 @@ static bool tpidr_kept(void)
 }
 #endif
 
+void mg_guest_tp_early(void) { }
 void mg_guest_tp_set(void *tp)
 {
     TlsSetValue(tp_slot(), tp);
