@@ -587,11 +587,19 @@ public final class Services {
                     b = p.binders.get(name);
                   }
                 }
+                boolean letGo = false;
                 synchronized (sIsolated) {
-                    // (let go of while it was made: nothing to tell)
-                    if (sPendingIsolated.remove(conn) == null) return;
-                    sIsolated.put(conn, new Isolated(p, cn, run, key));
+                    // (let go of while it was made: nothing to tell, and the process ends unless another binding keeps it)
+                    if (sPendingIsolated.remove(conn) == null) {
+                        boolean kept = sPendingIsolated.containsValue(key);
+                        if (!kept) for (Isolated o : sIsolated.values()) if (o.process == p || key.equals(o.key)) { kept = true; break; }
+                        letGo = !kept;
+                    } else {
+                        sIsolated.put(conn, new Isolated(p, cn, run, key));
+                    }
                 }
+                if (letGo) { Processes.end(p, "its binding was let go while it was made (" + name + ")"); return; }
+                if (!sIsolated.containsKey(conn)) return;
                 run.execute(() -> { if (b != null) conn.onServiceConnected(cn, b); else conn.onNullBinding(cn); });
             }
             catch (Processes.Ended e) {
@@ -609,7 +617,12 @@ public final class Services {
     /** An isolated process ended (megler.Processes.end): each connection bound to a service of it hears onServiceDisconnected. */
     static void died(Processes.Scope process) {
         java.util.ArrayList<java.util.Map.Entry<ServiceConnection, Isolated>> told = new java.util.ArrayList<>();
-        synchronized (sIsolated) { for (java.util.Map.Entry<ServiceConnection, Isolated> e : sIsolated.entrySet()) if (e.getValue().process == process) told.add(e); }
+        synchronized (sIsolated) {
+            for (java.util.Iterator<java.util.Map.Entry<ServiceConnection, Isolated>> i = sIsolated.entrySet().iterator(); i.hasNext(); ) {
+                java.util.Map.Entry<ServiceConnection, Isolated> e = i.next();
+                if (e.getValue().process == process) { told.add(e); i.remove(); }
+            }
+        }
         for (java.util.Map.Entry<ServiceConnection, Isolated> e : told) {
             final ServiceConnection conn = e.getKey();
             final Isolated b = e.getValue();

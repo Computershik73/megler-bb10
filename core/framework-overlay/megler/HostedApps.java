@@ -415,7 +415,7 @@ public final class HostedApps {
         ArrayList<Manifest.Component> open = new ArrayList<>();
         for (Manifest.Component c : h.activities)
             if (c.enabled && (own == h || (c.exported && (c.permission == null || Manifest.permissions.contains(c.permission))))) open.add(c);
-        Manifest.Component c = Manifest.resolveIn(open, i);
+        Manifest.Component c = Manifest.resolveIn(open, i, true);
         if (c == null && i.getComponent() != null && Manifest.resolveIn(h.activities, i) != null)
             said("hosted apps: " + named(i) + " is not opened here: it is not for other apps, or behind a permission this app does not ask for");
         return c;

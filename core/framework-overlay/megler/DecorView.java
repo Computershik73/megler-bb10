@@ -107,10 +107,9 @@ public final class DecorView extends FrameLayout {
         WindowInsetsController c = super.getWindowInsetsController();
         if (c != null) return c;
         if (mPending == null) mPending = new WindowInsetsController() {
-            int behavior;
             public void show(int t) { meglerHideBars(t, false); } public void hide(int t) { meglerHideBars(t, true); }
             public void setSystemBarsAppearance(int a, int m) { meglerSetAppearance(a, m); } public int getSystemBarsAppearance() { return mAppearance; }
-            public void setSystemBarsBehavior(int b) { behavior = b; } public int getSystemBarsBehavior() { return behavior; }
+            public void setSystemBarsBehavior(int b) { meglerSetBehavior(b); } public int getSystemBarsBehavior() { return meglerBehavior(); }
         };
         return mPending;
     }
@@ -119,10 +118,12 @@ public final class DecorView extends FrameLayout {
      * (WindowInsets.Type bits) and its bars' appearance (APPEARANCE_LIGHT_STATUS_BARS). Kept by the decor, which is there
      * before the window is attached; megler.ViewRoot tells the shell (Native.systemBars) at its next frame.
      */
-    private int mHiddenBars, mAppearance;
+    private int mHiddenBars, mAppearance, mBehavior;
     private WindowInsetsController mPending;
     public int meglerHiddenBars() { return mHiddenBars; }
     public int meglerAppearance() { return mAppearance; }
+    public int meglerBehavior() { return mBehavior; }
+    public void meglerSetBehavior(int b) { mBehavior = b; }
     /* (Bars hidden or shown as they are already, and the appearance the window has, change nothing, as Android's
        InsetsController leaves them: here each call made the window's insets new and laid it out again, and a controller that
        says them again as the insets come laid the window out at every frame -- see ViewRoot.systemUiChanged.) */
@@ -578,7 +579,7 @@ public final class DecorView extends FrameLayout {
         Window.Callback cb = mWindow.getCallback();
         boolean handled = cb != null && !mWindow.isDestroyed() ? cb.dispatchKeyEvent(e) : super.dispatchKeyEvent(e);
         if (e.getKeyCode() == KeyEvent.KEYCODE_MENU) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN) mMenuDown = !handled && e.getRepeatCount() == 0;
+            if (e.getAction() == KeyEvent.ACTION_DOWN) { if (e.getRepeatCount() == 0) mMenuDown = !handled; }
             else if (e.getAction() == KeyEvent.ACTION_UP) {
                 final boolean down = mMenuDown;
                 mMenuDown = false;

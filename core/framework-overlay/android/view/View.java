@@ -762,6 +762,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
         removeCallbacks(mPendingClick);
         removeCallbacks(mUnsetPressed);
         if (isPressed()) setPressed(false);
+        if (isHovered()) setHovered(false);
         mHasPerformedLongPress = false;
         mFingerDown = false;
     }
@@ -778,6 +779,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
             mFingerDown = false;
             removeCallbacks(mPendingLongPress);
             noTap();
+            if (mTooltip != null) mTooltip.hide();
             onFocusLost();
         }
         refreshDrawableState();
@@ -918,9 +920,21 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
     public boolean isPaddingRelative() { return mUserPaddingStart != UNDEFINED_PADDING || mUserPaddingEnd != UNDEFINED_PADDING; }
     public boolean isVerticalScrollBarEnabled() { return mVerticalScrollBar; }
     public int getVerticalScrollbarWidth() { return mEdges == null ? 0 : mEdges.thickness(true); }
-    public void setVerticalScrollBarEnabled(boolean e) { mVerticalScrollBar = e; }
+    public void setVerticalScrollBarEnabled(boolean e) {
+        if (mVerticalScrollBar == e) return;
+        mVerticalScrollBar = e;
+        recomputePadding();
+        invalidate();
+        requestLayout();
+    }
     public boolean isHorizontalScrollBarEnabled() { return mHorizontalScrollBar; }
-    public void setHorizontalScrollBarEnabled(boolean e) { mHorizontalScrollBar = e; }
+    public void setHorizontalScrollBarEnabled(boolean e) {
+        if (mHorizontalScrollBar == e) return;
+        mHorizontalScrollBar = e;
+        recomputePadding();
+        invalidate();
+        requestLayout();
+    }
     private MeglerEdges edges() { if (mEdges == null) mEdges = new MeglerEdges(this, null); return mEdges; }
     /* (Where the bars lie: within the paddings or at the very edge. The two styles that push the content aside for them do not here.) */
     public void setScrollBarStyle(int s) { if (mScrollBarStyle != s) { mScrollBarStyle = s; recomputePadding(); invalidate(); } }
@@ -2194,8 +2208,10 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
     private boolean meglerDefer() {
         android.graphics.RenderNode n = mMeglerNode;
         // (A window's own view, which has no list: what it draws itself is compared as a part of the frame.)
-        if (n == null && mParent == null && mRoot != null && mRoot.getView() == this && mVisibility == VISIBLE && mAnimation == null && megler.ViewRoot.meglerNodeDamage()) {
+        final boolean root = mParent == null && mRoot != null && mRoot.getView() == this;
+        if (root && mVisibility == VISIBLE && mAnimation == null && megler.ViewRoot.meglerNodeDamage()) {
             meglerListInvalid();
+            if (n != null && n.hasDisplayList()) n.meglerDefer();
             if (!sQuiet) meglerTellParents(this, this);
             mRoot.meglerOwnAsked();
             return true;

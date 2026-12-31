@@ -31,7 +31,7 @@ public final class MicroG {
     private final HashMap<String, Integer> startIds = new HashMap<>();
     /* Starts asked for and not yet done (under running's lock): a stop before the start reaches the main thread stops it. */
     private final HashMap<String, Integer> starting = new HashMap<>();
-    private final Map<ServiceConnection, Binding> bindings = new IdentityHashMap<>();
+    private final Map<ServiceConnection, ArrayList<Binding>> bindings = new IdentityHashMap<>();
     private final PackageContext context;
     private Application application;
     /* The Application made and attached (attached), before it is created (application). */
@@ -110,7 +110,7 @@ public final class MicroG {
         if (g == null) return null;
         java.util.ArrayList<Manifest.Component> on = new java.util.ArrayList<>();
         for (Manifest.Component c : g.activities()) if (enabled(c)) on.add(c);
-        return Manifest.resolveIn(on, i);
+        return Manifest.resolveIn(on, i, true);
     }
     /* Whether one of GmsCore's components is enabled: as GmsCore set it while it ran (PackageManager.setComponentEnabledSetting,
        which the app's package manager keeps), else as its manifest says. GmsCore enables a module's activities when it sets
@@ -161,7 +161,6 @@ public final class MicroG {
     }
     private static PackageInfo basicLocked() {
         if (sBasicRead) return sBasic;
-        sBasicRead = true;
         if (!installed()) return null;
         long began = SystemClock.uptimeMillis();
         try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(APK)) {
@@ -199,6 +198,7 @@ public final class MicroG {
             info.signingInfo = new SigningInfo(info.signatures);
             sBasicMicroG = contains(manifest, "org.microg.");
             sBasic = info;
+            sBasicRead = true;
             android.util.Log.i("MicroG", "GmsCore " + info.versionName + (sBasicMicroG ? " (microG's)" : "") + " from its manifest's first tags, in " +
                                          (SystemClock.uptimeMillis() - began) + " ms");
         } catch (Exception e) {
@@ -1292,8 +1292,9 @@ public final class MicroG {
         else if (intent.getComponent() != null && g.boundActions.add(e.info.name))
             android.util.Log.i("MicroG", "binding " + e.info.name + " by its name, asked on " + Thread.currentThread().getName());
         synchronized (g.bindings) {
-            if (g.bindings.containsKey(conn)) return true;
-            g.bindings.put(conn, pending);
+            ArrayList<Binding> list = g.bindings.get(conn);
+            if (list == null) { list = new ArrayList<>(); g.bindings.put(conn, list); }
+            list.add(pending);
         }
         Later.answer(elsewhere -> g.give(e, copy, conn, pending, elsewhere));
         return true;
@@ -1302,10 +1303,14 @@ public final class MicroG {
      * A binding made and its asker told: on the main thread or, `elsewhere`, on a thread of theirs while the main one stands in a wait (megler.Later). False there: it was not told, for it went wrong -- a connection that
      * looks which thread it is told on (the measurement library's, "must be called on the main thread"), a service that will not be made there --, and the main thread is to do what is left of it.
      */
+    private boolean pending(ServiceConnection conn, Binding pending) {
+        ArrayList<Binding> list = bindings.get(conn);
+        return list != null && list.contains(pending);
+    }
     private boolean give(Entry e, Intent intent, ServiceConnection conn, Binding pending, boolean elsewhere) {
         final ComponentName name = new ComponentName(GooglePackages.GMS, e.info.name);
         final String key = bindKey(intent);
-        synchronized (bindings) { if (bindings.get(conn) != pending) return true; }
+        synchronized (bindings) { if (!pending(conn, pending)) return true; }
         try {
             final IBinder binder;
             synchronized (making) {
@@ -1321,7 +1326,7 @@ public final class MicroG {
                         r.took = null;
                     }
                     synchronized (bindings) {
-                        if (bindings.get(conn) != pending) { destroyIfUnused(r); return true; }
+                        if (!pending(conn, pending)) { destroyIfUnused(r); return true; }
                         r.clients++; pending.running = r;
                     }
                 }
@@ -1335,7 +1340,7 @@ public final class MicroG {
                 return false;
             }
             if (!(t instanceof NotRestartedYet)) android.util.Log.e("MicroG", "Binding " + e.info.name + " failed", t);
-            synchronized (bindings) { if (bindings.get(conn) != pending) return true; }
+            synchronized (bindings) { if (!pending(conn, pending)) return true; }
             conn.onNullBinding(name);
         }
         return true;
@@ -1370,19 +1375,21 @@ public final class MicroG {
         // (Nothing is bound to GmsCore before it was read: Android System WebView's unbinding of its own service had Aurora
         // Store read it whole, 4.5 s on a Lumia 650.)
         MicroG g = loaded(); if (g == null) return false;
-        Binding b;
-        synchronized (g.bindings) { b = g.bindings.remove(conn); }
-        if (b == null) return false;
+        ArrayList<Binding> list;
+        synchronized (g.bindings) { list = g.bindings.remove(conn); }
+        if (list == null || list.isEmpty()) return false;
         // (Under `making`, as a stop below: an answer may be given on a thread of theirs meanwhile (give, `elsewhere`), which finds the service there and is not yet counted among its clients. The last one's
         // going ended it then, and the new client had a dead service's binder.)
         new Handler(Looper.getMainLooper()).post(() -> {
             synchronized (g.making) {
-                if (b.running == null) return;
-                final boolean last;
-                synchronized (g.bindings) { last = --b.running.clients == 0; }
-                if (last) {
-                    b.running.service.onUnbind(b.intent); b.running.binders.clear();
-                    g.destroyIfUnused(b.running);
+                for (Binding b : list) {
+                    if (b.running == null) continue;
+                    final boolean last;
+                    synchronized (g.bindings) { last = --b.running.clients == 0; }
+                    if (last) {
+                        b.running.service.onUnbind(b.intent); b.running.binders.clear();
+                        g.destroyIfUnused(b.running);
+                    }
                 }
             }
         });
