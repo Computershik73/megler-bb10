@@ -346,7 +346,10 @@ public final class Installs {
             if (!s.written.isEmpty()) return s.written.keySet().toArray(new String[0]);
         }
         String[] list = s.dir.list();
-        return list != null ? list : new String[0];
+        if (list == null) return new String[0];
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        for (String n : list) if (!RECORD.equals(n) && !(RECORD + ".new").equals(n)) out.add(n);
+        return out.toArray(new String[0]);
     }
 
     /** A file the app wrote into the session, by the name it wrote it under (Session.openRead); null when there is none. */
@@ -355,6 +358,7 @@ public final class Installs {
         if (s == null || name == null) return null;
         String file;
         synchronized (s.written) { file = s.written.get(name); }
+        if (file == null && (RECORD.equals(name) || (RECORD + ".new").equals(name))) return null;
         File f = new File(s.dir, file != null ? file : name.replace('/', '_').replace('\\', '_'));
         return f.isFile() ? new java.io.FileInputStream(f) : null;
     }

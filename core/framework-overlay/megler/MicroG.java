@@ -29,6 +29,8 @@ public final class MicroG {
     private final HashMap<String, Running> running = new HashMap<>();
     /* The id of the latest start of each of GmsCore's services here (megler.Services.postStart). */
     private final HashMap<String, Integer> startIds = new HashMap<>();
+    /* Starts asked for and not yet done (under running's lock): a stop before the start reaches the main thread stops it. */
+    private final HashMap<String, Integer> starting = new HashMap<>();
     private final Map<ServiceConnection, Binding> bindings = new IdentityHashMap<>();
     private final PackageContext context;
     private Application application;
@@ -800,6 +802,7 @@ public final class MicroG {
             r.service.meglerAttach(context); r.service.onCreate();
             r.took = new long[] { theirs - began, loaded - theirs, SystemClock.uptimeMillis() - loaded };
         } catch (Exception | Error t) {
+            if (r != null && r.service != null) try { r.service.meglerEnded(); } catch (Throwable ignored) { }
             synchronized (failedAt) { failedAt.put(e.info.name, android.os.SystemClock.uptimeMillis()); }
             throw t;
         }
@@ -1388,7 +1391,12 @@ public final class MicroG {
     private void destroyIfUnused(Running r) {
         if (!r.started && r.clients == 0) {
             synchronized (running) { running.values().remove(r); }
-            r.service.onDestroy();
+            try { r.service.onDestroy(); }
+            catch (Processes.Exited e) { throw e; }
+            catch (Throwable t) { android.util.Log.e("MicroG", "onDestroy of a service failed", t); }
+            finally {
+                try { r.service.meglerEnded(); } catch (Throwable t) { android.util.Log.e("MicroG", "foreground end of a service failed", t); }
+            }
         }
     }
     /*
@@ -1422,10 +1430,21 @@ public final class MicroG {
             return new ComponentName(GooglePackages.GMS, e.info.name);
         }
         Intent copy = new Intent(intent);
-        Services.postStart(g.startIds, e.info.name, Later::onMain, id -> {
-            try { Running r = g.create(e); r.started = true; r.starts++; r.service.onStartCommand(copy, 0, id); }
-            catch (Throwable t) { if (!(t instanceof NotRestartedYet)) android.util.Log.e("MicroG", "Starting " + e.info.name + " failed", t); }
-        });
+        synchronized (g.running) {
+            Integer n = g.starting.get(e.info.name);
+            g.starting.put(e.info.name, n == null ? 1 : n + 1);
+            Services.postStart(g.startIds, e.info.name, Later::onMain, id -> {
+                try { Running r = g.create(e); r.started = true; r.starts++; r.service.onStartCommand(copy, 0, id); }
+                catch (Throwable t) { if (!(t instanceof NotRestartedYet)) android.util.Log.e("MicroG", "Starting " + e.info.name + " failed", t); }
+                finally {
+                    synchronized (g.running) {
+                        Integer left = g.starting.get(e.info.name);
+                        if (left != null && left <= 1) g.starting.remove(e.info.name);
+                        else if (left != null) g.starting.put(e.info.name, left - 1);
+                    }
+                }
+            });
+        }
         return new ComponentName(GooglePackages.GMS, e.info.name);
     }
     /* Android stops a service on its process's main thread, whichever thread asked, and later, never inside the call that asked
@@ -1438,14 +1457,17 @@ public final class MicroG {
         MicroG g = loaded(); Entry e = g == null ? null : g.find(intent, true);
         if (e == null) return false;
         if (remote()) { Ipc.stop(GooglePackages.GMS, theirs(intent)); return true; }
-        synchronized (g.running) { if (g.running.get(e.info.name) == null) return false; }
-        Later.onMain(() -> {
-            synchronized (g.making) {
-                Running r;
-                synchronized (g.running) { r = g.running.get(e.info.name); }
-                if (r != null) { r.started = false; g.destroyIfUnused(r); }
-            }
-        });
+        synchronized (g.running) {
+            Integer pending = g.starting.get(e.info.name);
+            if ((pending == null || pending <= 0) && g.running.get(e.info.name) == null) return false;
+            Later.onMain(() -> {
+                synchronized (g.making) {
+                    Running r;
+                    synchronized (g.running) { r = g.running.get(e.info.name); }
+                    if (r != null) { r.started = false; g.destroyIfUnused(r); }
+                }
+            });
+        }
         return true;
     }
     /** Service.stopSelfResult for GmsCore's services: 1 when it stops, 0 when a later start keeps it, -1 when it is none of theirs running here. */
@@ -1629,8 +1651,8 @@ public final class MicroG {
         @Override public boolean stopService(Intent i) { return Services.stop(i); }
         @Override public ComponentName startForegroundService(Intent i) { return Services.start(this, i); }
         @Override public void sendBroadcast(Intent i) { Broadcasts.send(this, i); }
-        @Override public void sendBroadcast(Intent i, String permission) { Broadcasts.send(this, i); }
-        @Override public void sendOrderedBroadcast(Intent i, String permission) { Broadcasts.send(this, i); }
+        @Override public void sendBroadcast(Intent i, String permission) { Broadcasts.send(this, i, permission); }
+        @Override public void sendOrderedBroadcast(Intent i, String permission) { Broadcasts.sendOrdered(this, i, permission, null, null, 0, null, null); }
         // Google Play services holds its permissions as a phone's system app does, whatever the app it is in holds: its own
         // checks (the location it uses for itself, the accounts, the text messages its SMS Retriever hears) are its own. The
         // app's context answers for the app (megler.Permissions); this one, a wrapper of it, would have answered for the app too.

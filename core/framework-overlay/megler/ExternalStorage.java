@@ -266,6 +266,16 @@ public final class ExternalStorage extends DocumentsProvider {
         File from = fileOf(sourceDocumentId), into = fileOf(targetParentDocumentId);
         if (!from.exists()) throw new FileNotFoundException("Missing file for " + sourceDocumentId);
         File to = unique(into, from.isDirectory() ? Document.MIME_TYPE_DIR : mimeOf(from), from.getName());
+        if (from.isDirectory()) {
+            try {
+                String source = from.getCanonicalPath(), target = to.getCanonicalPath();
+                String prefix = source + File.separator;
+                if (target.equalsIgnoreCase(source) || target.toLowerCase(Locale.ROOT).startsWith(prefix.toLowerCase(Locale.ROOT)))
+                    throw new IllegalArgumentException("Cannot copy a folder into itself: " + sourceDocumentId);
+            } catch (IOException e) {
+                throw new IllegalStateException("Failed to copy " + sourceDocumentId + ": " + e);
+            }
+        }
         try {
             copyTree(from, to);
         } catch (IOException e) {

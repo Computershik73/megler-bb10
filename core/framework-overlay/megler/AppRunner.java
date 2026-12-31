@@ -1333,6 +1333,14 @@ public final class AppRunner {
             startOwn(from, i, request, c);
             return;
         }
+        if (i.getComponent() != null && Native.packageName().equals(i.getComponent().getPackageName())) {
+            Manifest.Component disabled = Manifest.resolveIn(Manifest.activities, i);
+            if (disabled != null) {
+                android.util.Log.w("Megler", "startActivity " + i + ": " + disabled.name + " is disabled");
+                if (Native.platformApp()) { notHere(i, from instanceof Activity ? (Activity) from : top()); return; }
+                throw new ActivityNotFoundException("No Activity found to handle " + i + " (disabled)");
+            }
+        }
         // The phone's home screen (ACTION_MAIN with CATEGORY_HOME, of no activity of the app's own): the app goes to the back, as
         // on Android when the launcher comes in front, and nothing of it finishes (moveTaskToBack's way).
         if (isHome(i)) {
