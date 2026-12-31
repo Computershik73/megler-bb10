@@ -239,7 +239,7 @@ public final class Permissions {
         }
         say(permissions, results, ask);
         if (ask.isEmpty()) {
-            answer(activity, () -> activity.meglerPermissionsResult(code, permissions, results, fragment, false));
+            answer(activity, () -> deliver(activity, code, permissions, results, fragment, false));
             return;
         }
         Thread t = new Thread(() -> {
@@ -255,7 +255,7 @@ public final class Permissions {
             // leaves the app as it was, and an app that asks again in onResume does not ask for ever.)
             final boolean answered = changed;
             if (changed) Peers.permissionsChanged(true);
-            answer(activity, () -> activity.meglerPermissionsResult(code, permissions, results, fragment, answered));
+            answer(activity, () -> deliver(activity, code, permissions, results, fragment, answered));
         }, "megler-permissions");
         t.setDaemon(true);
         t.start();
@@ -271,11 +271,33 @@ public final class Permissions {
         final long until = android.os.SystemClock.uptimeMillis() + 2000;
         main().post(new Runnable() {
             @Override public void run() {
-                final android.view.View page = activity.getWindow() == null ? null : activity.getWindow().peekDecorView();
-                if (page != null && page.isLaidOut() || activity.isFinishing() || activity.isDestroyed() || android.os.SystemClock.uptimeMillis() >= until) tell.run();
+                final Activity a = current(activity);
+                final android.view.View page = a.getWindow() == null ? null : a.getWindow().peekDecorView();
+                if (page != null && page.isLaidOut() || a.isFinishing() || a.isDestroyed() || android.os.SystemClock.uptimeMillis() >= until) tell.run();
                 else main().postDelayed(this, 10);
             }
         });
+    }
+    private static final java.util.IdentityHashMap<Activity, Activity> sReplaced = new java.util.IdentityHashMap<>();
+    /** An activity made again in its place (AppRunner.relaunch): its pending answer is the new one's. */
+    static void replaced(Activity old, Activity now) { synchronized (sReplaced) { sReplaced.put(old, now); } }
+    private static Activity current(Activity a) {
+        synchronized (sReplaced) { for (Activity n; (n = sReplaced.get(a)) != null && n != a; ) a = n; }
+        return a;
+    }
+    private static void deliver(Activity activity, int code, String[] permissions, int[] results, Object fragment, boolean answered) {
+        final Activity target = current(activity);
+        Object f = fragment;
+        if (f instanceof android.app.Fragment) {
+            android.app.Fragment old = (android.app.Fragment) f;
+            final String who = old.meglerWho();
+            if (old.getActivity() != target && who != null && target.getFragmentManager() != null) {
+                android.app.Fragment nf = target.meglerFragmentByWho(who);
+                if (nf != null) f = nf;
+            }
+        }
+        if (target == activity) synchronized (sReplaced) { sReplaced.remove(activity); }
+        target.meglerPermissionsResult(code, permissions, results, f, answered);
     }
 
     /** In the log: what was asked for and how it stands; with `ask`, which groups the user is asked about. */

@@ -850,7 +850,7 @@ public final class ViewRoot implements ViewParent {
         }
         mView.measure(ws, hs);
         mInLayout = true;
-        mView.layout(0, 0, w, h);
+        mView.layout(0, 0, mView.getMeasuredWidth(), mView.getMeasuredHeight());
         mHandlingLayoutInLayoutRequest = false;
         final ArrayList<View> again = validLayoutRequesters(true);
         if (!again.isEmpty()) {
@@ -2152,8 +2152,24 @@ public final class ViewRoot implements ViewParent {
         sTouchX = e.getRawX();
         sTouchY = e.getRawY();
         if (Drag.touch(e)) return true;
-        if (am == MotionEvent.ACTION_DOWN) View.meglerTooltipGoes(null);
-        if (am == MotionEvent.ACTION_DOWN || sTouchTarget == null || sTouchTarget.mRemoved) {
+        if (am == MotionEvent.ACTION_DOWN) {
+            View.meglerTooltipGoes(null);
+            if (sTouchTarget != null) {
+                // a new finger down while one is going on: the window that had it is told it is cancelled, as Android's input dispatcher does
+                if (!sTouchTarget.mRemoved) {
+                    MotionEvent c = MotionEvent.obtain(e);
+                    c.setAction(MotionEvent.ACTION_CANCEL);
+                    c.offsetLocation(-sTouchTarget.mX, -sTouchTarget.mY);
+                    if (!sTouchTarget.queueInput(c)) sTouchTarget.mView.dispatchTouchEvent(c);
+                }
+                sTouchTarget = null;
+            }
+        } else if (sTouchTarget == null || sTouchTarget.mRemoved) {
+            // (A move or up whose window is gone is nobody's: it is not given to a window that never saw the down.)
+            sTouchTarget = null;
+            return false;
+        }
+        if (am == MotionEvent.ACTION_DOWN) {
             sTouchTarget = null;
             float x = e.getRawX(), y = e.getRawY();
             for (int i = sRoots.size() - 1; i >= 0; i--) {
@@ -2176,7 +2192,7 @@ public final class ViewRoot implements ViewParent {
                     r.mView.dispatchTouchEvent(o);
                 }
             }
-            if (am != MotionEvent.ACTION_DOWN && sTouchTarget == null) return false;
+            if (sTouchTarget == null) return false;
         }
         ViewRoot r = sTouchTarget;
         if (r == null) return false;
@@ -2228,6 +2244,10 @@ public final class ViewRoot implements ViewParent {
     private boolean keyNow(KeyEvent e) {
         final int code = e.getKeyCode();
         final boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (code == KeyEvent.KEYCODE_BACK && mView instanceof DecorView) {
+            final android.view.Window w = ((DecorView) mView).getWindowMegler();
+            if (w != null && w.meglerDispatchBackKey(e)) return true;
+        }
         if (sTouchMode && (down || e.getAction() == KeyEvent.ACTION_MULTIPLE) && (e.getFlags() & KeyEvent.FLAG_KEEP_TOUCH_MODE) == 0) {
             if (e.hasNoModifiers() && movesFocus(code)) { if (ensureTouchMode(false)) return true; }
             else if (e.getUnicodeChar() > 0) ensureTouchMode(false);
