@@ -149,7 +149,7 @@ public final class PendingIntent implements android.os.Parcelable {
         else if (mKind == 0 && mBefore != null) mContext.startActivities(meglerAll(i));
         else if (mKind == 0) mContext.startActivity(i);
         // (A receiver finds the code the sender gave in getResultCode: an app that sends a text message hears by it whether it went.)
-        else if (mKind == 1) { if (code != 0) megler.Broadcasts.send(mContext, i, requiredPermission, code); else if (requiredPermission != null) mContext.sendBroadcast(i, requiredPermission); else mContext.sendBroadcast(i); }
+        else if (mKind == 1) megler.Broadcasts.send(mContext, i, requiredPermission, code);
         else mContext.startService(i);
         if (f != null) {
             Runnable finished = () -> f.onSendFinished(this, i, mKind == 1 ? code : 0, null, null);

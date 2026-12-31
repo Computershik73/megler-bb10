@@ -24,6 +24,8 @@
     // its result receiver (megler.Broadcasts.sendOrdered). Play Store sends its own receivers one as it takes an install up.
     // The user and the app-op do not matter here: there is one user, and every broadcast is the app's own. The options say
     // whether the receivers are told who sent it (BroadcastOptions.setShareIdentityEnabled, megler.Broadcasts.sharedSender).
+    @Override public void sendBroadcast(android.content.Intent i, String perm) { Broadcasts.send(this, i, perm); }
+    @Override public void sendOrderedBroadcast(android.content.Intent i, String perm) { Broadcasts.sendOrdered(this, i, perm, null, null, 0, null, null); }
     @Override public void sendBroadcast(android.content.Intent i, String perm, int appOp) { Broadcasts.send(this, i, perm); }
     @Override public void sendBroadcast(android.content.Intent i, String perm, android.os.Bundle options) { Broadcasts.send(this, i, perm, options); }
     @Override public void sendBroadcastAsUser(android.content.Intent i, android.os.UserHandle u) { Broadcasts.send(this, i); }

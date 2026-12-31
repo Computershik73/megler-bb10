@@ -72,7 +72,7 @@ public final class Accounts {
         File f = file();
         long time = f.lastModified(), length = f.length();
         sLooked = android.os.SystemClock.uptimeMillis();
-        if (time == sTime && length == sLength) return false;
+        if (!now && time == sTime && length == sLength) return false;
         sTime = time;
         sLength = length;
         ArrayList<Entry> read = new ArrayList<>();

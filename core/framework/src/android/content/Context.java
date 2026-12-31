@@ -142,8 +142,8 @@ public abstract class Context {
     public void startActivity(Intent intent, Bundle options) { startActivity(intent); }
     public void startActivities(Intent[] intents) { startActivities(intents, null); }
     public void startActivities(Intent[] intents, Bundle options) { megler.AppRunner.startActivities(this, intents, options); }
-    public void sendBroadcast(Intent i, String perm) { sendBroadcast(i); }
-    public void sendOrderedBroadcast(Intent i, String perm) { sendBroadcast(i); }
+    public void sendBroadcast(Intent i, String perm) { megler.Broadcasts.send(this, i, perm); }
+    public void sendOrderedBroadcast(Intent i, String perm) { megler.Broadcasts.sendOrdered(this, i, perm, null, null, 0, null, null); }
     public void sendStickyBroadcast(Intent i) { megler.Broadcasts.keep(i); sendBroadcast(i); }
     public Intent registerReceiver(BroadcastReceiver r, IntentFilter f, int flags) { return registerReceiver(r, f); }
     /* With a Handler, the receiver hears on its thread (megler.Broadcasts). */

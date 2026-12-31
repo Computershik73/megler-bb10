@@ -1767,11 +1767,21 @@ public final class MediaProvider extends ContentProvider {
             }
         }
         if (values.containsKey("_data") && values.getAsString("_data") != null && !v.containsKey("_data")) {
-            File to = new File(canonical(values.getAsString("_data")));
-            if (!to.getPath().equalsIgnoreCase(f.getPath()) && (to.exists() || f.renameTo(to))) {
-                ContentValues d = describe(to.getPath(), to.length(), seconds(to), r.owner, -1);
-                for (String k : new String[] { "_data", "_display_name", "title", "relative_path", "bucket_id", "bucket_display_name", "is_download", "megler_folder" })
-                    putValue(v, k, d.get(k));
+            String path = canonical(values.getAsString("_data"));
+            if (path != null && path.startsWith(ROOT + "/")) {
+                File to = new File(path);
+                boolean free = DatabaseUtils.longForQuery(db(), "SELECT COUNT(*) FROM files WHERE _data = ? AND _id != " + r.id,
+                        new String[] { to.getPath() }) == 0;
+                boolean moved = false;
+                if (free && !to.getPath().equalsIgnoreCase(f.getPath())) {
+                    if (to.exists()) moved = to.isFile() && !f.exists();
+                    else moved = f.isFile() && f.renameTo(to);
+                }
+                if (moved) {
+                    ContentValues d = describe(to.getPath(), to.length(), seconds(to), r.owner, -1);
+                    for (String k : new String[] { "_data", "_display_name", "title", "relative_path", "bucket_id", "bucket_display_name", "is_download", "megler_folder" })
+                        putValue(v, k, d.get(k));
+                }
             }
         }
         // (Nothing of it an app may set: no row was changed.)

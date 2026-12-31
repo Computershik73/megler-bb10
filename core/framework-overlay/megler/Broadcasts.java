@@ -395,6 +395,10 @@ public final class Broadcasts {
     private static boolean enabled(Context ctx, Manifest.Component c) {
         int state = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
         try { state = ctx.getPackageManager().getComponentEnabledSetting(new ComponentName(ctx.getPackageName(), c.name)); } catch (Throwable t) { }
-        return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && c.enabled;
+        if (state != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        if (c.enabledResource != 0) {
+            try { return ctx.getResources().getBoolean(c.enabledResource); } catch (RuntimeException e) { }
+        }
+        return c.enabled;
     }
 }

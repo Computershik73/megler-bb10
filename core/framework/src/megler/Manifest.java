@@ -379,7 +379,13 @@ public final class Manifest {
         // Activity's launcher asks the browser it found, com.android.browser, for its site by package, and MangaDex, whose
         // launcher has a filter for that site, was started again and again by its own request, its screen left blank.)
         if (i.getComponent() == null && i.getPackage() != null && !i.getPackage().equals(megler.Native.packageName())) return null;
-        return resolveIn(activities, i);
+        if (i.getComponent() != null) {
+            Component c = resolveIn(activities, i);
+            return c != null && android.content.pm.PackageManager.enabledNow(c) ? c : null;
+        }
+        for (Component c : activities) for (Filter f : c.filters)
+            if (matches(f, i) && android.content.pm.PackageManager.enabledNow(c)) return c;
+        return null;
     }
     /** The activity of these an explicit or implicit intent would open, or null. */
     public static Component resolveIn(java.util.List<Component> list, android.content.Intent i) {
