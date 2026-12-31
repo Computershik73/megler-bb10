@@ -73,6 +73,8 @@
  "bb10.app.data": "Данные",
  "bb10.app.cache": "Кэш",
  "bb10.app.measuredOn": "Измерено",
+ "app.state.installed.this": "Установлено (этим) Megler {version}",
+ "app.state.installed": "Установлено Megler {version}",
  "bb10.checks": "Проверки",
  "bb10.checks.about": "Проба: как на этом телефоне может работать код Android, с замерами; его строки показываются, когда он закончит (около минуты). Полная самопроверка ядра здесь -- отдельная программа (mg_tests, тестовый комплект).",
  "ota.summary.none": "На GitHub пока нет Megler для BlackBerry 10 (файла Megler-BB10-<версия>.bar в выпуске)",

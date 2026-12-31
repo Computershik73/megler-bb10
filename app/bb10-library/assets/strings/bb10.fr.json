@@ -73,6 +73,8 @@
  "bb10.app.data": "Données",
  "bb10.app.cache": "Cache",
  "bb10.app.measuredOn": "Mesuré le",
+ "app.state.installed.this": "Installée par (ce) Megler {version}",
+ "app.state.installed": "Installée par Megler {version}",
  "bb10.checks": "Vérifications",
  "bb10.checks.about": "Sonde : comment le code Android peut fonctionner sur ce téléphone, avec des mesures ; ses lignes s'affichent quand elle a fini (environ une minute). L'autotest complet du noyau est ici un programme à part (mg_tests, le kit de test).",
  "ota.summary.none": "GitHub n'a pas encore de Megler pour BlackBerry 10 (Megler-BB10-<version>.bar d'une publication)",
