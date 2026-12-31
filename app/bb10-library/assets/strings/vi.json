@@ -305,7 +305,7 @@
   "app.unreadable": "Không đọc được APK này",
   "app.uninstallApp": "Gỡ cài đặt",
   "app.uninstallApp.title": "Gỡ cài đặt {app}?",
-  "app.uninstallApp.message": "Ứng dụng được gỡ khỏi điện thoại và khỏi thư viện Megler. Bản sao APK của Megler bị xóa; để cài hoặc cập nhật lại, bạn sẽ phải thêm nó lần nữa.",
+  "app.uninstallApp.message": "Đang xóa {app} khỏi cả Màn hình chính và thư viện Megler. Tệp APK cũng đang bị xóa.",
   "app.uninstallApp.data.title": "Xóa luôn dữ liệu của {app}?",
   "app.uninstallApp.data.message": "Dữ liệu của nó trong bộ nhớ Android — bản lưu, cài đặt và tệp — có thể được giữ hoặc xóa. Nếu giữ, khi thêm lại ứng dụng sẽ thấy mọi thứ như cũ; nếu xóa, ứng dụng bắt đầu lại từ đầu.",
   "app.uninstallApp.removeData": "Xóa dữ liệu",
