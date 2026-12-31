@@ -89,5 +89,6 @@
  "app.uninstallApp.message": "要卸载此应用吗？",
  "bb10.archive": "归档",
  "bb10.archive.title": "归档 {app}？",
- "bb10.archive.message": "要归档此应用吗？您的个人数据将被保留"
+ "bb10.archive.message": "要归档此应用吗？您的个人数据将被保留",
+ "app.state.notInstalled": "未安装"
 }

@@ -89,5 +89,6 @@
  "app.uninstallApp.message": "Bạn có muốn gỡ cài đặt ứng dụng này không?",
  "bb10.archive": "Lưu trữ",
  "bb10.archive.title": "Lưu trữ {app}?",
- "bb10.archive.message": "Bạn có muốn lưu trữ ứng dụng này không? Dữ liệu cá nhân của bạn sẽ được giữ lại"
+ "bb10.archive.message": "Bạn có muốn lưu trữ ứng dụng này không? Dữ liệu cá nhân của bạn sẽ được giữ lại",
+ "app.state.notInstalled": "Chưa cài đặt"
 }

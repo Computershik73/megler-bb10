@@ -120,7 +120,7 @@ Page {
                 }
             }
             Label {
-                text: a.home ? megler.tf("app.state.installed", { "version": (a.homeVersion || "").split(" ").pop() || megler.version }) : megler.t("app.state.notInstalled")
+                text: megler.busy ? megler.status : (a.home ? megler.tf("app.state.installed", { "version": (a.homeVersion || "").split(" ").pop() || megler.version }) : megler.t("app.state.notInstalled"))
                 multiline: true
             }
             Label {
@@ -128,12 +128,6 @@ Page {
                 text: megler.tf("app.footer.cannotRun", { "why": a.reason || "" })
                 multiline: true
                 textStyle.color: Color.Red
-            }
-            Label {
-                visible: megler.busy
-                text: megler.status
-                multiline: true
-                textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
             Header {
                 title: megler.t("app.manage.section")

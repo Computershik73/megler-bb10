@@ -89,5 +89,6 @@
  "app.uninstallApp.message": "Deseja desinstalar este app?",
  "bb10.archive": "Arquivar",
  "bb10.archive.title": "Arquivar {app}?",
- "bb10.archive.message": "Deseja arquivar este app? Seus dados pessoais serão salvos"
+ "bb10.archive.message": "Deseja arquivar este app? Seus dados pessoais serão salvos",
+ "app.state.notInstalled": "Não instalado"
 }
