@@ -5,7 +5,7 @@ Android apps on BlackBerry 10 (QNX 8, ARMv7), by the core of
 BlackBerry process, and the core stands in for the Linux kernel, bionic and the system's services. BlackBerry's own Android
 runtime (4.3) is not used.
 
-**State, 2027-01-01.** The library, now 0.1.0.95, installs APKs, each an app of its own on the home screen. What ran on a
+**State, 2027-01-01.** The library, now 0.1.0.96, installs APKs, each an app of its own on the home screen. What ran on a
 BlackBerry Leap with 10.3.3, with the versions up to 0.1.0.50: Google Play with an account signed in, TikTok Lite at 25 to 30
 frames a second, Reddit, AIDA64, Google's Calculator, Android's Settings, a WebView of Chromium's, sound behind other apps,
 notifications and chats in the Hub, of closed apps too ([docs/PUSH-BB10.md](docs/PUSH-BB10.md)), BlackBerry's keyboard, its file picker and camera. On a BlackBerry Classic, by

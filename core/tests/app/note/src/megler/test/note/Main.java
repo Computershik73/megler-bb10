@@ -91,11 +91,15 @@ public class Main extends Activity {
         kept.edit().putBoolean("second", !second).apply();
         // (With a file of the name `painted` in the app's folder: colours in the place of the camera's picture in the view, for looking at the screen.)
         painted = new File(getFilesDir(), "painted").exists() || new File("/data/local/tmp/painted").exists() || new File(getExternalFilesDir(null), "painted").exists();
+        // (And of the name `plain`: the camera's picture in the view alone, as a messenger's own camera has it, for fifteen seconds -- no glow, no film.)
+        plain = new File(getFilesDir(), "plain").exists() || new File(getExternalFilesDir(null), "plain").exists();
+        // (`photo`, beside `plain`: what a messenger's editor does with a photo of its camera's, in the middle of the preview.)
+        if (plain && (new File(getFilesDir(), "photo").exists() || new File(getExternalFilesDir(null), "photo").exists())) clock.postDelayed(this::photo, 5000);
         final android.widget.FrameLayout all = new android.widget.FrameLayout(this);
         all.addView(round);
         // (Telegram has a glow run round the voice panel meanwhile, a RuntimeShader's; and a clock.)
         glow = new Glow(this);
-        all.addView(glow, new android.widget.FrameLayout.LayoutParams(-1, 155, android.view.Gravity.BOTTOM));
+        if (!plain) all.addView(glow, new android.widget.FrameLayout.LayoutParams(-1, 155, android.view.Gravity.BOTTOM));
         setContentView(all);
         clock.postDelayed(tick, 100);
         round.texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
@@ -110,8 +114,59 @@ public class Main extends Activity {
             @Override public void onSurfaceTextureUpdated(SurfaceTexture t) { shown++; }
         });
     }
+    /**
+     * A photo of 3072x1728 made, written as a JPEG file, read and stood upright, on a thread of its own, while the camera goes on; and what others wait for meanwhile: an AsyncTask handed over by the
+     * main thread, a thread begun and a file written by a thread of the background.
+     */
+    private volatile boolean editing;
+    private long handed, begunLate, fileLate;
+    private void photo() {
+        editing = true;
+        final Runnable asks = new Runnable() {
+            @SuppressWarnings("deprecation") @Override public void run() {
+                if (!editing) return;
+                final long t = System.nanoTime();
+                new android.os.AsyncTask<Void, Void, Void>() {
+                    @Override protected Void doInBackground(Void... v) {
+                        final long a = System.nanoTime();
+                        try (java.io.FileOutputStream o = new java.io.FileOutputStream(new File(getCacheDir(), "small"))) { o.write(1); } catch (java.io.IOException e) { Log.w(T, e); }
+                        fileLate = Math.max(fileLate, System.nanoTime() - a);
+                        return null;
+                    }
+                }.execute();
+                handed = Math.max(handed, System.nanoTime() - t);
+                final long b = System.nanoTime();
+                new Thread(() -> begunLate = Math.max(begunLate, System.nanoTime() - b)).start();
+                clock.postDelayed(this, 50);
+            }
+        };
+        clock.post(asks);
+        new Thread(() -> {
+            try {
+                final long t0 = System.nanoTime();
+                final android.graphics.Bitmap made = android.graphics.Bitmap.createBitmap(3072, 1728, android.graphics.Bitmap.Config.ARGB_8888);
+                final android.graphics.Canvas c = new android.graphics.Canvas(made);
+                final android.graphics.Paint p = new android.graphics.Paint();
+                for (int i = 0; i < 48; i++) { p.setColor(0xFF000000 | i * 0x051F3B); c.drawRect(i * 64, 0, i * 64 + 64, 1728 - i * 20, p); }
+                final File f = new File(getCacheDir(), "photo.jpg");
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { made.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, o); }
+                final long t1 = System.nanoTime();
+                final android.graphics.Bitmap read = android.graphics.BitmapFactory.decodeFile(f.getPath());
+                final long t2 = System.nanoTime();
+                final android.graphics.Matrix m = new android.graphics.Matrix();
+                m.setRotate(90);
+                final android.graphics.Bitmap up = android.graphics.Bitmap.createBitmap(read, 0, 0, read.getWidth(), read.getHeight(), m, true);
+                final long t3 = System.nanoTime();
+                editing = false;
+                final boolean right = up.getWidth() == 1728 && up.getHeight() == 3072 && up.getPixel(1700, 32) == read.getPixel(32, 27);
+                said("photo", right, String.format(Locale.ROOT, "made and written in %d ms, %d KB; read in %d, stood upright in %d; meanwhile, the longest: an AsyncTask handed over %d ms, its file written %d, a thread begun %d",
+                        (t1 - t0) / 1000000, f.length() / 1024, (t2 - t1) / 1000000, (t3 - t2) / 1000000, handed / 1000000, fileLate / 1000000, begunLate / 1000000));
+            } catch (Throwable e) { editing = false; said("photo", false, e.toString()); }
+        }, "photo").start();
+    }
+
     private volatile int shown;
-    private boolean second, painted;
+    private boolean second, painted, plain;
     private Glow glow;
     private final Handler clock = new Handler(android.os.Looper.getMainLooper());
     private long asked, latest;
@@ -305,13 +360,14 @@ public class Main extends Activity {
             from.getTransformMatrix(st);
             final long t1 = System.nanoTime();
             try {
-                if (film == null) {
+                if (film == null && plain && began == 0) began = SystemClock.uptimeMillis();
+                if (film == null && !plain) {
                     began = SystemClock.uptimeMillis();
                     film = new Film(EGL14.eglGetCurrentContext(), texture[0]);
                     film.start();
                 }
             } catch (Throwable t) { said("film", false, t.toString()); Log.w(T, t); end(); return; }
-            film.frame(st.clone(), from.getTimestamp());
+            if (film != null) film.frame(st.clone(), from.getTimestamp());
             GLES20.glViewport(0, 0, 720, 720);
             draw(program, texture[0], st);
             if (painted) {
@@ -325,7 +381,7 @@ public class Main extends Activity {
             drew += t2 - t1;
             swapped += System.nanoTime() - t2;
             frames++;
-            if (SystemClock.uptimeMillis() - began > SECONDS * 1000) end();
+            if (SystemClock.uptimeMillis() - began > (plain ? 3 * SECONDS : SECONDS) * 1000) end();
         }
 
         private void end() {

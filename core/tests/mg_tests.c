@@ -12815,6 +12815,16 @@ static void test_libc_odds(void)
             CHECK(readlink_("/proc/4242/exe", path, sizeof(path) - 1) == (long)strlen(exe) && !strcmp(path, exe));
             memset(st, 0, sizeof(st));
             CHECK(lstat64_("/proc/cpuinfo", st) == 0 && (guest_stat_mode(st) & 0170000u) == 0100000u);
+            {
+                /* The processor by its own number: a Krait is none that has ARMv8's instructions; and as before where the system does not say. */
+                char one[400];
+                mg_bionic_cpuinfo_arm(one, sizeof(one), 1, 0x511F04D4u, true);
+                CHECK(strstr(one, "processor\t: 1\n") && strstr(one, "CPU implementer\t: 0x51\nCPU architecture: 7\nCPU variant\t: 0x1\nCPU part\t: 0x04d\nCPU revision\t: 4\n\n") && strstr(one, " idiva "));
+                mg_bionic_cpuinfo_arm(one, sizeof(one), 0, 0, true);
+                CHECK(strstr(one, "CPU implementer\t: 0x41\nCPU architecture: 7\nCPU variant\t: 0x0\nCPU part\t: 0xd03\nCPU revision\t: 4\n\n") != NULL);
+                mg_bionic_cpuinfo_arm(one, sizeof(one), 0, 0, false);
+                CHECK(strstr(one, "CPU part\t: 0xc09\n") && !strstr(one, "idiva"));
+            }
             CHECK(lstat64_("/proc/self/no-such-link", st) == -1);
         }
         CHECK(aux && aux(31) != 0 && aux(17) == 100 && aux(11) == 10100 && aux(14) == 10100);
@@ -14691,6 +14701,38 @@ static int camera_news(mg_jcamera *c, int want, int ms)
 
 static i32 camera_number(const u8 *p) { return (i32)(p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24); }
 
+/* mg_jcamera_nv12_of: the rows as they are, the chroma's pairs the other way round, and all of it mirrored when asked; nothing past a row's width. */
+static bool camera_nv12_exact(void)
+{
+    static const int sizes[][3] = { { 64, 32, 64 }, { 70, 46, 128 }, { 2, 2, 2 }, { 1280, 720, 1280 }, { 38, 6, 48 } };
+    bool ok = true;
+    u32 seed = 777;
+    size_t s;
+    for (s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+        const int w = sizes[s][0], h = sizes[s][1], stride = sizes[s][2], all = stride * h * 3 / 2;
+        u8 *from = (u8 *)mg_alloc((size_t)(w * h * 3 / 2)), *to = (u8 *)mg_alloc((size_t)all);
+        int i, m, x, y;
+        for (i = 0; i < w * h * 3 / 2; i++) from[i] = (u8)((seed = seed * 1103515245u + 12345u) >> 16);
+        for (m = 0; m < 2; m++) {
+            bool right = true;
+            memset(to, 0xA5, (size_t)all);
+            mg_jcamera_nv12_of(from, w, h, m == 1, to, to + stride * h, stride);
+            for (y = 0; y < h && right; y++)
+                for (x = 0; x < stride; x++) right = right && to[y * stride + x] == (x >= w ? 0xA5 : from[y * w + (m ? w - 1 - x : x)]);
+            for (y = 0; y < h / 2 && right; y++)
+                for (x = 0; x < stride; x += 2) {
+                    const u8 *p = to + stride * (h + y) + x, *q = from + w * (h + y) + (m ? w - 2 - x : x);
+                    right = right && (x >= w ? p[0] == 0xA5 && p[1] == 0xA5 : p[0] == q[1] && p[1] == q[0]);
+                }
+            if (!right) say("  a %dx%d picture%s is not the one it was made of", w, h, m ? " mirrored" : "");
+            ok = ok && right;
+        }
+        free(from);
+        free(to);
+    }
+    return ok;
+}
+
 static u8 camera_clamp(int v) { return (u8)(v < 0 ? 0 : v > 255 ? 255 : v); }
 
 /*
@@ -14818,6 +14860,7 @@ static void test_camera(void)
     CHECK(all);
     CHECK(!mg_jcamera_render(c, bgra, 320, 240, 320 * 4, 90, false));
     CHECK(camera_render_exact());
+    CHECK(camera_nv12_exact());
     /* Held for a view: the same picture drawn from the copy, which stays as it was while the camera goes on. */
     CHECK(mg_jcamera_view_size(c) == 0 && mg_jcamera_hold_view(c) && mg_jcamera_view_size(c) == (320 << 16 | 240));
     {

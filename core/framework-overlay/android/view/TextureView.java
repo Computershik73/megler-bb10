@@ -36,6 +36,7 @@ public class TextureView extends View {
     private final Matrix mMatrix = new Matrix();
     private Paint mLayerPaint;
     private final Paint mPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private static final Paint BLACK = new Paint();
     /*
      * The stamp of the frame in memory the view last drew (SurfaceTexture.meglerFront's), 0 for none: the listener hears of each
      * new one the view draws, as Android's TextureView tells it at each draw that took a new frame. It went by the bitmap,
@@ -220,6 +221,8 @@ public class TextureView extends View {
             int turn = t.meglerTurn(), w = getWidth(), h = getHeight();
             megler.media.Turn.canvas(c, turn, w, h);
             boolean aside = megler.media.Turn.aside(turn);
+            // (An opaque view shows the producer's colours whatever their alpha: over black, a premultiplied picture is just that.)
+            if (t.meglerGpuDrawn() && isOpaque() && (p == null || p.getAlpha() == 255)) c.drawRect(0, 0, aside ? h : w, aside ? w : h, BLACK);
             c.meglerDrawTexture(t.meglerGpuIdGiven(), 0, 0, aside ? h : w, aside ? w : h, p != null ? p.getAlpha() : 255);
             c.restoreToCount(save);
             return;

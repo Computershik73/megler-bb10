@@ -1919,6 +1919,22 @@ typedef struct megler_gfx_host {
      * returned neither is called again.)
      */
     void *(MEGLER_CB *shader_program)(void *user, const megler_gfx_program *program);
+
+    /*
+     * Optional, with gl_memory and draw_texture: a picture that an app's OpenGL ES drew on `memory` (gl_memory's) is the newest of the texture `texture_id` from now on, drawn by draw_texture straight
+     * from there, its rows from the top, premultiplied; nothing is copied. The drawing is finished. False: not here, and the core takes it out of the memory. gl_memory_free: whether that
+     * memory may be drawn on again, which the shell does not show any more; the core draws on another meanwhile. gl_memory_gone may come while it is the newest still: it stays until another is.
+     */
+    bool (MEGLER_CB *gl_memory_show)(void *user, void *memory, int texture_id);
+    bool (MEGLER_CB *gl_memory_free)(void *user, void *memory);
+    /*
+     * Optional: a picture of width x height in NV12 (BT.601, video range) in memory that the core writes and OpenGL ES samples as it lies: a camera's, for an app that draws it itself. `*pool` is
+     * the caller's, NULL at first: where its pictures come from, as many as it needs. *luma and *chroma: both with rows of *stride; *image: an EGLImage of it on the default display. NULL: none.
+     * camera_picture_done: nobody shows it any more, and it may be written again a little later. camera_pool_done: no more of them; those that are out still come back.
+     */
+    void *(MEGLER_CB *camera_picture)(void *user, void **pool, int width, int height, uint8_t **luma, uint8_t **chroma, int *stride, void **image);
+    void (MEGLER_CB *camera_picture_done)(void *user, void *picture);
+    void (MEGLER_CB *camera_pool_done)(void *user, void **pool);
 } megler_gfx_host;
 
 /*

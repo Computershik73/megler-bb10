@@ -279,6 +279,7 @@ bool mg_egl_external_upload(u32 external, u32 *helper, void **image, int *helper
  * with the context they were made in current, as Android's SurfaceTexture.detachFromGLContext asks it to be.
  */
 bool mg_egl_external_upload_flushed(u32 external, u32 *helper, void **image, int *helper_w, int *helper_h, const u8 *rgba, int w, int h);
+bool mg_egl_external_image(u32 external, void *image);
 void mg_egl_external_forget(u32 *helper, void **image);
 /*
  * The same with a picture that is in a hardware buffer (an image reader's: ndk/mg_image_reader.h), on the graphics processor or

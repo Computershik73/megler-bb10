@@ -203,7 +203,7 @@ modes, browser and links defaults, data ZIPs.
 - WebView: Chromium's APK is not in the root yet (an app making one at start ends).
 - GL views of Java apps are read back and composed in software (~274 ms a frame at
   first); a Screen window per GL layer would avoid it.
-- Camera picture orientation unchecked (BB10 lists sizes upright); MediaCodec (video
+- Camera picture orientation: see 0.1.0.96 (BB10 lists sizes upright); MediaCodec (video
   decoding) has no host yet.
 - Start costs left: boot class path and ICU loaded and rewritten each start (~1.2 s);
   stop-the-world GC (no write watch on QNX); AndroidX recreating an activity for its
@@ -2422,3 +2422,54 @@ Leap so (2027-01-01). In the logs at hand 2.26.49.97 was linked on 2026-12-28 an
 **A Passport with the flag webview-gpu**: the window's context is of OpenGL ES 3 there, as ANGLE takes the display for (issue 8).
 
 Open: Play Games asks for newer Google Play services than the 26.41.31 in the package; YouTube's "There was a problem while playing" on a Z10 (the log was of a start alone).
+
+## 0.1.0.96: how a camera's pictures lie (2027-01-01, on a Leap by numbers)
+
+**A phone's camera gave its pictures upright and said they were to be turned.** BlackBerry's camera service makes up for how a camera is mounted (90 degrees at the back of a Leap or a Z10, 270 at the front): a viewfinder no turn is asked of gives pictures that are upright, 720x1280
+(`camera_api.h`, camera_get_native_orientation, its first scenario). `camera.c` told the core the mounting all the same, and an Android app turns by it. `probe/camturn.c` measures it without keeping a picture: with the turn 90 the front camera's picture is the other one turned by 90 (likeness
+1.00 of grids of mean lights), 512x288 in place of 288x512. Now the service is asked for the turn back (360 less the mounting) and sizes are told the other way round, so that pictures lie as the sensor has them, as megler.h and Android want. The service takes its sizes upright whatever the turn,
+and the size has to be set before the turn. megler.test.camera's step "parameters" failed on the Leap for the upright sizes and passes. Square phones have their cameras mounted upright: nothing changes there. What an app's picture looks like now has not been looked at on a screen yet.
+
+**Photos.** A photo's file lies as the sensor has it and says its turn itself (Exif 6 and 8). Its settings were refused as a whole for a turn of 0 among them (error 22), and the core made a photo of a viewfinder picture in its place. The sizes it lists are not all kept: with 1200x1600 taken the front
+camera's file is 1536x864 all the same.
+
+**WhatsApp's own picture in a video call** was 16:9 too wide on a Lumia 650 (megler-w10m 58e5548b2, in the shared framework): an app that draws the camera's SurfaceTexture itself is to find the turn in getTransformMatrix. On a square phone there is no turn.
+
+**A service is bound from the moment bindService returns** (megler-w10m cdb180d67): IT Home closed ten seconds after its start.
+
+**A camera that an app draws itself, and a TextureView's OpenGL ES frames, without copies.** Messenger's own camera came to a Leap's screen 1 to 3 times a second (1280x720 by Camera2, two compiles beside it). Each picture was turned into colour by the processor, its bytes put in another
+order and sent up; and what the app drew for its TextureView was waited for, copied out, turned round and sent up again. Now the picture is written in NV12 into a buffer of Screen's that OpenGL ES samples as it lies (`megler_gfx_host.camera_picture`, video.c's buffers), and the frame is
+drawn by the views from the pixmap it is in (`gl_memory_show`, three of them in turn). The frame is flushed and not waited for. megler.test.note on the Leap, its second interface, 1280x720 asked at 30 a second:
+
+| | before | now |
+|---|---|---|
+| beside a film being encoded and a shader that fills the graphics processor | 46 frames in 5.1 s; 34 ms for the camera's picture, 73 the swap | 99 in 5.0 s; 2.6 and 48 |
+| alone (a file `plain` in the app's folder) | | 447 in 15.0 s, 444 shown; 0.6 and 11 |
+
+The first interface, 640x480 at 15 a second: 225 and 226 in 15 s. One run of it, the first after the app was installed, had 64; three others did not, and why is not known. The flags `no-camera-pictures`, `no-gl-memory-show`, `gl-memory-finish`. The log says every 10 s what a frame took.
+
+**A compile beside the app that is opened after it.** With Megler on the screen a compile was begun "beside" whatever app still held the lock of the one in front, and never gave way to that app again: Messenger's own, 324 s long on the Leap, stood still for 5 s while Messenger was used. Megler
+has a lock of its own while it is on the screen (`aot/library-front.lock`), and the app's counts again as soon as it has not. Seen on the Leap: both compiles ended as an app came to the front.
+
+**Messenger ended after a photo was sent: an instruction of ARMv8's.** `libtorchmerged.so` (XNNPACK) at VCVTN.S32.F32. It chooses its assembly by the processor's number in /proc/cpuinfo, and Megler said 0x41/0xd03, a Cortex-A53, on every ARM32 phone that divides; XNNPACK's for that part
+is ARMv8's. The owner sent a photo with the mend, and Messenger went on (the Leap, 2027-01-01, 20:05). The file has the processor's own number now (`mg_cpu_arm_id`: QNX's system page). Windows and iOS say 0 still, which is as before: a Lumia 650's Cortex-A7 has the same fault waiting.
+
+**A photo stood upright.** In Messenger's editor the main thread stood for some 6 s behind a lock of a background thread that waited itself, files took 5 s to open, and one thread drew a bitmap of 3072x1728 by the stand-in's way for any matrix, 4.7 s of a processor. A quarter turn works out each row
+and column once now, in squares of 32 (`draw_quarter`), and the smooth way (smooth.c) hands it over where every pixel falls on one of the source's. megler.test.note (files `plain` and `photo`): the JPEG file of 3072x1728 stood upright in 390 ms, 1551 to 1695 before. What the others waited for in
+Messenger did not come about in that test, with the old drawing either (an AsyncTask handed over in 21 ms at the most).
+
+**Open: the storage stands still.** Messenger's next run had nothing of the 6 s in the editor (0.9 s at the most), and its main thread stood for 9 s as the camera's page opened, in calls for files: in those 20 s 147 files were opened in 72 s all in all, half of them over 131 ms, and 47 renamed or
+removed in 71 s, with the process at a quarter of the two processors. Nothing was being compiled.
+
+**Why: a name of more than 27 characters.** QNX's file system (qnx6) keeps such a name in a block of its own (4 KB), in one file of them for the whole partition, and looks for a free block there by reading that file on. Where a file with an
+old long name has gone, its block is the next to be given; the long name after it makes the file system go through every block behind it. The Leap has some 13,000 of them: **an empty file with a long name took 7.4 s, 5,887 reads of 8 KB, 47 MB**, with
+nothing of Megler's involved (`probe/newfile.c`; 2 to 11 ms else), and while that goes on nothing on the phone is made or renamed, and much is not opened. In Messenger's start it is one call of one thread, a rename or the making of a file, once or twice,
+4 to 10 s each; seen in about half of its cold starts.
+
+- How it was found: `probe/fsstall.c` (what waits, and the file system's own counts), `probe/whowaits.c` (each process' threads that wait, for what page or for whose answer, and the message itself that was sent: pidin stands still too), `probe/longname.c`
+  (the steps that bring a search about), `probe/longnames.c` (who has the long names: 5,519 in the apps' packages, 4,262 in the apps' data, 2,737 in Megler's shared folder, 1,137 in /var).
+- Not the cause, each measured: pages of libstartup.so (34.6 MB of code, met for the first time) read here and there -- they wait as everything does; free inodes; statvfs (1 ms, `probe/freespace.c`); the processor's queue (an open at priority 40 waited as long).
+- Tried and left out: libstartup.so brought into memory in turn beside its load. 2.5 to 10 s for its 34.6 MB, the searches as before, and the libraries after it came no sooner (four pairs of starts, some of them not complete).
+- Tried: the free blocks early in that file taken for good by small files. A search came in 2 of 6 starts after it; apps go on removing files with old long names, and each opens the next one.
+- What would end it for Megler's apps: no long name made on the disk. The files' names go through some fifteen functions of `mg_host_posix.c`; a name of more than 27 characters would be kept there by a short one, with a list of which is which for the folders' listings. Not
+  done: it changes how every app's files lie on the phone.

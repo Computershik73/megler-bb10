@@ -5449,6 +5449,197 @@ static gwebview *webview_of(int id, bool make)
 }
 
 /* The id's picture as the render thread last handed it over: false where there is none. (g_wv_lock held.) */
+/*
+ * Pictures that an app's OpenGL ES drew for a TextureView (megler_gfx_host.gl_memory, gl_memory_show): each a pixmap of Screen's, drawn by the views straight from there, as an EGLImage's
+ * texture, its rows from the top. Under g_wv_lock. One that its surface has given up stays while it is a texture's newest, and is let go of by the render thread, whose the texture is.
+ */
+typedef struct gmem {
+    screen_pixmap_t pix;
+    const void *px;
+    int w, h, stride;
+    EGLImageKHR image;
+    GLuint tex;                              /* the window's context's */
+    long long used;                          /* when it was last drawn by the views, or stopped being a texture's newest */
+    bool gone, refused;
+} gmem;
+static gmem *g_gmems[32];
+static struct { int id; gmem *m; unsigned version; } g_gmem_ids[8];
+#define GMEM_RESTS 34                        /* ms after that the driver may still read it: two showings of the window */
+
+static long long gmem_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static gmem *gmem_of(const void *pix)
+{
+    int i;
+    for (i = 0; i < 32; i++) if (g_gmems[i] && g_gmems[i]->pix == (screen_pixmap_t)pix) return g_gmems[i];
+    return NULL;
+}
+
+static bool gmem_newest(const gmem *m)
+{
+    int i;
+    for (i = 0; i < 8; i++) if (g_gmem_ids[i].m == m) return true;
+    return false;
+}
+
+static void gmem_forget(int id)
+{
+    int i;
+    for (i = 0; i < 8; i++)
+        if (g_gmem_ids[i].id == id && id) {
+            if (g_gmem_ids[i].m) g_gmem_ids[i].m->used = gmem_ms();
+            memset(&g_gmem_ids[i], 0, sizeof(g_gmem_ids[i]));
+        }
+}
+
+static void gmem_free(gmem *m)
+{
+    int i;
+    for (i = 0; i < 32; i++) if (g_gmems[i] == m) g_gmems[i] = NULL;
+    if (m->image != EGL_NO_IMAGE_KHR) {
+        EGLBoolean (*unmake)(EGLDisplay, EGLImageKHR) = (EGLBoolean(*)(EGLDisplay, EGLImageKHR))player_egl_resolve("eglDestroyImageKHR");
+        if (unmake) unmake(g_dpy, m->image);
+    }
+    screen_destroy_pixmap(m->pix);
+    free(m);
+}
+
+/* The render thread, its context current, after the views were shown. */
+static void gmems_settle(void)
+{
+    int i;
+    const long long now = gmem_ms();
+    pthread_mutex_lock(&g_wv_lock);
+    for (i = 0; i < 32; i++) {
+        gmem *m = g_gmems[i];
+        if (!m || !m->gone || gmem_newest(m) || now - m->used < 4 * GMEM_RESTS) continue;
+        if (m->tex) p_glDeleteTextures(1, &m->tex);
+        gmem_free(m);
+    }
+    pthread_mutex_unlock(&g_wv_lock);
+}
+
+static bool MEGLER_CB w_gl_memory_show(void *user, void *memory, int id)
+{
+    static EGLImageKHR (*make)(EGLDisplay, EGLContext, EGLenum, EGLClientBuffer, const EGLint *);
+    gmem *m;
+    int i, at = -1;
+    (void)user;
+    if (!g_window || !g_ctx || !p_glEGLImageTargetTexture2DOES || id <= 0) return false;
+    if (!make && !(make = (EGLImageKHR(*)(EGLDisplay, EGLContext, EGLenum, EGLClientBuffer, const EGLint *))player_egl_resolve("eglCreateImageKHR"))) return false;
+    pthread_mutex_lock(&g_wv_lock);
+    m = gmem_of(memory);
+    if (m && m->image == EGL_NO_IMAGE_KHR && !m->refused) {
+        m->image = make(g_dpy, EGL_NO_CONTEXT, EGL_NATIVE_PIXMAP_KHR, (EGLClientBuffer)m->pix, NULL);
+        if (m->image == EGL_NO_IMAGE_KHR) m->refused = true;
+    }
+    if (m && !m->refused) {
+        for (i = 0; i < 8; i++) if (g_gmem_ids[i].id == id) at = i;
+        for (i = 0; i < 8 && at < 0; i++) if (!g_gmem_ids[i].id) at = i;
+    }
+    if (at >= 0) {
+        gpage *p = page_of(id, false);
+        if (g_gmem_ids[at].m) g_gmem_ids[at].m->used = gmem_ms();
+        g_gmem_ids[at].id = id;
+        g_gmem_ids[at].m = m;
+        g_gmem_ids[at].version++;
+        if (p) p->shown = false;
+    }
+    pthread_mutex_unlock(&g_wv_lock);
+    return at >= 0;
+}
+
+static bool MEGLER_CB w_gl_memory_free(void *user, void *memory)
+{
+    gmem *m;
+    bool is;
+    (void)user;
+    pthread_mutex_lock(&g_wv_lock);
+    m = gmem_of(memory);
+    is = m && !gmem_newest(m) && gmem_ms() - m->used >= GMEM_RESTS;
+    pthread_mutex_unlock(&g_wv_lock);
+    return is;
+}
+
+/* Such a picture drawn in a view's place. (g_wv_lock held; lets go of it.) False: the id has none, and the lock is held still. */
+static bool gmem_draw(gcan *c, int id, const float *how, size_t how_size, float l, float t, float r, float b, int alpha)
+{
+    gmem *m = NULL;
+    int i;
+    for (i = 0; i < 8 && !m; i++)
+        if (g_gmem_ids[i].id == id && (m = g_gmem_ids[i].m)) {
+            sig_add(c, SIG_TEXTURE, how, how_size);
+            sig_add(c, SIG_TEXTURE, &g_gmem_ids[i].version, sizeof(g_gmem_ids[i].version));
+        }
+    if (!m) return false;
+    m->used = gmem_ms();
+    if (c->g) {
+        gstate *s = top(c);
+        const float *mx = s->m, a = (float)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha) / 255.0f, col[4] = { a, a, a, a }, ex[4] = { 0, 0, 0, 0 };
+        if (c->g->lost || !gpu_ready(c) || !native_ok(c)) {
+            pthread_mutex_unlock(&g_wv_lock);
+            return true;
+        }
+        if (!m->tex) {
+            batch_flush();
+            p_glGenTextures(1, &m->tex);
+            p_glActiveTexture(GL_TEXTURE2);
+            p_glBindTexture(GL_TEXTURE_2D, m->tex);
+            p_glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)m->image);
+            p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            p_glActiveTexture(GL_TEXTURE0);
+            {
+                const GLenum e = p_glGetError();
+                static bool said;
+                if (!said) player_log("gpu: a TextureView's frames of %dx%d drawn from the memory the app drew them in (error 0x%x)", m->w, m->h, e);
+                said = true;
+                if (e != GL_NO_ERROR) m->refused = true;
+            }
+        }
+        g_kind = K_BITMAP_BGRA;
+        if (mx[1] == 0 && mx[3] == 0 && mx[0] > 0 && mx[4] > 0) {
+            rect_cut(c, m->tex, mx[0] * l + mx[2], mx[4] * t + mx[5], mx[0] * r + mx[2], mx[4] * b + mx[5], 0, 0, 1, 1, col, ex, 1);
+        } else {
+            static const float whole[8] = { 0, 0, 1, 0, 0, 1, 1, 1 };
+            float pos[8], *q = room(c, g_prog_tex_bgra, m->tex, 1, 6);
+            quad_mapped(c, mx, l, t, r, b, pos);
+            if (q) quad_vtx(q, pos, whole, col, ex, 1);
+        }
+        g_said.native++;
+    } else {
+        /* (Onto a canvas in the memory: a view drawn into a bitmap.) */
+        const float src[4] = { 0, 0, (float)m->w, (float)m->h }, dst[4] = { l, t, r, b };
+        static uint32_t version;
+        megler_gfx_paint paint;
+        megler_gfx_image im;
+        memset(&paint, 0, sizeof(paint));
+        memset(&im, 0, sizeof(im));
+        paint.color = (uint32_t)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha) << 24;
+        paint.flags = MEGLER_GFX_FILTER_BITMAP;
+        paint.blend = MEGLER_GFX_BLEND_SRC_OVER;
+        paint.filter_mode = -1;
+        paint.miter_limit = 4;
+        paint.text_scale_x = 1;
+        im.pixels = (void *)m->px;
+        im.width = m->w;
+        im.height = m->h;
+        im.stride = m->stride;
+        im.id = 0xFFFFFF01u;
+        im.version = ++version;
+        B.draw_bitmap(NULL, c->soft, &im, src, dst, &paint);
+    }
+    pthread_mutex_unlock(&g_wv_lock);
+    return true;
+}
+
 static bool webview_get(int id, gwebview *out)
 {
     gwebview *v = webview_of(id, false);
@@ -5528,6 +5719,7 @@ static void MEGLER_CB w_draw_texture(void *user, void *canvas, int id, float l, 
         return;
     }
     if (c == g_window) g_frame_other = true;
+    if (gmem_draw(c, id, how, sizeof(how), l, t, r, b, alpha)) return;
     if (webview_get(id, &wv)) {
         if (p) {
             int box[4];
@@ -5672,6 +5864,7 @@ static bool MEGLER_CB w_texture_frame(void *user, int id, void *share_handle, in
     }
     pthread_mutex_lock(&g_wv_lock);
     webview_forget(id);
+    gmem_forget(id);
     pthread_mutex_unlock(&g_wv_lock);
     player_video_forget(id);
     return true;
@@ -5832,15 +6025,53 @@ static void *MEGLER_CB w_gl_memory(void *user, int width, int height, int alpha,
         screen_destroy_pixmap(p);
         return NULL;
     }
+    {
+        gmem *m = (gmem *)calloc(1, sizeof(*m));
+        int i;
+        pthread_mutex_lock(&g_wv_lock);
+        for (i = 0; m && i < 32 && g_gmems[i]; i++) { }
+        if (m && i < 32) {
+            m->pix = p;
+            m->px = px;
+            m->w = width;
+            m->h = height;
+            m->stride = *stride;
+            g_gmems[i] = m;
+            m = NULL;
+        }
+        pthread_mutex_unlock(&g_wv_lock);
+        free(m);                             /* (No room: its frames go through the memory.) */
+    }
     *pixels = px;
     return p;
 }
 
 static void MEGLER_CB w_gl_memory_gone(void *user, void *memory)
 {
+    gmem *m;
     (void)user;
-    screen_destroy_pixmap((screen_pixmap_t)memory);
+    pthread_mutex_lock(&g_wv_lock);
+    m = gmem_of(memory);
+    if (m && m->image == EGL_NO_IMAGE_KHR) gmem_free(m);
+    else if (m) m->gone = true;
+    pthread_mutex_unlock(&g_wv_lock);
+    if (!m) screen_destroy_pixmap((screen_pixmap_t)memory);
 }
+
+/* megler_gfx_host.camera_picture: one of video.c's, as a decoder has them. */
+static void *MEGLER_CB w_camera_picture(void *user, void **pool, int w, int h, uint8_t **luma, uint8_t **chroma, int *stride, void **image)
+{
+    player_vframe *f;
+    (void)user;
+    if (!player_gpu_shows() || !(f = player_video_new((player_vpool **)pool, w, h))) return NULL;
+    *luma = f->luma;
+    *chroma = f->chroma;
+    *stride = f->stride;
+    *image = (void *)f->image;
+    return f;
+}
+static void MEGLER_CB w_camera_picture_done(void *user, void *picture) { (void)user; player_video_release((player_vframe *)picture); }
+static void MEGLER_CB w_camera_pool_done(void *user, void **pool) { (void)user; player_video_pool_done((player_vpool **)pool); }
 
 /* megler_gfx_host.gl_place: before the views are shown with the place for it; or at once, where the layer shows nothing any more. */
 static void MEGLER_CB w_gl_place(void *user, int layer, int x, int y, int width, int height, int flags)
@@ -5964,6 +6195,7 @@ static void videos_after(int holes)
     g_ndrew[1] = g_ndrew[0];
     g_ndrew[0] = 0;
     player_video_settle(video_tex_gone);
+    gmems_settle();
 }
 
 /* The views' window goes (another canvas, base's drawing again): no video is under it. */
@@ -6290,6 +6522,11 @@ megler_gfx_host player_gpu_host(megler_gfx_host base)
         h.gl_window_gone = w_gl_window_gone;
         h.gl_memory = w_gl_memory;
         h.gl_memory_gone = w_gl_memory_gone;
+        h.gl_memory_show = w_gl_memory_show;
+        h.gl_memory_free = w_gl_memory_free;
+        h.camera_picture = w_camera_picture;
+        h.camera_picture_done = w_camera_picture_done;
+        h.camera_pool_done = w_camera_pool_done;
     }
     if (!soft_wanted()) h.shader_program = w_shader_program;
     h.draw_canvas = w_draw_canvas;

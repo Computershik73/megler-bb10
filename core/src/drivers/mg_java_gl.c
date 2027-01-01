@@ -702,6 +702,7 @@ typedef struct gl_surf {
     const u8 *memory_px;
     int memory_stride;
     bool memory_opaque;                /* its configuration has no alpha: the fourth byte is none */
+    struct { EGLSurface handle; void *memory; const u8 *px; int stride; } spare[2];   /* others like it, drawn on in turn where the shell shows them as they are (memory_shown) */
 #if MG_MOBILE_GRAPHICS
     bool share_asked;
     u32 swaps;
@@ -741,6 +742,7 @@ static EGLSurface own_window(struct layer *l, EGLConfig config, int width, int h
 static void own_window_gone(void *window);
 static EGLSurface memory_surface(gl_surf *s, EGLConfig config, int width, int height);
 static void memory_gone(void *memory);
+static void spares_drop(gl_surf *s);
 
 /* (`reads`: every frame of it is wanted in memory, a TextureView's or an encoder's.) */
 /* A pbuffer made with the first of `configs` EGL makes one with (the one configuration of the app's Java, or native code's), or a surface on a window of the shell's (own_window). */
@@ -966,6 +968,103 @@ static void memory_gone(void *memory)
 {
     if (g_shell && g_shell->gl_memory_gone) g_shell->gl_memory_gone(g_shell->user, memory);
 }
+
+static void spares_drop(gl_surf *s)
+{
+    int i;
+    for (i = 0; i < (int)MG_COUNT(s->spare); i++) {
+        if (!s->spare[i].memory) continue;
+        E.destroy_surface(E.display, s->spare[i].handle);
+        memory_gone(s->spare[i].memory);
+        memset(&s->spare[i], 0, sizeof(s->spare[i]));
+    }
+}
+
+/*
+ * The frame just drawn on a picture of the shell's shown as the newest of a TextureView's texture, straight from that memory (megler_gfx_host.gl_memory_show), and the surface's next frame drawn on
+ * another: three take turns. Out of the memory, turned round, into a bitmap and up again onto a texture, one of 720 x 720 took 55 ms of the app's drawing thread on a BlackBerry Leap. False: not
+ * with this shell, or not now. The context stays current, with the surface as it is from now on. The flag no-gl-memory-show.
+ *
+ * The frame is only flushed: one graphics processor draws what it was given first before the views' next picture, which has this one in it. Waited for (the flag gl-memory-finish), the app's thread
+ * stood still for everything the views had given it too, 40 to 70 ms of a frame beside an animation that fills it.
+ */
+static bool memory_shown(gl_surf *s, int id)
+{
+    static volatile i32 said;
+    const megler_gfx_host *sh = g_shell;
+    static volatile i32 waits = -1;
+    static struct { u64 from, drawn, free; i32 n; } timed;       /* (a frame more or less of two threads' does no harm) */
+    void (*finish)(void);
+    EGLContext x = E.current_context ? E.current_context() : NULL;
+    u64 t0, t1, t2;
+    int i, k = -1, room = -1, turns;
+    if (waits < 0) waits = mg_flag("gl-memory-finish") ? 1 : 0;
+    finish = waits ? FN(void (*)(void), F_FINISH, "glFinish") : FN(void (*)(void), F_FLUSH, "glFlush");
+    if (!s->memory || id <= 0 || !x || !finish || !sh || !sh->gl_memory_show || !sh->gl_memory_free || !sh->draw_texture || mg_flag("no-gl-memory-show")) return false;
+    t0 = mg_time_monotonic_ns();
+    finish();
+    if (!sh->gl_memory_show(sh->user, s->memory, id)) return false;
+    t1 = mg_time_monotonic_ns();
+    for (turns = 0; k < 0 && turns < 25; turns++) {
+        for (i = 0; i < (int)MG_COUNT(s->spare); i++) {
+            if (!s->spare[i].memory) room = i;
+            else if (k < 0 && sh->gl_memory_free(sh->user, s->spare[i].memory)) k = i;
+        }
+        if (k < 0 && room >= 0) {
+            gl_surf in;
+            EGLSurface h;
+            memset(&in, 0, sizeof(in));
+            h = memory_surface(&in, s->config, s->width, s->height);
+            if (!h) break;
+            s->spare[room].handle = h;
+            s->spare[room].memory = in.memory;
+            s->spare[room].px = in.memory_px;
+            s->spare[room].stride = in.memory_stride;
+            k = room;
+        }
+        if (k < 0) mg_sleep_ns(2000000);
+    }
+    t2 = mg_time_monotonic_ns();
+    if (!timed.from) timed.from = t0;
+    timed.drawn += t1 - t0;
+    timed.free += t2 - t1;
+    timed.n++;
+    if (t2 - timed.from > 10000000000ull) {
+        mg_info("java: TextureViews' OpenGL ES frames, %d in %.1f s: %.1f ms each until handed over, %.1f until another picture was free", (int)timed.n, (double)(t2 - timed.from) / 1e9,
+                (double)timed.drawn / 1e6 / timed.n, (double)timed.free / 1e6 / timed.n);
+        memset(&timed, 0, sizeof(timed));
+    }
+    /* (None to be had: it draws on over what is shown.) */
+    if (k >= 0) {
+        EGLSurface h = s->spare[k].handle;
+        void *memory = s->spare[k].memory;
+        const u8 *px = s->spare[k].px;
+        const int stride = s->spare[k].stride;
+        if (!E.make_current(E.display, h, h, x)) {
+            mg_warn("java: a TextureView's next frame could not be begun on another picture (EGL error 0x%x)", (unsigned)E.get_error());
+            return true;
+        }
+        s->spare[k].handle = s->handle;
+        s->spare[k].memory = s->memory;
+        s->spare[k].px = s->memory_px;
+        s->spare[k].stride = s->memory_stride;
+        s->handle = h;
+        s->memory = memory;
+        s->memory_px = px;
+        s->memory_stride = stride;
+    }
+    if (!mg_atomic_xchg(&said, 1)) mg_info("java: a TextureView's OpenGL ES frames are shown from the memory they are drawn in (nothing copied)");
+    return true;
+}
+
+void *mg_java_gl_camera_picture(void **pool, int width, int height, u8 **luma, u8 **chroma, int *stride, void **image)
+{
+    const megler_gfx_host *sh = g_shell;
+    if (!sh || !sh->camera_picture || !sh->camera_picture_done || !sh->camera_pool_done || width <= 0 || height <= 0 || mg_flag("no-camera-pictures")) return NULL;
+    return sh->camera_picture(sh->user, pool, width, height, luma, chroma, stride, image);
+}
+void mg_java_gl_camera_picture_done(void *picture) { if (picture) g_shell->camera_picture_done(g_shell->user, picture); }
+void mg_java_gl_camera_pool_done(void **pool) { if (*pool) g_shell->camera_pool_done(g_shell->user, pool); }
 
 /* The frame out of that memory, as read_back leaves one: rows from the bottom (with `down` from the top), in the order asked for. (Such memory is slow to read a word at a time: a row at once, and then its bytes.) */
 static void memory_frame(const gl_surf *s, bool bgra, bool down)
@@ -1966,6 +2065,7 @@ static void pace(gl_surf *s)
 static void ring_drop(gl_surf *s)
 {
     int i;
+    if (s) spares_drop(s);
     if (!s || !s->ring_n) return;
     for (i = 0; i < s->ring_n; i++) {
 #if MG_MOBILE_GRAPHICS
@@ -2539,7 +2639,7 @@ static bool texture_frame(gl_surf *s, int id);
 N(EN_swapTexture)
 {
     gl_surf *s = surf_arg(c, 0);
-    c->ret.z = s && !s->layer && c->args[1].i > 0 && mg_java_gfx_textures() && texture_frame(s, c->args[1].i);
+    c->ret.z = s && !s->layer && c->args[1].i > 0 && mg_java_gfx_textures() && (memory_shown(s, c->args[1].i) || texture_frame(s, c->args[1].i));
     if (!c->ret.z) return;
     mg_note_once("java: the OpenGL ES frames Java draws for a TextureView stay on the graphics processor (the shell keeps them, nothing read back)");
     pace(s);
@@ -2829,7 +2929,7 @@ bool mg_java_gl_window_swap_texture(void *surface, int width, int height, int te
     }
     if (n->s->layer) {
         swap(n->s, &n->ctx);
-    } else if (texture_id > 0 && texture_frame(n->s, texture_id)) {
+    } else if (texture_id > 0 && (memory_shown(n->s, texture_id) || texture_frame(n->s, texture_id))) {
         /* On no view, for a TextureView: the frame the shell's picture of the texture's id, on the graphics processor. */
         static volatile i32 said;
         if (!mg_atomic_xchg(&said, 1)) mg_info("java: a TextureView's OpenGL ES frames stay on the graphics processor (the shell keeps them, nothing read back)");
@@ -2875,7 +2975,7 @@ i32 mg_java_gl_window_swap(void *surface, int width, int height, int texture_id,
     t_error = 0;
     if (n->s->layer) {
         swapped = swap(n->s, &n->ctx);
-    } else if (texture_id > 0 && texture_frame(n->s, texture_id)) {
+    } else if (texture_id > 0 && (memory_shown(n->s, texture_id) || texture_frame(n->s, texture_id))) {
         /* On no view, for a TextureView: the frame the shell's picture of the texture's id, on the graphics processor. */
         static volatile i32 said;
         if (!mg_atomic_xchg(&said, 1)) mg_info("java: a TextureView's OpenGL ES frames stay on the graphics processor (the shell keeps them, nothing read back)");

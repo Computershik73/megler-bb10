@@ -10102,6 +10102,33 @@ bool mg_egl_external_picture(u32 external, mg_ahb *b)
     return image && !e;
 }
 
+/* The app's external texture made one of `image`, which stays its owner's (a camera's picture: megler_gfx_host.camera_picture). */
+bool mg_egl_external_image(u32 external, void *image)
+{
+    enum { TEXTURE_EXTERNAL = 0x8D65, BINDING_EXTERNAL = 0x8D67 };
+    typedef void (*fn_get_integerv)(u32, i32 *);
+    typedef void (*fn_bind)(u32, u32);
+    typedef void (*fn_target)(u32, void *);
+    typedef u32 (*fn_error)(void);
+    fn_get_integerv get = A(fn_get_integerv, "glGetIntegerv");
+    fn_bind bind = A(fn_bind, "glBindTexture");
+    fn_target target = A(fn_target, "glEGLImageTargetTexture2DOES");
+    fn_error error = A(fn_error, "glGetError");
+    i32 was = 0;
+    u32 e;
+    if (!external || !image || !get || !bind || !target) return false;
+    turn_begin();
+    errors_gone();
+    get(BINDING_EXTERNAL, &was);
+    bind(TEXTURE_EXTERNAL, external);
+    target(TEXTURE_EXTERNAL, image);
+    e = error ? error() : 0;
+    bind(TEXTURE_EXTERNAL, (u32)was);
+    turn_end();
+    if (e) mg_note_once("egl: putting a camera's picture on an external texture gave OpenGL error 0x%x", (unsigned)e);
+    return !e;
+}
+
 void mg_egl_external_forget(u32 *helper, void **image)
 {
     typedef EGLBoolean (*fn_destroy_image)(EGLDisplay, void *);
