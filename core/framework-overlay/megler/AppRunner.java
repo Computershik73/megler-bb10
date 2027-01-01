@@ -371,6 +371,21 @@ public final class AppRunner {
         // It was not set, and TikTok 37's start read it and ended on its null (NetWorkInjectImpl.getUserAgentString).
         if (System.getProperty("http.agent") == null) System.setProperty("http.agent", defaultUserAgent());
         step("the looper and handlers");
+        /*
+         * The app's resources and the platform's made on a thread of their own while the rest of the start is done: their
+         * tables and the classes that read them took 155 to 323 ms of the main thread before the app's Application on a
+         * Classic. ContextImpl.app() is synchronized, so an app whose resources are asked for meanwhile waits for it
+         * there. The flag no-resources-preamble leaves it out.
+         */
+        if (!Native.flag("no-resources-preamble")) {
+            final Thread resources = new Thread(() -> {
+                try { ContextImpl.app(); }
+                catch (Throwable t) { android.util.Log.w("Megler", "the resources could not be made ahead: " + t); }
+            }, "Megler resources");
+            resources.setDaemon(true);
+            resources.start();
+            step("the resources' thread");
+        }
         Manifest.read();
         step("the manifest");
         // The app's targetSdkVersion told to the runtime, as handleBindApplication tells it: libcore's compatibility checks

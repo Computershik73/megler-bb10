@@ -543,6 +543,20 @@ static bool wv_pick(void)
  */
 static void wv_egl_ahead(void);
 
+static void wv_budget_flag(const char *rest, void *user)
+{
+    int *b = (int *)user;
+    int normal, below, period, above = 30;
+    if (sscanf(rest, "%d-%d-%d-%d", &normal, &below, &period, &above) >= 3 && normal >= 0 && below >= 0 && above >= 0
+        && period > normal && period > below && period > above) {
+        b[0] = normal;
+        b[1] = below;
+        b[2] = above;
+        b[3] = period;
+        b[4] = 1;
+    }
+}
+
 static bool wv_wanted(void)
 {
     static i32 wanted = -1;
@@ -565,10 +579,15 @@ static bool wv_wanted(void)
              * Chromium's renderer main thread (nice 0: at normal) and its compositor threads (nice -4 and less: above normal) use more
              * than the default 10 and 30 ms of a 100 ms period while a page scrolls; past their budget they fall to the process's
              * priority, behind every thread that still has one, and a touch waits for frames of theirs (30 to 100 ms in wvbench,
-             * 7 to 15 ms with the whole period). Give this process's threads the whole period.
+             * 7 to 15 ms with the whole period). Give this process's threads the whole period. The flags no-thread-budgets and
+             * no-webview-budgets leave them alone; webview-budgets-<normal>-<below>-<period>[-<above>] tries other values.
              */
-            mg_thread_budgets(99, 99, 99, 100);
-            mg_thread_budgets_apply();
+            if (!mg_flag("no-thread-budgets") && !mg_flag("no-webview-budgets")) {
+                int b[5] = { 99, 99, 99, 100, 0 };
+                mg_flags_each("webview-budgets-", wv_budget_flag, b);
+                mg_thread_budgets(b[0], b[1], b[2], b[3]);
+                mg_thread_budgets_apply();
+            }
             wv_egl_ahead();
         }
     }
@@ -788,6 +807,25 @@ static bool wv_egl_make(void)
     if (!W.context) {
         mg_warn("webview: no OpenGL ES %d context for the render thread (EGL error 0x%x): pages are drawn in software", W.version, (unsigned)W.get_error());
         return false;
+    }
+    /*
+     * Make the context current once on a tiny pbuffer before the first real draw: the driver may otherwise defer
+     * context setup until the render thread's first eglMakeCurrent, which is on the first-frame critical path.
+     * The flag no-webview-egl-warm turns this off.
+     */
+    if (!mg_flag("no-webview-egl-warm")) {
+        enum { EGL_WIDTH = 0x3057, EGL_HEIGHT = 0x3056, GL_COLOR_BUFFER_BIT = 0x4000 };
+        EGLint attribs[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
+        EGLSurface warm = W.create_pbuffer(W.display, W.config, attribs);
+        if (warm) {
+            if (W.make_current(W.display, warm, warm, W.context)) {
+                W.viewport(0, 0, 1, 1);
+                W.clear_color(0, 0, 0, 0);
+                W.clear(GL_COLOR_BUFFER_BIT);
+                W.make_current(W.display, NULL, NULL, NULL);
+            }
+            W.destroy_surface(W.display, warm);
+        }
     }
     mg_info("webview: the render thread draws Chromium's functors with OpenGL ES %d on the WebView's display", W.version);
     W.egl = 1;
@@ -1043,6 +1081,25 @@ static bool wv_window(wv_functor *f, const megler_gfx_host *sh, int pw, int ph, 
     return W.make_current(W.display, f->win, f->win, W.context) != 0;
 }
 
+/* How long a page that drew fast stays in a texture before the shell is asked to show it in its own window again (the flag webview-hold-ms-<ms>). */
+static void wv_hold_flag(const char *rest, void *user)
+{
+    int *ms = (int *)user;
+    const long v = strtol(rest, NULL, 10);
+    if (v >= 250 && v <= 10000) *ms = (int)v;
+}
+
+static u64 wv_fast_hold_ns(void)
+{
+    static u64 hold;
+    if (!hold) {
+        int ms = 1000;
+        mg_flags_each("webview-hold-ms-", wv_hold_flag, &ms);
+        hold = (u64)ms * 1000000ull;
+    }
+    return hold;
+}
+
 /* (`solid`: the page hides what is behind it. What a window under the views' would show there otherwise is not what lies behind the page among them: such a page is a texture, drawn over it.) */
 static i64 wv_draw(wv_functor *f, int l, int t, int w, int h, bool solid)
 {
@@ -1069,7 +1126,7 @@ static i64 wv_draw(wv_functor *f, int l, int t, int w, int h, bool solid)
     if (W.windows == 1) {
         if (f->last_draw_ns && t0 - f->last_draw_ns < 50000000ull) {
             if (f->fast_run < 3) f->fast_run++;
-            if (f->fast_run >= 3) f->fast_until_ns = t0 + 1000000000ull;
+            if (f->fast_run >= 3) f->fast_until_ns = t0 + wv_fast_hold_ns();
         } else {
             f->fast_run = 0;
         }
