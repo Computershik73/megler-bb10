@@ -1267,6 +1267,7 @@ void mg_run_files(const char *data_dir, const char *storage_dir, const char *pac
     integrity_apply(storage_dir, package, internal);
 #endif
     mg_fs_configure(package, internal, own);
+    mg_app_flags_apply(internal);
     mg_path_mkdirs(services);
     /* The app's own files, which its process alone changes, and the services' data, which Megler's processes do (mg_path_known; the flag no-known-folders). */
     if (!mg_flag("no-known-folders")) {

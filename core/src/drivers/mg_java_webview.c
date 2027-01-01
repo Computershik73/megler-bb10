@@ -990,6 +990,17 @@ static void wv_window_free(wv_functor *f)
     f->win = NULL;
 }
 
+/* Whether the page's own window waits for the screen's refresh (the app's files/webview-vsync, or the player's flag webview-vsync). */
+static bool wv_vsync_wanted(void)
+{
+    static i32 on = -1;
+    if (on < 0) {
+        mg_app_flags_refresh();
+        on = mg_flag_state("webview-vsync") ? 1 : 0;
+    }
+    return on > 0;
+}
+
 /*
  * A page drawn straight into a window of its own (megler_gfx_host.webview_window), pw x ph, where the shell has one for this frame: a child window under the shell's on BlackBerry 10, which
  * the shell leaves open where the page is drawn. No texture, no fence, no picture handed over, and nothing of the page for the shell to draw. True: its surface is current. False: the frame goes
@@ -1021,8 +1032,12 @@ static bool wv_window(wv_functor *f, const megler_gfx_host *sh, int pw, int ph, 
             W.windows = -1;
             return false;
         }
-        /* (Shown with the views' next frame, not at the screen's next refresh: this thread, and the UI thread that waits for the draw, are not to wait for that.) */
-        if (W.swap_interval) W.swap_interval(W.display, 0);
+        /*
+         * Shown with the views' next frame, not at the screen's next refresh: this thread, and the UI thread that waits
+         * for the draw, are not to wait for that. The flag webview-vsync makes the swap wait for the next refresh
+         * instead, as gfx-gpu-vsync does for the shell's window.
+         */
+        if (W.swap_interval) W.swap_interval(W.display, wv_vsync_wanted() ? 1 : 0);
         return true;
     }
     return W.make_current(W.display, f->win, f->win, W.context) != 0;
@@ -1141,6 +1156,7 @@ static i64 wv_draw(wv_functor *f, int l, int t, int w, int h, bool solid)
     rendered = mg_time_monotonic_ns();
     if (window) {
         wv_trace(f, l, t, w, h);
+        if (W.swap_interval && wv_vsync_wanted()) W.swap_interval(W.display, 1);
         if (!W.swap(W.display, f->win)) {
             /* (This frame is then drawn in software, and the next into a texture.) */
             mg_note_once("webview: a page's own window could not be shown: pages are drawn into textures");

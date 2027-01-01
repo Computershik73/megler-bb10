@@ -49,6 +49,8 @@
 #include "smooth.h"
 #include "video.h"
 #include "../../core/tests/mg_gfx_standin.h"
+bool mg_flag_state(const char *name);
+void mg_app_flags_refresh(void);
 bool mg_mcodec_render(const megler_codec_picture *p, void *bgra, int32_t width, int32_t height, int32_t stride);   /* core/src/drivers/mg_java_media.c */
 
 #include <EGL/egl.h>
@@ -870,12 +872,19 @@ static void direct_attribs(const float *pos, const float *uv, const float *col, 
 
 /* -------------------------------------------------------------------------------------------------- the window */
 
+/* Whether the app's own flag webview-vsync is on (its files/webview-vsync, or the player's data flags). */
+static bool webview_vsync_on(void) { return mg_flag_state("webview-vsync"); }
+
+static bool g_shell_vsync, g_shell_vsync_checked;
+
 /* The surface's swaps, and the stencil of the canvases' size: with each new surface of the window. */
 static void surface_settle(int w, int h)
 {
     struct stat st;
-    /* (The flag gfx-gpu-vsync: each swap waits for the screen's refresh.) */
-    p_eglSwapInterval(g_dpy, stat("/accounts/1000/shared/misc/megler/flags/gfx-gpu-vsync", &st) == 0 ? 1 : 0);
+    /* (The flags gfx-gpu-vsync or webview-vsync: each swap waits for the screen's refresh.) */
+    const bool vsync = stat("/accounts/1000/shared/misc/megler/flags/gfx-gpu-vsync", &st) == 0 || webview_vsync_on();
+    g_shell_vsync = vsync;
+    p_eglSwapInterval(g_dpy, vsync ? 1 : 0);
     /* The stencil: eight bits of its own where the driver has them, else the packed depth and stencil. */
     if (!g_stencil) p_glGenRenderbuffers(1, &g_stencil);
     p_glBindRenderbuffer(GL_RENDERBUFFER, g_stencil);
@@ -4180,7 +4189,7 @@ static gpage *page_of(int id, bool make)
 }
 
 /* A window of w x h in the app's group for OpenGL ES to draw into, under the views, opaque and not seen yet; `what` it is for. */
-static screen_window_t gl_child_window(int w, int h, int format, int usage, const char *what)
+static screen_window_t gl_child_window_buffers(int w, int h, int format, int usage, const char *what, int buffers)
 {
     const int size[2] = { w, h }, z = UNDER_Z, hidden = 0, untouched = SCREEN_SENSITIVITY_NEVER, opaque = SCREEN_TRANSPARENCY_NONE;
     screen_window_t win = NULL;
@@ -4199,7 +4208,7 @@ static screen_window_t gl_child_window(int w, int h, int format, int usage, cons
     screen_set_window_property_iv(win, SCREEN_PROPERTY_TRANSPARENCY, &opaque);
     screen_set_window_property_iv(win, SCREEN_PROPERTY_SENSITIVITY, &untouched);
     screen_set_window_property_iv(win, SCREEN_PROPERTY_VISIBLE, &hidden);
-    if (screen_create_window_buffers(win, 3) != 0) {
+    if (screen_create_window_buffers(win, buffers) != 0) {
         player_log("gpu: the buffers of a window of %dx%d for %s refused (errno %d)", w, h, what, errno);
         screen_destroy_window(win);
         return NULL;
@@ -4208,7 +4217,17 @@ static screen_window_t gl_child_window(int w, int h, int format, int usage, cons
     return win;
 }
 
-static screen_window_t page_window(int w, int h) { return gl_child_window(w, h, SCREEN_FORMAT_RGBA8888, SCREEN_USAGE_OPENGL_ES2, "a page"); }
+static screen_window_t gl_child_window(int w, int h, int format, int usage, const char *what)
+{
+    return gl_child_window_buffers(w, h, format, usage, what, 3);
+}
+
+static screen_window_t page_window(int w, int h)
+{
+    /* (With webview-vsync the window is double-buffered: the phone's EGL lets a swap return before the refresh with three buffers.) */
+    const int buffers = webview_vsync_on() ? 2 : 3;
+    return gl_child_window_buffers(w, h, SCREEN_FORMAT_RGBA8888, SCREEN_USAGE_OPENGL_ES2, "a page", buffers);
+}
 
 /* megler_gfx_host.webview_window: the window the page's next frame of width x height is to be drawn into; NULL: a texture. (The WebView's render thread; it has let go of its surface on one of another size.) */
 static void *MEGLER_CB w_webview_window(void *user, int id, int width, int height)
@@ -5024,6 +5043,17 @@ static bool MEGLER_CB w_present(void *user, void *canvas, int x, int y, int widt
     bool ok = false;
     if (!c->tried) ahead_wait(true);
     pthread_mutex_lock(&g_lock);
+    if (!g_shell_vsync_checked && g_ctx != EGL_NO_CONTEXT && current()) {
+        /* (An app that writes its own files/webview-vsync in onCreate, after the shell window was made ahead: apply it before the first swap.) */
+        struct stat st;
+        g_shell_vsync_checked = true;
+        mg_app_flags_refresh();
+        const bool vsync = stat("/accounts/1000/shared/misc/megler/flags/gfx-gpu-vsync", &st) == 0 || webview_vsync_on();
+        if (vsync != g_shell_vsync) {
+            g_shell_vsync = vsync;
+            p_eglSwapInterval(g_dpy, vsync ? 1 : 0);
+        }
+    }
     if (!c->g && !c->tried && !g_failed && !g_window) {
         c->tried = true;
         if (soft_wanted()) {

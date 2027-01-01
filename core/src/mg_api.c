@@ -139,14 +139,131 @@ static bool same_flag(const char *a, const char *b)
     return *a == *b;
 }
 
-bool mg_flag(const char *name)
+/*
+ * Per-app flags: a file an app writes in its own private data folder, files/webview-vsync (or flags/webview-vsync),
+ * applies to that app alone and is read before its windows are made. On BlackBerry 10 the player reads it before the shell
+ * window is created; the core reads it again when the app's data folders are set up, and once more before the first WebView
+ * draw (an app that creates the file in its first Activity's onCreate, before its first WebView). Absent, empty or 0/false/
+ * off/no is off; 1/true/on/yes is on. A flag in the player's data folder's flags (mg_flag) still applies where the app has
+ * no per-app file. The engine's default is unchanged.
+ */
+static char g_app_flags_dir[700];
+static struct {
+    char name[64];
+    bool on;
+} g_app_flag_overrides[4];
+static int g_app_flag_overrides_n;
+static const char *const g_app_flag_names[] = { "webview-vsync" };
+
+static bool app_flag_word(const u8 *s, size_t n, const char *word)
+{
+    size_t i;
+    for (i = 0; i < n && word[i]; i++) {
+        char c = (char)s[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != word[i]) return false;
+    }
+    return i == n && !word[i];
+}
+
+static bool app_flag_file_on(const char *internal, const char *name, bool *found)
+{
+    char path[900];
+    size_t n = 0, a, b;
+    u8 *text;
+    bool on = false;
+    *found = false;
+    snprintf(path, sizeof(path), "%s/files/%s", internal, name);
+    text = mg_file_read_all(path, &n);
+    if (!text) {
+        snprintf(path, sizeof(path), "%s/flags/%s", internal, name);
+        text = mg_file_read_all(path, &n);
+    }
+    if (!text) {
+        mg_stat st;
+        if (mg_path_stat(path, &st, NULL) && !st.is_dir) *found = true;
+        return false;
+    }
+    *found = true;
+    for (a = 0; a < n && (text[a] == ' ' || text[a] == '\t' || text[a] == '\r' || text[a] == '\n'); a++) {}
+    for (b = n; b > a && (text[b - 1] == ' ' || text[b - 1] == '\t' || text[b - 1] == '\r' || text[b - 1] == '\n'); b--) {}
+    if (b - a == 1 && text[a] == '1') on = true;
+    else if (app_flag_word(text + a, b - a, "on") || app_flag_word(text + a, b - a, "true") || app_flag_word(text + a, b - a, "yes")) on = true;
+    free(text);
+    return on;
+}
+
+static void app_flags_reload(const char *dir)
+{
+    bool found[4], on[4];
+    int change[4] = { 0 }, i;
+    for (i = 0; i < (int)MG_COUNT(g_app_flag_names); i++) on[i] = app_flag_file_on(dir, g_app_flag_names[i], &found[i]);
+    mg_lock_acquire(&g_flags_lock);
+    for (i = 0; i < (int)MG_COUNT(g_app_flag_names); i++) {
+        int k;
+        for (k = 0; k < g_app_flag_overrides_n && strcmp(g_app_flag_overrides[k].name, g_app_flag_names[i]); k++) {}
+        if (found[i]) {
+            bool had = k < g_app_flag_overrides_n, was = had ? g_app_flag_overrides[k].on : false;
+            if (!had && g_app_flag_overrides_n < (int)MG_COUNT(g_app_flag_overrides)) {
+                k = g_app_flag_overrides_n++;
+                mg_strlcpy(g_app_flag_overrides[k].name, g_app_flag_names[i], sizeof(g_app_flag_overrides[k].name));
+            }
+            if (k < g_app_flag_overrides_n) {
+                g_app_flag_overrides[k].on = on[i];
+                if (!had || was != on[i]) change[i] = on[i] ? 1 : 2;
+            }
+        } else if (k < g_app_flag_overrides_n) {
+            g_app_flag_overrides[k] = g_app_flag_overrides[--g_app_flag_overrides_n];
+            change[i] = 2;
+        }
+    }
+    mg_lock_release(&g_flags_lock);
+    for (i = 0; i < (int)MG_COUNT(g_app_flag_names); i++) {
+        if (change[i] == 1) mg_warn("flag: %s is on (the app's files/%s)", g_app_flag_names[i], g_app_flag_names[i]);
+        else if (change[i] == 2) mg_info("flag: %s is off (the app's files/%s)", g_app_flag_names[i], g_app_flag_names[i]);
+    }
+}
+
+void mg_app_flags_apply(const char *internal_dir)
+{
+    if (!internal_dir || !internal_dir[0]) return;
+    mg_lock_acquire(&g_flags_lock);
+    mg_strlcpy(g_app_flags_dir, internal_dir, sizeof(g_app_flags_dir));
+    mg_lock_release(&g_flags_lock);
+    app_flags_reload(internal_dir);
+}
+
+void mg_app_flags_refresh(void)
+{
+    char dir[700];
+    mg_lock_acquire(&g_flags_lock);
+    if (!g_app_flags_dir[0]) {
+        mg_lock_release(&g_flags_lock);
+        return;
+    }
+    mg_strlcpy(dir, g_app_flags_dir, sizeof(dir));
+    mg_lock_release(&g_flags_lock);
+    app_flags_reload(dir);
+}
+
+bool mg_flag_state(const char *name)
 {
     char path[700];
     mg_stat st;
     bool on = false, told;
     int i;
-    if (!g_data_dir[0]) return false;
+    if (!name || !name[0]) return false;
     mg_lock_acquire(&g_flags_lock);
+    for (i = 0; i < g_app_flag_overrides_n; i++)
+        if (!strcmp(g_app_flag_overrides[i].name, name)) {
+            on = g_app_flag_overrides[i].on;
+            mg_lock_release(&g_flags_lock);
+            return on;
+        }
+    if (!g_data_dir[0]) {
+        mg_lock_release(&g_flags_lock);
+        return false;
+    }
     told = flags_listed();
     for (i = 0; told && i < g_flags_list.n && !on; i++) on = same_flag(g_flags_list.one[i].name, name);
     mg_lock_release(&g_flags_lock);
@@ -154,6 +271,12 @@ bool mg_flag(const char *name)
         snprintf(path, sizeof(path), "%s/flags/%s", g_data_dir, name);
         on = mg_path_stat(path, &st, NULL);
     }
+    return on;
+}
+
+bool mg_flag(const char *name)
+{
+    const bool on = mg_flag_state(name);
     if (on) mg_warn("flag: %s is on (a file of that name is in the data folder's flags)", name);
     return on;
 }

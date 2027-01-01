@@ -52,6 +52,10 @@ void mg_core_count_svc(bool on_block);
 int mg_core_arm_state(void);
 /* A switch set by a file's presence in <data_dir>/flags (mg_api.c): for trying things on a device. Says so in the log when on. */
 bool mg_flag(const char *name);
+/* The same, quiet (mg_api.c); and a per-app flag file in the app's own data folder (files/webview-vsync). */
+bool mg_flag_state(const char *name);
+void mg_app_flags_apply(const char *internal_dir);
+void mg_app_flags_refresh(void);
 /* S put on D by a MEGLER_GFX_BLEND_* number (any, Android's BlendModes too): alpha, red, green, blue, premultiplied, 0..1. */
 void mg_gfx_blend_pixel(int mode, const float *s, const float *d, float *o);
 /* The same, its answer kept a second (megler/Native.flag, which the framework asks at every turn). */

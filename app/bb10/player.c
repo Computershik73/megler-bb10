@@ -29,6 +29,8 @@
  */
 #include "player.h"
 #include "ended.h"
+#include "mg_core.h"
+#include "run/mg_run.h"
 #include "host/mg_heap_qnx.h"
 #include "host/mg_host.h"
 
@@ -1367,6 +1369,14 @@ int main(int argc, char **argv)
     free(report);
     log_to_shared(package);
     player_settings_apply(package[0] ? package : NULL, &density);
+    {
+        /* (The app's own files/webview-vsync, before the shell window is made ahead of the app.) */
+        char *internal = mg_run_internal_dir(g_player.data_dir, storage, package);
+        if (internal) {
+            mg_app_flags_apply(internal);
+            free(internal);
+        }
+    }
     /*
      * Render Size (megler.renderCap, an app's own over it, as the W10M shell's): the longer side of the surface the app draws
      * to, in pixels -- 960, 1280 (the default), 1600, or 0 for the screen's own -- the window's buffer that size and the
