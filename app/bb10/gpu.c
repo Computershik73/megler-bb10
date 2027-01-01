@@ -1442,6 +1442,8 @@ static bool window_fit(int w, int h)
 /* The windows of the app's group, from the bottom: a page's, a film's, an OpenGL view's; a media overlay's; the views'; an OpenGL view's over them. */
 enum { UNDER_Z = 1, OVERLAY_Z = 2, VIEWS_Z = 3, OVER_Z = 4 };
 
+static bool pages_on_gpu(void);
+
 static bool window_make(int w, int h)
 {
     static const EGLint config_attribs[] = { EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
@@ -1466,7 +1468,16 @@ static bool window_make(int w, int h)
          */
         void *share = mg_java_webview_context();
         bool shares = true;
-        g_ctx = p_eglCreateContext(g_dpy, g_config, share ? share : EGL_NO_CONTEXT, context_attribs);
+        if (!share && g_player.screen_w >= 1440 && g_player.screen_h >= 1440 && pages_on_gpu()) {
+            /*
+             * A Passport's EGL has OpenGL ES 3, and ANGLE, which Chromium brings with it, takes its display for one of 3 by that. The pages' context, made to share with a window's of 2, was of 2: ANGLE filled
+             * its table of functions by that and called glGenTransformFeedbacks, which is 3's, through a null pointer (Reddit, 0.1.0.94; vycandy1995-lgtm found it in ANGLE's source). So the window's is of 3 from the start.
+             */
+            static const EGLint three[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+            g_ctx = p_eglCreateContext(g_dpy, g_config, EGL_NO_CONTEXT, three);
+            if (g_ctx != EGL_NO_CONTEXT) player_log("gpu: the window's context is of OpenGL ES 3, for the pages of a WebView on the graphics processor (the flag webview-gpu)");
+        }
+        if (g_ctx == EGL_NO_CONTEXT) g_ctx = p_eglCreateContext(g_dpy, g_config, share ? share : EGL_NO_CONTEXT, context_attribs);
         if (g_ctx == EGL_NO_CONTEXT && share) {
             /* (Made first, the render thread's may be of OpenGL ES 3, which a Passport's EGL lets share with its like alone: mg_java_webview.c, wv_egl. What is drawn here is OpenGL ES 2's in either.) */
             static const EGLint es3[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };

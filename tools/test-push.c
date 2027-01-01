@@ -336,7 +336,7 @@ static void test_limit(void)
     bytes m;
     int i, pings = 0, tag;
     /* What lies between ends each connection after some 50 s of silence: known after two, and spoken before. */
-    quiet_anew();
+    quiet_anew("tun0");
     closed_at(50000);
     CHECK(g_quiet_s == QUIET_FIRST_S);
     closed_at(47000);
@@ -349,16 +349,30 @@ static void test_limit(void)
     CHECK(held > 350000 && g_quiet_s == 35);
     while ((tag = heard(&at, &b, &n)) >= 0) pings += tag == MCS_PING;
     CHECK(pings == 10);
-    /* Another network: as at first. */
-    quiet_anew();
+    /* Another network: as at first. The same one after the program's next start: as it was. */
+    quiet_anew("bcm0");
     CHECK(g_quiet_s == QUIET_FIRST_S && !g_limit_s);
+    quiet_anew("tun0");
+    CHECK(g_quiet_s == 35 && g_limit_s == 35);
+    {
+        FILE *f = fopen(LIMIT_FILE, "w");
+        fprintf(f, "35 %lld tun0\n", (long long)time(NULL) - LIMIT_KEPT_S - 1);
+        fclose(f);
+        quiet_anew("tun0");
+        CHECK(g_quiet_s == QUIET_FIRST_S && !g_limit_s);
+        f = fopen(LIMIT_FILE, "w");
+        fprintf(f, "1 x");
+        fclose(f);
+        quiet_anew("tun0");
+        CHECK(g_quiet_s == QUIET_FIRST_S && !g_limit_s);
+    }
     /* Ends that have nothing in common, or come at once, are no limit. */
     closed_at(30000); closed_at(90000); closed_at(1000); closed_at(1000); closed_at(200000);
     CHECK(g_quiet_s == QUIET_FIRST_S && !g_limit_s);
     /* Never more often than each half a minute. */
     closed_at(25000); closed_at(24000);
     CHECK(g_quiet_s == LIMIT_LEAST_S);
-    quiet_anew();
+    quiet_anew("tun0");
 }
 
 static void test_starts(void)

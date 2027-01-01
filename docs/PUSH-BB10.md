@@ -35,7 +35,8 @@ What it does is in `push/push.log`: for which app a message was, how large, whet
 
 **What lies between may end a connection that says nothing** (0.1.0.94). On the Leap, with a VPN on, 189 of 198 connections of 2026-12-31 were closed after 40 to 56 s of silence, as we spoke after 300 s and more; each was signed in to again, 233 times in a day.
 From 19:07 on Google refused the sign-in (error 401) at every try, and took it at once with the same number from the program started anew at 00:33. That so many sign-ins are why is likely and not proven. Now two ends in a row after about the same silence are taken for
-such a limit, and on this network something is said after three quarters of it, no more often than each 30 s (`closed_after`). Another network begins with 300 s again. Each refusal is in `push.log`.
+such a limit, and on this network something is said after three quarters of it, no more often than each 30 s (`closed_after`). Another network begins with 300 s again. The limit is kept in `push/limit.txt` for six hours, with the network it is of
+(0.1.0.95): the navigator had ended the program 31 times in the night after, and each start learnt it anew by two connections lost, 99 sign-ins in nine hours. Each refusal is in `push.log`.
 
 ## What the user sees
 
@@ -67,7 +68,7 @@ BlackBerry 10's own messengers have a place of their own in the Hub. It is an ac
 
 ## Tests
 
-- `tools/test-push.c`: the program with stand-ins for Google's server, the phone's folders and root, and 3,000 damaged messages: 129 checks.
+- `tools/test-push.c`: the program with stand-ins for Google's server, the phone's folders and root, and 3,000 damaged messages: 132 checks.
 - `core/tests/app/push`, `mg_java_tests.c` `run_push`: an app started for three messages that wait, and one that is given a message as it runs.
 
 ## Root is given up by an app that is started for its message (2026-12-31)

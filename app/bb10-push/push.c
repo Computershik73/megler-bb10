@@ -728,10 +728,37 @@ static int g_quiet_s = QUIET_FIRST_S;
 #define LIMIT_LEAST_S 30
 static int g_limit_s, g_closed_after_s;          /* how often to speak by that, 0: no limit is known; after how much silence the last one was closed */
 
-static void quiet_anew(void)
+/*
+ * Kept for the program's next start, with the network it is of: on a Leap the navigator ended the program 31 times in a night, and each start learnt it anew by two
+ * connections lost. Six hours old it is asked about again.
+ */
+#define LIMIT_FILE FOLDER "/limit.txt"
+#define LIMIT_KEPT_S (6 * 3600)
+static char g_network[64];
+
+static void limit_write(void)
 {
+    FILE *f = g_network[0] ? fopen(LIMIT_FILE, "w") : NULL;
+    if (!f) return;
+    fprintf(f, "%d %lld %s\n", g_limit_s, (long long)time(NULL), g_network);
+    fclose(f);
+}
+
+/* Another network, or the first one there is: what is known of it, or as at first. */
+static void quiet_anew(const char *network)
+{
+    char of[64] = "";
+    long long at = 0;
+    const long long now = (long long)time(NULL);
+    int limit = 0;
+    FILE *f = network && network[0] ? fopen(LIMIT_FILE, "r") : NULL;
+    snprintf(g_network, sizeof(g_network), "%s", network ? network : "");
     g_quiet_s = QUIET_FIRST_S;
     g_limit_s = g_closed_after_s = 0;
+    if (!f) return;
+    if (fscanf(f, "%d %lld %63[^\n]", &limit, &at, of) == 3 && !strcmp(of, network) && at <= now && now - at < LIMIT_KEPT_S && limit >= LIMIT_LEAST_S && limit < QUIET_FIRST_S)
+        g_quiet_s = g_limit_s = limit;
+    fclose(f);
 }
 
 static void closed_after(int silent_s)
@@ -744,6 +771,7 @@ static void closed_after(int silent_s)
     if (g_limit_s < LIMIT_LEAST_S) g_limit_s = LIMIT_LEAST_S;
     if (g_quiet_s <= g_limit_s) return;
     g_quiet_s = g_limit_s;
+    limit_write();
     player_log("connections are closed here after %d s of silence: something is said every %d s", silent_s, g_quiet_s);
 }
 
@@ -977,7 +1005,7 @@ static void network_is(netstatus_info_t *info)
     if (online == g_online && !strcmp(was, name ? name : "")) return;
     snprintf(was, sizeof(was), "%s", name ? name : "");
     g_online = online;
-    quiet_anew();
+    quiet_anew(name);
     g_network_changed = true;
     pthread_mutex_lock(&g_connection_lock);
     if (g_connection) fetch_tls_break(g_connection);

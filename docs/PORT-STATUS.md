@@ -2402,3 +2402,23 @@ capitals where the field asks for them, Next, a new line in a text area, Search 
 typed; it stays now (`InputMethods.ask`).
 
 To be looked at on a Passport, a Classic or a Q10: the row, Shift, Alt and Sym (`method.c` has a session of Screen's for text made there, keys_session, which only such a phone can show to be right).
+
+## 0.1.0.95: vietsman's pull requests 15 to 19, and the logs of 2026-12-31 and 2027-01-01
+
+**The framework by Android's rules** (16; 65 files): Back, permissions, pickers, providers, services, preferences. Read line by line beside Android's own ways; what was mended or left out is in the two commits "Pull request 16 mended". Three tests went red over it, one for a real
+fault (an array for another process was a clone of the sender's class), two for holding on to what Android does not do.
+
+**Camera and recorder** (17), **Skia's dashed circles** (19: an `atan` of two numbers ends the compiler of an Adreno 225; for the phone's own OpenGL ES alone, the flag no-skia-dash-fix), **WV Bench's probes** (15).
+
+**The WebView's EGL made ahead** (18). The other half of that pull request, the whole of a period for its process's threads, is there with the flag `webview-budgets` alone: on a Classic a touch waited less with it, on a Leap more (the handler done after 45, 55 and 63 ms on average
+with it, after 32, 37 and 44 without, 32 touches a run on WV Bench's animated page, `wvbench-touch`).
+
+**Mobile Legends was black** (issue 10): a class loader of an app's process that is not its first answered findLibrary with a path for any name; the game asks for libMonoPosixHelper.so to tell its kind of build, and did not load its code. Under qemu, without a network, it loads
+liblogic.so now and draws.
+
+**WhatsApp, "Couldn't link device"**: its server's stream error 516 after the phone has signed. Not for want of the phone's key attestation or of Play Integrity's word: WhatsApp 2.26.49.97 and 2.27.1.71 send the same answer, those two parts of it empty here, and the newer one was linked on a
+Leap so (2027-01-01). In the logs at hand 2.26.49.97 was linked on 2026-12-28 and refused for three users from 2026-12-30 on, 2.27.1.71 was linked each time; whether the server goes by the version is not proven. The log says the server's answer by its number: `on-xmpp-recv type=245` refused, 244 taken.
+
+**A Passport with the flag webview-gpu**: the window's context is of OpenGL ES 3 there, as ANGLE takes the display for (issue 8).
+
+Open: Play Games asks for newer Google Play services than the 26.41.31 in the package; YouTube's "There was a problem while playing" on a Z10 (the log was of a start alone).
