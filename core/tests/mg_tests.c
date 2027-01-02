@@ -8856,11 +8856,11 @@ static void test_host_font_families(const char *scratch)
     char *etc = mg_sprintf("%s/families-root/etc", scratch), *list = mg_sprintf("%s/families-root/etc/fonts.xml", scratch);
     char *dir = mg_sprintf("%s/families-host", scratch), *made = mg_sprintf("%s/families-made/app.xml", scratch);
     char *slate = mg_sprintf("%s/SlatePro.ttf", dir), *slateb = mg_sprintf("%s/SlatePro-Bold.ttf", dir), *geo = mg_sprintf("%s/georgia.ttf", dir);
-    char *ar = mg_sprintf("%s/arial.ttf", dir), *imp = mg_sprintf("%s/impact.ttf", dir);
+    char *ar = mg_sprintf("%s/arial.ttf", dir), *imp = mg_sprintf("%s/impact.ttf", dir), *mono = mg_sprintf("%s/mono.ttf", dir);
     static const char bytes[] = "not a font, only a file";     /* (mg_fs_host_fonts stats the files, opens none) */
     char said[200], text[4096];
-    mg_fs_font fonts[6];
-    const char *paths[5];
+    mg_fs_font fonts[7];
+    const char *paths[6];
     mg_file *f;
     int err = 0, fd, i, n;
     gssize got;
@@ -8869,8 +8869,8 @@ static void test_host_font_families(const char *scratch)
     if (!open_ || !read_ || !close_) return;
     CHECK(mg_path_mkdirs(etc) && mg_path_mkdirs(dir));
     CHECK(mg_file_write_all(list, root_list, sizeof(root_list) - 1));
-    paths[0] = slate, paths[1] = slateb, paths[2] = geo, paths[3] = ar, paths[4] = imp;
-    for (i = 0; i < 5; i++) {
+    paths[0] = slate, paths[1] = slateb, paths[2] = geo, paths[3] = ar, paths[4] = imp, paths[5] = mono;
+    for (i = 0; i < 6; i++) {
         f = mg_file_open(paths[i], MG_O_WRITE | MG_O_CREATE | MG_O_TRUNC, &err);
         CHECK(f && mg_file_write(f, bytes, sizeof(bytes) - 1, &err) == (gssize)(sizeof(bytes) - 1));
         if (f) mg_file_close(f);
@@ -8881,9 +8881,10 @@ static void test_host_font_families(const char *scratch)
     fonts[2].path = geo, fonts[2].family = "georgia", fonts[2].name = "Georgia", fonts[2].weight = 400;
     fonts[3].path = ar, fonts[3].family = "arial", fonts[3].name = "Arial", fonts[3].weight = 400;
     fonts[4].path = imp, fonts[4].family = "impact", fonts[4].name = "Impact", fonts[4].weight = 400;
-    fonts[5].path = ar, fonts[5].langs = "und-Hebr";           /* the same file, of the fallback list too */
-    n = mg_fs_host_fonts("/families-test", list, made, fonts, 6, said, sizeof(said));
-    CHECK_INT(n, 5);
+    fonts[5].path = mono, fonts[5].family = "dejavu-sans-mono", fonts[5].name = "DejaVu Sans Mono", fonts[5].weight = 400;
+    fonts[6].path = ar, fonts[6].langs = "und-Hebr";           /* the same file, of the fallback list too */
+    n = mg_fs_host_fonts("/families-test", list, made, fonts, 7, said, sizeof(said));
+    CHECK_INT(n, 6);
     CHECK(!strcmp(said, "und-Hebr"));
     fd = open_("/families-test/etc/fonts.xml", 0, 0);
     CHECK(fd >= 0);
@@ -8893,6 +8894,11 @@ static void test_host_font_families(const char *scratch)
         /* The generic families the host has are the host's, the root's own where it has none; its aliases of the host's names left out. */
         CHECK(strstr(text, "    <family name=\"sans-serif\">\n        <font weight=\"400\" style=\"normal\">host/0.ttf</font>\n        <font weight=\"700\" style=\"normal\">host/1.ttf</font>\n    </family>\n"));
         CHECK(strstr(text, "    <family name=\"serif\">\n        <font weight=\"400\" style=\"normal\">host/2.ttf</font>\n    </family>\n"));
+        CHECK(strstr(text, "    <family name=\"monospace\">\n        <font weight=\"400\" style=\"normal\">host/5.ttf</font>\n    </family>\n"));
+        /* Android's own families stay under their own names, the root's generic names being the host's. */
+        CHECK(strstr(text, "    <family name=\"roboto\">\n        <font weight=\"400\" style=\"normal\">Roboto-Regular.ttf</font>\n    </family>\n"));
+        CHECK(strstr(text, "    <family name=\"noto-serif\">\n        <font weight=\"400\" style=\"normal\">NotoSerif-Regular.ttf</font>\n    </family>\n"));
+        CHECK(strstr(text, "    <family name=\"droid-sans-mono\">\n        <font weight=\"400\" style=\"normal\">DroidSansMono.ttf</font>\n    </family>\n"));
         CHECK(strstr(text, ">DroidSansMono.ttf</font>"));
         CHECK(!strstr(text, "<alias name=\"arial\""));
         CHECK(strstr(text, "<alias name=\"sans-serif-light\" to=\"sans-serif\" weight=\"300\" />"));
@@ -8908,7 +8914,7 @@ static void test_host_font_families(const char *scratch)
         CHECK(strstr(text, "    <alias name=\"Arial\" to=\"arial\" />\n"));
         /* The fallback list, the shared file mounted once. */
         CHECK(strstr(text, "    <family lang=\"und-Hebr\">\n        <font weight=\"400\" style=\"normal\">host/3.ttf</font>\n    </family>\n"));
-        CHECK(!strstr(text, "host/5"));
+        CHECK(!strstr(text, "host/6"));
         close_(fd);
     }
     free(etc);
@@ -8920,6 +8926,7 @@ static void test_host_font_families(const char *scratch)
     free(geo);
     free(ar);
     free(imp);
+    free(mono);
 }
 
 /*
