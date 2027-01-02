@@ -14,6 +14,38 @@ BlackBerry Passport Google Play Store works with 0.1.0.52 ([mishoang](https://gi
 what kept Facebook Lite at its logo there, from its second start on, is mended since, and apps scroll by its keyboard from 0.1.0.79 on. Another Passport has
 had more than fifty apps with 0.1.0.84, and what closed them there is mended since. A Z10 and a Q10 have Megler too, by what their owners wrote; nobody has written of a Z30 or a Q5. What is open is in [docs/PORT-STATUS.md](docs/PORT-STATUS.md).
 
+## Which Android apps it runs: Android 14, API level 34
+
+Yes, apps made for Android 14 install and run, and so do many made for newer versions, as long as they do not need more than
+Android 14. On the Leap, Google Play Store runs, which takes nothing older than Android 14 (its `minSdkVersion` is 34), and so
+do Telegram and Reddit, built for API level 36, and WhatsApp, built for 37.
+
+**The number is not merely changed.** An app that is told "Android 14" calls what Android 14 has, and ends where it is not
+there. So Megler has its own Android framework, written for API level 34: about 9,000 classes, by Android 14's own
+interfaces. Only the runtime under it, which executes the app's code (ART), and the core Java library are Android 9's, with
+newer parts added. Some of what came after Android 9 and is there as working code:
+
+- **Permissions** by Android 14's own list and groups: notifications, photos, videos and music apart, Bluetooth, and what an
+  older app is given in their place.
+- **Photos and files**: `MediaStore` with Android 14's tables, and the photo picker.
+- **Text**: Android 14's own `TextView`, its editor and its text layouts.
+- **Notifications**: conversations, and calls by `CallStyle` with their Decline and Answer.
+- **Looks**: Material You's system colours with Android 14's roles, `RenderEffect`, and `RuntimeShader`, whose AGSL programs
+  are run.
+- **Network**: `HttpEngine`, and the search for devices by mDNS.
+- **Installing**: `PackageInstaller` sessions with Android 14's preapproval.
+- **Languages and grammar**: a language for a single app, and `GrammaticalInflectionManager`.
+- **Rules by the level an app is made for** (its `targetSdkVersion`), for permissions, Bluetooth and Wi-Fi among others.
+
+**What it is not yet.** Not all of Android 14 is there. Of the framework's 81,000 methods with code, some 9,700 have the right
+signature and do nothing yet; the app's log names each as it is first called, and that is how the next ones to write are
+found. An app that asks for Android 15 or newer as its least version can be installed and may not run.
+
+**The processor.** An app needs 32-bit ARM code (`armeabi-v7a`), or no native code at all: BlackBerry 10 phones cannot run an
+app that comes for `arm64-v8a` alone.
+
+## Before you install
+
 **It needs a rooted phone**: BlackBerry's signing servers are gone, and a package without their signature is only installed with
 root ([docs/ROOT-LEAP.md](docs/ROOT-LEAP.md) is how the Leap was rooted).
 
