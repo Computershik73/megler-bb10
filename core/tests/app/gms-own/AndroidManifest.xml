@@ -23,6 +23,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- (As GmsCore's PreAddAccountActivity: no category DEFAULT, not exported. Found by who asks the package manager for it, and not by an intent that is started.) -->
+        <activity-alias android:name="megler.test.gmsown.Next" android:targetActivity="megler.test.gmsown.Lockup" android:exported="false">
+            <intent-filter android:priority="-1">
+                <action android:name="megler.test.gmsown.NEXT" />
+            </intent-filter>
+        </activity-alias>
         <activity android:name="megler.test.gmsown.Broken" android:exported="true">
             <intent-filter>
                 <action android:name="megler.test.gmsown.BROKEN" />

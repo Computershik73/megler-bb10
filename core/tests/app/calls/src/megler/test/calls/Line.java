@@ -16,6 +16,7 @@ public final class Line extends Service {
     private static final int LINE = 1, CALL = 2;
     private final Handler handler = new Handler();
     private int calls;
+    private boolean waits;
 
     private PendingIntent page(String action, int request) {
         return PendingIntent.getActivity(this, request, new Intent(this, Ringing.class).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT);
@@ -34,16 +35,24 @@ public final class Line extends Service {
     @Override public int onStartCommand(Intent i, int flags, int id) {
         final String what = i == null ? null : i.getAction();
         if ("decline".equals(what)) Log.i("CallCheck", "declined");
+        if (!waits) for (int k = 1; k <= 2; k++) handler.postDelayed(this::ring, 20000L * k);
+        waits = true;
         if ("decline".equals(what) || "over".equals(what)) {
             quiet();
             getSystemService(NotificationManager.class).cancel(CALL);
             return START_NOT_STICKY;
         }
         quiet();
-        if (calls == 0) for (int k = 1; k <= 2; k++) handler.postDelayed(this::ring, 20000L * k);
         return START_NOT_STICKY;
     }
 
+    /* (Notification.CallStyle is newer than the library this is built against.) */
+    private static Notification.Style comesIn(PendingIntent decline, PendingIntent answer) {
+        try {
+            return (Notification.Style) Class.forName("android.app.Notification$CallStyle").getMethod("forIncomingCall", android.app.Person.class, PendingIntent.class, PendingIntent.class)
+                .invoke(null, new android.app.Person.Builder().setName("Ada Lovelace").build(), decline, answer);
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
     private void ring() {
         calls++;
         Log.i("CallCheck", "call " + calls + " comes in, the app " + (Main.front ? "in front" : "not in front"));
@@ -53,9 +62,11 @@ public final class Line extends Service {
             .setFullScreenIntent(page("the full-screen intent", 2), true)
             .addAction(new Notification.Action.Builder(null, "Answer", page("Answer", 3)).build())
             .addAction(new Notification.Action.Builder(null, "Decline", decline).build()).build();
-        // (The first as a notification of its own, the second as the service's, as Zalo's is.)
+        // (The first as a notification of its own, with buttons of its own; the second as the service's and by a call's style, whose buttons are the system's, as WhatsApp's and Telegram's are.)
         if (calls == 1) getSystemService(NotificationManager.class).notify(CALL, n);
-        else startForeground(LINE, n);
+        else startForeground(LINE, new Notification.Builder(this, "calls").setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setStyle(comesIn(decline, page("Answer", 3)))
+            .setOngoing(true).setContentIntent(page("the notification", 1)).setFullScreenIntent(page("the full-screen intent", 2), true).build());
     }
 
     @Override public IBinder onBind(Intent i) { return null; }

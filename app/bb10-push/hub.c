@@ -12,6 +12,7 @@
  * so in the phone's log --, which is this program (tools/make-push-bar.py): it has the app the entry is of opened, and its player told which one (hub_pressed, push/pressed/<package>).
  */
 #include "hub.h"
+#include "lockicon.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -120,8 +121,31 @@ static bool here(const char *package, char *icon, size_t cap)
     return found;
 }
 
+/* The app's picture for the lock screen (lockicon.h), by its name from /apps on, in this program's own package: the one of its public folders that it may write. False where there is none. */
+static bool lock_picture(const char *package, const char *icon, char *out, size_t cap, bool *made)
+{
+    static char own[300];
+    char from[700], to[700];
+    struct stat st;
+    if (!own[0]) {
+        struct dirent *e;
+        DIR *d = opendir(PUSH_APPS);
+        while (d && !own[0] && (e = readdir(d)))
+            if (!strncmp(e->d_name, "megler.push.testDev", 19)) snprintf(own, sizeof(own), "%s/public/native", e->d_name);
+        if (d) closedir(d);
+        if (!own[0]) return false;
+    }
+    snprintf(out, cap, "%s/small-%s.png", own, package);
+    snprintf(from, sizeof(from), PUSH_APPS "/%s", icon);
+    snprintf(to, sizeof(to), PUSH_APPS "/%s", out);
+    *made = stat(to, &st) != 0;
+    return icon[0] && lock_icon(from, to);
+}
+
 static int account_put(const account *a, bool update)
 {
+    char locked[600];
+    bool made;
     char label[200], icon[330], target[260];
     uds_account_data_t *d = uds_account_data_create();
     int r;
@@ -131,9 +155,13 @@ static int account_put(const account *a, bool update)
     uds_account_data_set_id(d, a->id);
     uds_account_data_set_name(d, label);
     uds_account_data_set_description(d, label);
-    uds_account_data_set_icon(d, icon);
-    uds_account_data_set_locked_icon(d, icon);
-    uds_account_data_set_compose_icon(d, icon);
+    /* (The lock screen's column has the account's own picture, as the Hub's list does; the "locked" one is for a work account that is locked, envelope_locked.png.) */
+    {
+        const char *of = lock_picture(a->package, icon, locked, sizeof(locked), &made) ? locked : icon;
+        uds_account_data_set_icon(d, of);
+        uds_account_data_set_locked_icon(d, of);
+        uds_account_data_set_compose_icon(d, of);
+    }
     uds_account_data_set_supports_compose(d, false);
     uds_account_data_set_target_name(d, target);
     uds_account_data_set_type(d, UDS_ACCOUNT_TYPE_IM);
@@ -162,6 +190,14 @@ static bool hub_open(void)
     /* (A Hub that has forgotten them, after an update of the phone's system: the accounts anew. Their chats come with the next message.) */
     if (uds_get_service_status(g_hub) == UDS_REGISTRATION_NEW)
         for (i = 0; i < g_count; i++) account_put(&g_accounts[i], false);
+    /* (Places made before there were pictures for the lock screen, or whose picture went with this program's package as a newer one came.) */
+    else
+        for (i = 0; i < g_count; i++) {
+            char icon[330], locked[600];
+            bool made = false;
+            if (here(g_accounts[i].package, icon, sizeof(icon)) && lock_picture(g_accounts[i].package, icon, locked, sizeof(locked), &made) && made)
+                player_log("hub: %s has a picture for the lock screen (%d)", g_accounts[i].package, account_put(&g_accounts[i], true));
+        }
     player_log("hub: the BlackBerry Hub takes the apps' chats, %d account%s so far", g_count, g_count == 1 ? "" : "s");
     return true;
 }

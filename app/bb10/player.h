@@ -273,6 +273,7 @@ bool player_input_key(screen_event_t sev, int extra);   /* `extra`: more of Andr
 bool player_input_android_key(int key, bool down, int mods, int extra);
 int player_android_key(unsigned c, int *extra);         /* a character's; 0: none */
 int player_key_norm(int sym, int cap);
+int player_key_told(int sym, int cap);          /* (without the letters that change places: for the phone's input method) */
 bool player_has_keys(void);                 /* the phone has keys of its own */
 /* capsule.c: what the phone's own Shift and Alt have the next key be, shown in the picture's corner (keyboard.c says it, gpu.c draws it). */
 enum { PLAYER_CAPSULE_NONE, PLAYER_CAPSULE_SHIFT, PLAYER_CAPSULE_SHIFT_LOCKED, PLAYER_CAPSULE_ALT, PLAYER_CAPSULE_ALT_LOCKED, PLAYER_CAPSULE_SIDE = 72, PLAYER_CAPSULE_PHONE_W = 74, PLAYER_CAPSULE_PHONE_H = 84 };

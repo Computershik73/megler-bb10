@@ -1157,6 +1157,13 @@ static void gms_boot_news(void)
     }
 }
 
+/* fontsNamed(): whether the shell gives fonts of the phone's by a family's name (megler_host_font.family): android.graphics.Typeface. */
+N(Native_fontsNamed)
+{
+    int i;
+    c->ret.i = 0;
+    for (i = 0; J.config && i < J.config->host_font_count && !c->ret.i; i++) c->ret.i = J.config->host_fonts[i].family != NULL;
+}
 /* flag(name): a switch for trying something on the phone (mg_flag): a file of that name in the data folder's flags. */
 N(Native_flag)
 {
@@ -3509,6 +3516,7 @@ static const mg_jhle k_native[] = {
     { "megler/Native", "presentRect", NULL, Native_presentRect },
     { "megler/Native", "checkPartial", NULL, Native_checkPartial },
     { "megler/Native", "flag", NULL, Native_flag },
+    { "megler/Native", "fontsNamed", NULL, Native_fontsNamed },
     { "megler/Native", "gmsApart", NULL, Native_gmsApart },
     { "megler/Native", "listFolder", NULL, Native_listFolder },
     { "megler/Native", "storageThumbnail", NULL, Native_storageThumbnail },
@@ -5629,12 +5637,16 @@ static void mount_host_fonts(void)
         mg_info("java: the host's %d fonts are not added to Android's font list: there is no folder of Megler's to make the list in", count);
         return;
     }
-    if (count > 64) count = 64;
+    if (count > 256) count = 256;
     given = (mg_fs_font *)mg_alloc((size_t)count * sizeof(*given));
     for (i = 0; i < count; i++) {
         given[i].path = fonts[i].path;
         given[i].index = fonts[i].index;
         given[i].langs = fonts[i].langs;
+        given[i].family = fonts[i].family;
+        given[i].name = fonts[i].name;
+        given[i].weight = fonts[i].weight;
+        given[i].italic = fonts[i].italic;
     }
     list = mg_sprintf("%s/etc/fonts.xml", J.root);
     made = mg_sprintf("%s/fonts/%s.xml", megler_dir, J.package);

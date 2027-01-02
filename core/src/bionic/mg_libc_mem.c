@@ -6546,13 +6546,28 @@ static bool app_trap_add(mg_addr at, u32 value, u8 size)
     return ok;
 }
 
-/* For the fault handler: pc is a trap the app wrote, and still there. (Every fault asks: one in an app that wrote none takes no lock.) */
+/*
+ * For the fault handler: pc is a trap the app wrote, and still there. (Every fault asks: one in an app that wrote none takes no lock.)
+ *
+ * Or one it has only just written, in a page it has asked to be writable and has not made not writable again, for which alone traps are looked for: another thread comes there meanwhile. Messenger hooks
+ * pthread_create so, which its threads call all the time, and ended now and then in its start (a BlackBerry Leap, 2027-01-02; one start of some forty).
+ */
 bool mg_mmap_app_trap(mg_addr pc)
 {
     u32 i;
     bool found = false;
-    if (!*(volatile u32 *)&g_app_trap_count) return false;
+    if (!*(volatile u32 *)&g_app_trap_count && !*(volatile u32 *)&g_wx_code_count) return false;
     mg_lock_acquire(&g_region_lock);
+#if MG_ARCH_ARM32
+    for (i = 0; i < g_wx_code_count && !found; i++) {
+        const u8 *const lo = g_wx_code[i].lo, *const before = g_wx_code[i].before;
+        u16 now;
+        if (!lo || (pc & 1) || pc < (mg_addr)lo || pc + 2 > (mg_addr)g_wx_code[i].hi) continue;
+        now = mg_rd16((const void *)pc);
+        /* (The moment after, as its traps are being written down, `before` is gone: no compiler makes the system's own.) */
+        found = (now & 0xff00u) == APP_TRAP_THUMB && (before ? memcmp(before + (pc - (mg_addr)lo), (const void *)pc, 2) != 0 : (now & 0xfff8u) == 0xdef8u);
+    }
+#endif
     for (i = 0; i < g_app_trap_count && !found; i++) {
         if (g_app_traps[i].at != pc) continue;
         if (g_app_traps[i].size == 4) found = mg_rd32((const void *)pc) == g_app_traps[i].value;

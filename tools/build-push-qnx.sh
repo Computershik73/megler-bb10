@@ -14,6 +14,7 @@ QCC="$QNX_HOST/usr/bin/qcc.exe -V4.8.3,gcc_ntoarmv7le"
 OUT=build/push-qnx
 mkdir -p $OUT
 [ -f build/bearssl/qnx/libbearssl.a ] || { echo "no build/bearssl/qnx/libbearssl.a: tools/build-bearssl-qnx.sh" >&2; exit 1; }
-$QCC -Wc,-std=gnu11 -D_QNX_SOURCE -DMG_HAVE_BEARSSL=1 -Ibuild/bearssl/bearssl-0.6/inc -O2 -Wall -o $OUT/megler-push app/bb10-push/push.c app/bb10-push/hub.c app/bb10/fetch.c app/bb10/root.c build/bearssl/qnx/libbearssl.a -lbps -lunifieddatasourcec -lsocket -lm
+# (mg_icon.c for its reading and writing of a PNG, lockicon.c; the rest of it is left out.)
+$QCC -Wc,-std=gnu11 -D_QNX_SOURCE -DMG_HAVE_BEARSSL=1 -Ibuild/bearssl/bearssl-0.6/inc -Icore/include -Icore/src -Icore/third_party/zlib -ffunction-sections -Wl,--gc-sections -O2 -Wall -o $OUT/megler-push app/bb10-push/push.c app/bb10-push/hub.c app/bb10-push/lockicon.c core/src/apk/mg_icon.c app/bb10/fetch.c app/bb10/root.c build/bearssl/qnx/libbearssl.a -lbps -lunifieddatasourcec -lz -lsocket -lm
 "$QNX_HOST/usr/bin/ntoarm-strip.exe" -o $OUT/megler-push.stripped $OUT/megler-push
 python tools/make-push-bar.py $OUT/megler-push.stripped app/bb10-library/icon.png "${1:-0.0.0.1}" $OUT/megler-push.bar

@@ -329,6 +329,8 @@
     public static native void mediaSessionMetadata(String title, String artist, String album, int[] art, int artWidth, int artHeight);
     /** A switch for trying something on the phone (core: mg_flag): on when a file of that name is in the data folder's flags. */
     public static native boolean flag(String name);
+    /** Whether the shell gives the phone's own fonts by their names (megler_host_font.family). */
+    public static native boolean fontsNamed();
     /**
      * Google Play services in a process of their own for an app that needs its addresses (core/src/run/mg_apart.h): 0 whether
      * this app is to have them so, for they ran out in an earlier run; 1 such a run begins; 2 they run in this process.

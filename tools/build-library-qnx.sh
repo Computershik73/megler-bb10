@@ -76,7 +76,7 @@ mkdir -p "$STAGE"
 # Megler Notifications (app/bb10-push), a package of its own that the library puts on the phone; which one it is, by what is in it.
 bash tools/build-push-qnx.sh "$VERSION.$BUILD" >>"$LOG" 2>&1 || { echo "FAIL megler-push"; tail -20 "$LOG"; exit 1; }
 cp build/push-qnx/megler-push.bar "$STAGE/megler-push.bar"
-cat app/bb10-push/*.c app/bb10/fetch.c app/bb10/root.c tools/make-push-bar.py | tr -d '\r' | sha256sum | cut -c1-16 > "$STAGE/megler-push.txt"
+cat app/bb10-push/*.c core/src/apk/mg_icon.c app/bb10/fetch.c app/bb10/root.c tools/make-push-bar.py | tr -d '\r' | sha256sum | cut -c1-16 > "$STAGE/megler-push.txt"
 cp $SRC/megler-lib.sh $SRC/icon.png "$STAGE/"
 sed -i 's/\r$//' "$STAGE/megler-lib.sh"
 cp -r $SRC/assets "$STAGE/assets"

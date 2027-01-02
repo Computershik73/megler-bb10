@@ -12,5 +12,5 @@ for f in process.h sys/neutrino.h; do echo '#include <sys/platform.h>' > "$D/inc
 gcc -std=gnu11 -g -fsanitize=address,undefined -Wall -Wno-unused-function -ffunction-sections -Wl,--gc-sections -I"$D/inc" -I"$H/app/bb10" -I"$H/core/include" -o "$D/t" "$H/tools/test-method.c" -lpthread
 # (A phone each.)
 bad=0
-for p in words kinds change none default missing refused unopened unheard hung silent slow keys; do "$D/t" $p || bad=1; done
+for p in words kinds change none default missing refused unopened unheard hung silent slow keys chosen language languages nokeys; do "$D/t" $p || bad=1; done
 exit $bad

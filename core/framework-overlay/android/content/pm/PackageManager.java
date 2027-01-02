@@ -663,7 +663,7 @@ public class PackageManager {
             megler.Resolver.shareTakers(i, l, flags);
             return l;
         }
-        megler.Manifest.Component hosted = c == null ? megler.MicroG.activity(i) : null;
+        megler.Manifest.Component hosted = c == null ? megler.MicroG.activity(i, (flags & MATCH_DEFAULT_ONLY) != 0) : null;
         // A link, an address, a file of a type, for no package: the app's activities and the other apps' whose filters take
         // it, a web link's as Android 12 resolves it (megler.Resolver), with Windows' browser.
         if (hosted == null && megler.Resolver.applies(i)) {

@@ -64,6 +64,7 @@ public final class Notifications {
         final long time = System.currentTimeMillis();
         boolean shown;             // the phone has it
         String told;               // with these words and buttons
+        boolean answered;          // a call's, by one of its buttons: the same words again do not ring again
         Runnable over;             // its time is over (setTimeoutAfter)
         boolean quiet;             // left by a service, not news: a phone had it all along
         Posted(String tag, int id, Notification n, int importance, boolean sound) {
@@ -115,6 +116,11 @@ public final class Notifications {
         }
         if (importance == NotificationManager.IMPORTANCE_NONE) { Log.i(TAG, "notification " + id + ": its channel is blocked"); return; }
         boolean sound = c != null ? c.getSound() != null : (n.defaults & Notification.DEFAULT_SOUND) != 0 || n.sound != null;
+        // (A call's buttons, which its style has and its app does not add: Android's notification manager puts them in here. Without them WhatsApp's incoming call had nothing to answer it with.)
+        if (n.isStyle(Notification.CallStyle.class)) {
+            Notification.Style style = Notification.Builder.recoverBuilder(android.app.Application.meglerGet(), n).getStyle();
+            if (style instanceof Notification.CallStyle) n.actions = (Notification.Action[]) ((Notification.CallStyle) style).getActionsListWithSystemActions().toArray(new Notification.Action[0]);
+        }
         synchronized (sPosted) {
             Posted p = new Posted(tag, id, n, importance, sound), old = sPosted.get(p.key);
             if (old == null && sPosted.size() >= MOST) {
@@ -124,7 +130,7 @@ public final class Notifications {
             // (Only the system says that one is a service's: an app's own word for it is not taken, and the service's stays one.)
             if (service || old != null && old.service()) n.flags |= Notification.FLAG_FOREGROUND_SERVICE;
             else n.flags &= ~Notification.FLAG_FOREGROUND_SERVICE;
-            if (old != null) { p.shown = old.shown; p.told = old.told; if (old.over != null) main().removeCallbacks(old.over); }
+            if (old != null) { p.shown = old.shown; p.told = old.told; p.answered = old.answered; if (old.over != null) main().removeCallbacks(old.over); }
             sPosted.remove(p.key);
             sPosted.put(p.key, p);
             if (n.getTimeoutAfter() > 0) {
@@ -226,6 +232,9 @@ public final class Notifications {
         String sub = words(n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT), TITLE), told = title + "\u0000" + text + "\u0000" + sub + "\u0000" + buttons;
         // (One that is there and says the same again with no sound: nothing for the user to see. Apps post theirs anew at each step of theirs.)
         if (p.shown && (how & (QUIET | HEARD)) == QUIET && told.equals(p.told) && n.getTimeoutAfter() == 0) { keepPage(p); return; }
+        // (A call that was answered or declined a moment ago, posted once more on the way to being the one that goes on: it is not asked about again.)
+        if (p.answered && (how & CALL) != 0 && told.equals(p.told)) return;
+        p.answered = false;
         int[] sizes = new int[4];
         int[] icon = pixels(icon(n), ICON, sizes, 0), picture = pixels(picture(n), PICTURE, sizes, 2);
         boolean time = n.showsTime() && !n.showsChronometer();
@@ -238,6 +247,7 @@ public final class Notifications {
     }
 
     private static boolean progress(Notification n) { return n.extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0 || n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE); }
+    private static boolean comesIn(Notification n) { return n.isStyle(Notification.CallStyle.class) && n.extras.getInt(Notification.EXTRA_CALL_TYPE) == Notification.CallStyle.CALL_TYPE_INCOMING; }
     private static boolean media(Notification n) { return n.isMediaNotification() || Notification.CATEGORY_TRANSPORT.equals(n.category); }
     private static boolean covered(Posted summary) {
         if (summary.n.isGroupSummary()) for (Posted q : sPosted.values()) if (inGroupOf(q, summary)) return true;
@@ -249,9 +259,10 @@ public final class Notifications {
 
     private static int how(Posted p) {
         Notification n = p.n;
-        boolean rings = !p.quiet && n.fullScreenIntent != null && p.importance >= NotificationManager.IMPORTANCE_HIGH;
+        boolean loud = !p.quiet && p.importance >= NotificationManager.IMPORTANCE_HIGH, rings = loud && n.fullScreenIntent != null;
         int look = n.isStyle(Notification.MessagingStyle.class) || n.isStyle(Notification.CallStyle.class) ? ROUND : 0;
-        if (rings && Notification.CATEGORY_CALL.equals(n.category)) return look | CALL;
+        // (A call by its style is one without a category or a full-screen page too: Android's shade keeps it on the screen all the same.)
+        if (rings && Notification.CATEGORY_CALL.equals(n.category) || loud && comesIn(n)) return look | CALL;
         if (rings && Notification.CATEGORY_ALARM.equals(n.category)) return look | ALARM;
         if (p.service() || n.isOngoingEvent() || media(n) || progress(n) || covered(p)) return NOT;
         if (p.quiet || p.importance <= NotificationManager.IMPORTANCE_LOW || p.shown && (n.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0 || n.suppressAlertingDueToGrouping()) return look | QUIET;
@@ -399,6 +410,7 @@ public final class Notifications {
         page(p.key).delete();
         synchronized (sPosted) {
             p.shown = false;
+            p.answered = what != PUT_AWAY;
             if (what == PUT_AWAY || what == PRESSED && (p.n.flags & Notification.FLAG_AUTO_CANCEL) != 0 && !p.service()) remove(p);
         }
         Intent fill = null;

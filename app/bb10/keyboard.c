@@ -661,7 +661,10 @@ void player_keyboard_screen(screen_event_t sev)
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_SYM, &sym);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_CAP, &cap);
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_MODIFIERS, &mods);
-    if (player_method_key(sev)) return;
+    if (player_method_key(sev)) {
+        player_capsule_state(PLAYER_CAPSULE_NONE);      /* (the phone shows Shift and Alt itself then) */
+        return;
+    }
     if (flags & KEY_DOWN) player_keys_pressed();
     told = (unsigned)((flags & (KEY_SYM_VALID | KEY_SYM_VALID_EX)) && sym != -1 ? sym : cap);
     sym = player_key_norm(sym, cap);

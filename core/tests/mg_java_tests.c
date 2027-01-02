@@ -6475,6 +6475,7 @@ static void notifications_shown(int run)
         "phone: shows First how=0 text=of two ", "phone: shows Second how=0 text=of two ", "phone: shows Alone how=0 text=a summary of nothing ",
         "phone: shows Trip: Boris how=16 text=Anna: Hi|Boris: Where to? ", "phone: shows Short how=0 text=lived sub= icon=0x0/00000000 picture=0x0 until=1 ",
         "phone: shows Once how=0 text=one ", "phone: shows Once how=1 text=two ",
+        "phone: shows Caller how=20 text=Incoming call sub=button 0 icon=0x0/00000000 picture=0x0 until=0 buttons: 0/1/Decline/ 1/1/Message/ 2/0/Answer/.",
         "phone: takes away Short.", "phone: takes away First.", "phone: takes away Second.", "phone: takes away Mute.", "phone: takes away Alone."
     };
     static const char *const not_shown[] = { "phone: shows Running", "phone: shows Load", "phone: shows Nowhere", "phone: shows Off", "phone: shows Guest", "phone: shows Two messages", "phone: takes away Pressed", "phone: takes away nothing" };
@@ -10959,6 +10960,8 @@ static int run_gms_host(void)
      */
     CHECK(find_line("java: Google Play services are in 4 APKs, their base and the splits config.en, config.mdpi, pack", 0) >= 0);
     CHECK(find_line("I/MicroG: Google Play services' splits, whose resources and files join their base's: config.en, config.mdpi, pack (4 APKs)", 0) >= 0);
+    /* A screen of theirs whose filter has no category DEFAULT is named to who asks the package manager for its action, as GmsCore asks for PRE_ADD_ACCOUNT when an account is added, and is not where DEFAULT is asked for. */
+    CHECK(wait_line("I/GmsHostTest: next screen com.google.android.gms/megler.test.gmsown.Next, by default 0", 0, 60) >= 0);
     CHECK(wait_line("-> Google Play services' megler.test.gmsown.Lockup, here", 0, 60) >= 0);
     CHECK(wait_line("I/GmsOwnTest: lockup 16x16 word=english wrapped 16x16 word=english label=Google Play services (a stand-in) "
                     "splits=[config.en, config.mdpi, pack] host theme attribute false theme 0x103013f", 0, 120) >= 0);

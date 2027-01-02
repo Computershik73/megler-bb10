@@ -38,7 +38,9 @@ void player_log(const char *fmt, ...)
     va_end(ap);
     strcat(g_log, "\n");
 }
-int player_key_norm(int sym, int cap) { (void)cap; return sym; }
+int player_key_told(int sym, int cap) { (void)cap; return sym; }
+static const char *g_setting = "";
+const char *player_setting(const char *package, const char *name, char *out, size_t cap) { (void)package; CHECK(!strcmp(name, "input")); snprintf(out, cap, "%s", g_setting); return g_setting[0] ? out : NULL; }
 void player_keys_pressed(void) { }
 bool player_has_keys(void) { return g_has_keys; }
 bool player_telex_wanted(void) { return g_telex_wanted; }
@@ -167,6 +169,24 @@ static imf_field *L;
 static imf_session g_sessions_all[256], *g_s = &g_sessions_all[0];
 static int g_opened, g_closed, g_focus_gained, g_focus_lost, g_carets, g_keys_got, g_hang, g_refuse;
 static uint64_t g_style;
+static unsigned g_source = 99;
+static bool g_list_moves, g_alt_taken;            /* the list of languages has the one in use first; the phone has shown its own list */
+static imf_language g_languages[3] = { { 1, 11, NULL }, { 2, 22, NULL }, { 3, 33, NULL } };
+static uint32_t g_nlanguages = 3;
+static int g_set[8], g_nset;
+static imf_language *l_languages(uint32_t *n) { *n = g_nlanguages; return g_languages; }
+static int32_t l_language_set(const imf_language *l)
+{
+    const imf_language one = *l;
+    int i;
+    g_set[g_nset++] = one.language;
+    if (g_list_moves) {
+        for (i = 0; g_languages[i].language != one.language; i++) { }
+        for (; i > 0; i--) g_languages[i] = g_languages[i - 1];
+        g_languages[0] = one;
+    }
+    return 0;
+}
 static int32_t g_word[64], g_seen_position;
 static int g_nword;
 typedef struct call { union { imf_event e; imf_key k; imf_focus f; imf_caret c; imf_navigation n; } u; imf_session *s; } call;
@@ -200,6 +220,7 @@ static void one_call(call *c)
     } else if (e->type == IMF_KEY) {
         imf_key *k = (imf_key *)(void *)e;
         g_keys_got++;
+        g_source = k->source;
         if (e->id == IMF_KEY_UP) {
             L->send_async(s, e);
             return;
@@ -207,6 +228,7 @@ static void one_call(call *c)
         if (k->character == KEYCODE_BACKSPACE) {
             if (g_nword) { imf_text t = words(g_word, --g_nword); L->compose(s, &t, 1); }
             else L->send(s, e);
+        } else if (k->character == KEYCODE_RETURN && (k->meta & KEYMOD_ALT) && g_alt_taken) {
         } else if (k->character == KEYCODE_RETURN) {
             L->finish(s);
             g_nword = 0;
@@ -280,13 +302,16 @@ static void *fake_dlsym(void *lib, const char *name)
 {
     (void)lib;
     return !strcmp(name, "imf_client_init") ? (void *)l_init : !strcmp(name, "ictrl_open_session") ? (void *)l_open : !strcmp(name, "ictrl_close_session") ? (void *)l_close
-           : !strcmp(name, "ictrl_dispatch_event") ? (void *)l_dispatch : NULL;
+           : !strcmp(name, "ictrl_dispatch_event") ? (void *)l_dispatch : !strcmp(name, "ictrl_get_locales") ? (void *)l_languages : !strcmp(name, "ictrl_set_locale") ? (void *)l_language_set : NULL;
 }
 
 /* --------------------------------------------------------------------------------------------------------------------- Screen */
 
 static struct { int sym, cap, flags, mods, seq; } E;
 static int g_sessions, g_sessions_gone;
+static const char *g_device;
+int screen_get_event_property_pv(screen_event_t ev, int name, void **v) { (void)ev; CHECK(name == SCREEN_PROPERTY_DEVICE); *v = (void *)(uintptr_t)g_device; return 0; }
+int screen_get_device_property_cv(screen_device_t d, int name, int n, char *v) { (void)name; snprintf(v, (size_t)n, "%s", (const char *)d); return 0; }
 int screen_get_event_property_iv(screen_event_t ev, int name, int *v)
 {
     (void)ev;
@@ -399,11 +424,8 @@ static void change_part(void)
 
 static void none_part(void)
 {
-    /* Not on phones with keys, nor beside Megler's own Vietnamese typing, nor where the flag says no. */
+    /* Not beside Megler's own Vietnamese typing, nor where the flag says no. */
     g_flag = false;
-    g_has_keys = true;
-    player_method_begin();
-    g_has_keys = false;
     g_telex_wanted = true;
     player_method_begin();
     g_telex_wanted = false;
@@ -468,6 +490,60 @@ static void slow_part(void)
     g_slow_ms = 0;
     { const char *t = text(); CHECK(!strcmp(t, "Abcdefghi") || !strcmp(t, "abcdefghi")); }
 }
+/* The setting: Megler's typing; or the phone's, beside Megler's Vietnamese too. */
+static void chosen_part(void)
+{
+    g_flag = false;
+    g_setting = "megler";
+    player_method_begin();
+    field(MEGLER_KEYBOARD_TEXT, SENTENCES);
+    CHECK(!player_method_on() && !press('a', 0) && !g_moved && strstr(g_log, "typed by Megler"));
+    g_setting = "phone";
+    g_telex_wanted = true;
+    player_method_begin();
+    field(MEGLER_KEYBOARD_TEXT, SENTENCES);
+    CHECK(player_method_on() && g_moved && strstr(g_log, "as it is set)"));
+}
+/* Alt and Enter on a phone with keys: the next language where the method leaves it to the app, and never a new line; where the phone has its own list, nothing. */
+static void language_part(void)
+{
+    g_flag = false;
+    g_has_keys = true;
+    g_device = "BLACKBERRY KEYPAD";
+    player_method_begin();
+    CHECK(strstr(g_log, "a phone with keys"));
+    field(MEGLER_KEYBOARD_TEXT, 0);
+    type("ab "); IS("ab "); CHECK(g_source == IMF_SOURCE_KEYS);
+    press(KEYCODE_RETURN, KEYMOD_ALT); IS("ab "); CHECK(!g_enters && g_nset == 1 && g_set[0] == 2);
+    press(KEYCODE_RETURN, KEYMOD_ALT); IS("ab "); CHECK(g_nset == 1);       /* (held) */
+    usleep(450000); press(KEYCODE_RETURN, KEYMOD_ALT); (void)text(); CHECK(g_nset == 2 && g_set[1] == 3);
+    usleep(450000); press(KEYCODE_RETURN, KEYMOD_ALT); (void)text(); CHECK(g_nset == 3 && g_set[2] == 1);
+    press(KEYCODE_RETURN, 0); (void)text(); CHECK(g_enters == 1);
+    g_alt_taken = true; usleep(450000); press(KEYCODE_RETURN, KEYMOD_ALT); (void)text(); CHECK(g_nset == 3 && g_enters == 1);
+    g_alt_taken = false; g_nlanguages = 1; press(KEYCODE_RETURN, KEYMOD_ALT); (void)text(); CHECK(g_nset == 3 && g_enters == 1 && strstr(g_log, "no other typing language"));
+    /* The keyboard on the screen, which such a phone has for symbols. */
+    g_device = "BLACKBERRY VKB"; type("c"); IS("ab c"); CHECK(g_source == IMF_SOURCE_SCREEN);
+    g_device = "BLACKBERRY KEYPAD"; type("d"); IS("ab cd"); CHECK(g_source == IMF_SOURCE_KEYS);
+}
+static void languages_part(void)
+{
+    /* A list with the one in use first: two languages change places. */
+    g_has_keys = g_list_moves = true;
+    player_method_begin();
+    field(MEGLER_KEYBOARD_TEXT, 0);
+    press(KEYCODE_RETURN, KEYMOD_ALT); (void)text();
+    usleep(450000); press(KEYCODE_RETURN, KEYMOD_ALT); (void)text();
+    usleep(450000); press(KEYCODE_RETURN, KEYMOD_ALT); (void)text();
+    CHECK(g_nset == 3 && g_set[0] == 2 && g_set[1] == 1 && g_set[2] == 2 && !g_enters);
+}
+/* A phone without keys is told nothing of where a key is from, and Alt with Enter (a Bluetooth keyboard's) is a new line there. */
+static void nokeys_part(void)
+{
+    player_method_begin();
+    field(MEGLER_KEYBOARD_TEXT, 0);
+    type("a"); IS("a"); CHECK(g_source == 0);
+    press(KEYCODE_RETURN, KEYMOD_ALT); (void)text(); CHECK(g_enters == 1 && !g_nset);
+}
 static void keys_part(void)
 {
     g_has_keys = true;
@@ -482,6 +558,7 @@ int main(int argc, char **argv)
     static const struct { const char *name; void (*run)(void); } parts[] = {
         { "words", words_part }, { "kinds", kinds_part }, { "change", change_part }, { "none", none_part }, { "default", default_part }, { "missing", missing_part }, { "refused", refused_part }, { "unopened", unopened_part },
         { "unheard", unheard_part }, { "hung", hung_part }, { "silent", silent_part }, { "slow", slow_part }, { "keys", keys_part },
+        { "chosen", chosen_part }, { "language", language_part }, { "languages", languages_part }, { "nokeys", nokeys_part },
     };
     pthread_t t;
     size_t i;

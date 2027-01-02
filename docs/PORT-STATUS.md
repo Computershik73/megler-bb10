@@ -2473,3 +2473,66 @@ nothing of Megler's involved (`probe/newfile.c`; 2 to 11 ms else), and while tha
 - Tried: the free blocks early in that file taken for good by small files. A search came in 2 of 6 starts after it; apps go on removing files with old long names, and each opens the next one.
 - What would end it for Megler's apps: no long name made on the disk. The files' names go through some fifteen functions of `mg_host_posix.c`; a name of more than 27 characters would be kept there by a short one, with a list of which is which for the folders' listings. Not
   done: it changes how every app's files lie on the phone.
+
+## The phone's fonts for Android apps, and BB10's own defaults (Slate Pro) (2027-01-01; built, not yet on a phone)
+
+- Every font of BB10's repository (/usr/fonts/font_repository/monotype and dejavu: 106 TTFs, the emoji font left out -- Android's own
+  NotoColorEmoji or the phone's where the root has none, as before) is now a named family of Android's font list for every app:
+  app/bb10/gfx.c k_bb10 has 45 families -- slate-pro, slate-pro-condensed, georgia, arial, arialhebrew, times-new-roman, courier-new,
+  verdana, tahoma, trebuchet-ms, comic-sans-ms, impact, browallia-new, andale-mono, symbol, webdings, wingdings, wingdings-2/3, mt-extra,
+  mangal, dejavu-sans, dejavu-sans-condensed, dejavu-sans-mono, dejavu-serif, dejavu-serif-condensed, univers-next-arabic, akhbar-mt-ots,
+  tahomathai, malgun-gothic, heiseikakugoth-jis0213c, heiseimincho-jis0213, monotype-hei-gb18030, mhei-hk, msung-cp950, pictographs-mt and
+  the Indic OTS fonts. A family's name is the slug of the font's own family name; its own name is an alias where it differs ("Slate Pro",
+  "Times New Roman", ...), plus slate -> slate-pro, times -> times-new-roman, courier -> courier-new.
+- No font file is copied. player_gfx_host_fonts() hands the shell the phone's files; mg_fs_host_fonts() (bionic/mg_libc_io.c) mounts each
+  read-only at /system/fonts/host/<n>.ttf and writes the app's own /system/etc/fonts.xml (fonts/<pkg>.xml in Megler's data) as before. The
+  root's etc/fonts.xml and fonts/ stay stock; a file that is both of a named family and of the fallback list is mounted once.
+- The root's generic families are BB10's fontconfig's (/etc/fontconfig/local.conf): sans-serif -> Slate Pro, sans-serif-condensed -> Slate
+  Pro Condensed, serif -> Georgia, monospace and serif-monospace -> DejaVu Sans Mono, cursive -> Comic Sans MS, fantasy -> Impact. The
+  root's aliases of names the host has a font of (arial, tahoma, verdana, times, times new roman, georgia, courier, courier new) and of
+  names BB10 has no font of (palatino, baskerville, goudy, ITC Stone Serif, monaco) are left out; a family neither has is the default,
+  Slate Pro (BB10's 49-sansserif rule). Android's own fonts stay available by name: roboto, roboto-condensed, noto-serif,
+  droid-sans-mono, sans-serif-smallcaps, casual.
+- The framework's own text (TextView, Typeface.DEFAULT / SANS_SERIF / SERIF / MONOSPACE, Typeface.create(name), android:fontFamily)
+  resolves the same names in app/bb10/gfx.c typeface_make: BB10's families by their slug (k_bb10), the generic families as above, the
+  root's by name; Typeface.named() (core/framework/src/android/graphics/Typeface.java) passes any family name to the shell instead of
+  a whitelist (sans-serif / serif / monospace still return DEFAULT / SERIF / MONOSPACE). Weights and slants come from the real files
+  (Slate Pro Light 300, Regular 400, Medium 500, Bold 700, with italics; Georgia, DejaVu, Arial, Times ... likewise); bold or italic is
+  made only where a family has no such file (Impact, Comic Sans MS italic, Symbol, the OTS fonts ...).
+- Host font entries carry family, name, weight and italic (megler_host_font in core/include/megler.h; mg_fs_font in bionic/mg_fd.h); the
+  64-font cap is 256 (core/src/run/mg_run.c, core/src/drivers/mg_java.c) and player.c's array is 256. The fallback families written
+  for k_own's 19 files are as they were. mg_tests.c: test_host_fonts and test_host_font_names as before, new test_host_font_families
+  (named families, generic replacement, aliases dropped/changed, a file of both lists mounted once).
+- Built: player 540 files, 0 errors, LINK_OK, 39,582,624 bytes (stripped 8,660,196, sha256 0290ff727bc4dc13...); framework
+  dex 8,506,544 bytes + classes2 5,075,600 (7899 classes; JDK 8, sdk29). Not yet on a phone: what still needs seeing is a WebView page
+  with no font-family and with named families (slate-pro, roboto, georgia, arial, "Times New Roman"), framework TextViews with no
+  typeface and android:fontFamily, bold/italic/light/medium faces, CJK/Arabic/emoji fallback, layouts against Slate Pro's vertical
+  metrics, and the mount_host_fonts log line.
+
+As it was merged (pull request 22): the two folders of fonts are read once, not each file asked about (1.5 ms each at every app's start); `Typeface.named` asks the shell for any name only where the shell names
+its fonts (`megler.Native.fontsNamed`), so the shared framework keeps Android's names on Windows phones; the flag `android-fonts` in `misc/megler/flags` has Android's own fonts back, as up to 0.1.0.96.
+To be measured: what some ninety more fonts cost a WebView's and a Flutter app's start, whose font manager looks into each.
+
+## 0.1.0.97: notifications that go on, phones with keys, and an app that could not be closed (2027-01-02)
+
+**Megler Notifications ended with each app it started** (issue 8). The launcher starts a program in a process group of its own and ends the whole group when the program is gone. `on -d` left the app in megler-push's group (`probe/groups.c`: a player's group 26800345, megler-push's
+number). So the app's end was megler-push's, in the same second, and megler-push's the app's (a Leap's Telegram stopped in the middle of its log). `on -d -s` gives it one of its own. Tried on the Leap: two apps came and one went, megler-push is the same process.
+
+**Alt with Enter, and a held letter's other characters, on phones with keys.** Both are BlackBerry's input method's. It is on for phones with keys too now, but where Megler's Telex is, or Megler's own typing is chosen (Settings, Typing; `megler.input`). What BlackBerry's own apps
+put in a key event was read from `libbbcascades.so.1` (`QnxInputControl::dispatchKeyEvent`): a key held is another IMF_KEY_DOWN, as here; `source` is 1 for the device "BLACKBERRY VKB" and 2 for any other, which was 0 here. Where the method sends Alt with Enter back, the next of
+`ictrl_get_locales` is set by `ictrl_set_locale` and no new line is made. Tried: `tools/test-method.sh` (17 parts), the list itself on a Leap (`probe/languages.c`). On no phone with keys yet.
+
+**Messenger stood for minutes as its sign-in page opened** (a Passport, just installed): a copy of the process, asked for by libbloks_gpu_query.so, took 155 s and more than five minutes, every thread waiting; the phone could not close the app, its icon went grey. Why the copy stands there is
+not known (on a Leap 0.1 to 0.3 s, in an app that had been used before). None is made for that library now (EAGAIN): on the Leap it asks four times, a second apart, and Messenger goes on.
+
+**"navigator service failed"**: the phone's installer has the home screen close the app it replaces, and that did not answer. The library says it in words, and that a restart helps. An app that stands as Messenger did is one way to come to it.
+
+**Word stopped at its sign-in**: GmsInternalApiService is not exported, and Google's own code asked for it through the app's context (`MicroG.find`). Not tried with an account.
+
+**A trap met too early**: Messenger writes `udf #0xfa` over pthread_create for its hook; a thread that called it before the page was made not writable again ended the app. Such a trap is the app's own from the moment it is written (`mg_mmap_app_trap`).
+
+**Nobody could add a Google account** (0.1.0.95 and 0.1.0.96; two logs of a Passport): "There was a problem communicating with Google servers" a second after the button. GmsCore looks for its next screen by `queryIntentActivities(PRE_ADD_ACCOUNT, 0)`, whose filter has no category DEFAULT, and `MicroG.activity` answered as if it were started. gms-host asks for such a screen now.
+
+**An incoming call is answered from wherever one is.** A call was an alert of BlackBerry 10's with the app's own buttons already (a dialog over anything on the screen). WhatsApp and Telegram give a `Notification.CallStyle`, which has no buttons of its own: Android's notification manager adds Decline and Answer, and here the dialog said Open and Close, or there was none where the category was not "call" either. They are added now, in the phone's language where Megler has it. An alert whose words have not changed stays as it is when the app posts it again. Tried on a Leap with `megler.test.calls`, whose first call has buttons of its own: the dialog over the home screen, both kinds of buttons, and Answer with the app out of sight, which was in front within three seconds. (An app in the background may not invoke anything, its own target either: "background application ... not allowed to make invoke requests", the navigator's log. The launcher is asked as root, as megler-push does.) Not tried: a call of WhatsApp's itself.
+
+**The apps' pictures on the lock screen** were as large as their files, 96 to 192 pixels, beside BlackBerry's own of 80 with 56 drawn. megler-push makes one of that size for each app with a place in the Hub (`lockicon.c`), in its own package's public folder, which it may write. On the Leap the Hub took all three.

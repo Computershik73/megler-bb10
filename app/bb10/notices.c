@@ -21,6 +21,7 @@
  * notifications are off. What a notification says is the user's: it is in no line of the log.
  */
 #include "player.h"
+#include "untar.h"
 
 #include <bps/navigator.h>
 #include <bps/navigator_invoke.h>
@@ -145,9 +146,27 @@ static const char *silence(void)
     return "file://" SILENCE;
 }
 
+/* The alert that is on the screen: its key, and a sum of its words and buttons. */
+static char g_alert[24];
+static unsigned g_alert_says;
+static unsigned says(const notice *n)
+{
+    unsigned h = 2166136261u;
+    const char *p;
+    int i;
+    for (p = n->title ? n->title : ""; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    for (p = n->text ? n->text : ""; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    for (i = 0; i < n->count; i++) {
+        h = (h ^ (unsigned)(n->buttons[i].number * 4 + n->buttons[i].kind)) * 16777619u;
+        for (p = n->buttons[i].title; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    }
+    return h;
+}
+
 static void take_away(const char *key)
 {
     notification_message_t *m = NULL;
+    if (!strcmp(g_alert, key)) g_alert[0] = 0;
     if (notification_message_create(&m) != BPS_SUCCESS) return;
     notification_message_set_item_id(m, key);
     notification_delete(m);
@@ -161,6 +180,8 @@ static void show_now(const notice *n)
     char data[80], id[32];
     static unsigned serial;
     int i, r;
+    /* (A call's is posted again and again while it rings, with the caller's portrait, say, which an alert does not show: the dialog stays as it is, and does not blink and sound anew.) */
+    if (alert && !strcmp(g_alert, n->key) && g_alert_says == says(n)) return;
     take_away(n->key);
     /* (A conversation's: in the app's own place in the Hub, where there is one. MEGLER_NOTIFICATION_ROUND is Android's MessagingStyle, whose picture is somebody's portrait.) */
     if (!alert && !n->apk && (n->how & MEGLER_NOTIFICATION_ROUND) && player_hub_show(n->key, n->title, n->text, n->how)) {
@@ -188,6 +209,10 @@ static void show_now(const notice *n)
             notification_message_add_prompt_choice(m, "Close", away);
         }
         r = notification_alert(m);
+        if (r == BPS_SUCCESS) {
+            snprintf(g_alert, sizeof(g_alert), "%s", n->key);
+            g_alert_says = says(n);
+        }
     } else {
         /* (One of usual importance while its app is in front: Android shows no banner of it and sounds it.) */
         if ((n->how & MEGLER_NOTIFICATION_SILENT) || (n->how & (MEGLER_NOTIFICATION_QUIET | MEGLER_NOTIFICATION_HEARD)) == MEGLER_NOTIFICATION_QUIET) {
@@ -242,16 +267,33 @@ void player_notices_apply(void)
     }
 }
 
-/* The app's own window to the front: its invoke target, as its icon on the home screen would. */
+/*
+ * The app's own window to the front, as its icon on the home screen would bring it: by the launcher, asked as root. An invocation of its own target was refused ("background application ... not
+ * allowed to make invoke requests", navigator): the button Answer told the app, whose page of the call opened out of sight. On a thread of its own, for the root's helper takes its time.
+ */
+static void *front_thread(void *arg)
+{
+    char script[700];
+    snprintf(script, sizeof(script),
+             "A=$(ls -d /apps/%s.testDev_* 2>/dev/null | sed -n 1p); A=${A##*/}\n"
+             "[ -n \"$A\" ] && print \"msg::launchApp\\ndat::$A\\nid::megler\" > /pps/system/navigator/control\n",
+             (const char *)arg);
+    if (!player_root(script)) player_log("notifications: the app could not be brought to the front");
+    free(arg);
+    return NULL;
+}
+
 static void to_front(void)
 {
-    navigator_invoke_invocation_t *inv = NULL;
-    if (navigator_invoke_invocation_create(&inv) != BPS_SUCCESS) return;
-    navigator_invoke_invocation_set_target(inv, g_target);
-    navigator_invoke_invocation_set_action(inv, "bb.action.OPEN");
-    navigator_invoke_invocation_set_type(inv, "application/x-megler");
-    if (navigator_invoke_invocation_send(inv) != BPS_SUCCESS) player_log("notifications: the app could not be brought to the front");
-    navigator_invoke_invocation_destroy(inv);
+    char *id = strdup(g_target), *end = id ? strrchr(id, '.') : NULL;
+    pthread_t t;
+    if (!end) {
+        free(id);
+        return;
+    }
+    *end = 0;                                    /* (megler.<package>.open) */
+    if (pthread_create(&t, NULL, front_thread, id) != 0) free(id);
+    else pthread_detach(t);
 }
 
 /* What the user did with one, told to the app where it runs; else, where the notification itself was pressed, kept for its start. */
@@ -278,6 +320,7 @@ bool player_notices_event(bps_event_t *ev)
         int number, kind;
         if (!key || !context || sscanf(context, "%d %d", &number, &kind) != 2) break;
         player_log("notifications: a button of an alert was pressed");
+        if (!strcmp(g_alert, key)) g_alert[0] = 0;
         if (kind == MEGLER_NOTIFICATION_OPENS) to_front();
         answer(key, number);
         break;

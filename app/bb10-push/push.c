@@ -564,7 +564,11 @@ static bool queue_empty(const char *package)
 
 /*
  * (The launcher gives an app's folder its links -- app, pps, shared ... -- as it starts the app, in the path space, not on the disk: since the phone was switched on, an app that nobody has opened
- * has none. The same ones are made here then, and the player is started by its real path: no app was started for a message after a restart of the phone, until its user had opened it.)
+ * has none. The same ones are made here then, and the player is started by its real path: no app was started for a message after a restart of the phone, until its user had opened it.
+ *
+ * In a process group of its own (on -s): the launcher starts each program in one, and when a program is gone the whole group goes. In this one's the app and megler-push were one program to the phone:
+ * the app's end was megler-push's in the same second, and the other way round, and the next message waited for the phone's timer, up to ten minutes (62 times in a day on a Passport; probe/groups.c;
+ * found by vycandy1995-lgtm).)
  */
 static void start_script(const char *home, char *out, size_t cap)
 {
@@ -582,7 +586,7 @@ static void start_script(const char *home, char *out, size_t cap)
              "[ -e shared ] || ln -sP ../../shared \"$D/shared\"\n"
              "export HOME=$D/data TMPDIR=$D/tmp TEMP=$D/tmp TMP=$D/tmp SANDBOX=$D\n"
              "unset WINDOW_TYPE\n"
-             "on -d -u 100:$G,1000,1001,1005,750 \"$A/native/megler-player\" $E --push < /dev/null > /dev/null 2>&1 && echo started || echo \"error: on said $?\"\n",
+             "on -d -s -u 100:$G,1000,1001,1005,750 \"$A/native/megler-player\" $E --push < /dev/null > /dev/null 2>&1 && echo started || echo \"error: on said $?\"\n",
              home);
 }
 

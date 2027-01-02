@@ -727,6 +727,14 @@ void Library::onFinished(int code, QProcess::ExitStatus status)
     log(QString("library: %1 %2 %3").arg(s.what, s.arg, ok ? "done" : "failed: " + m_error));
     /* (What is shown is what it means, not the tool's lines: "Megler not installed: player: root: /base/bin/__root did not run the script", as a phone whose root had gone said it.) */
     if (!ok && m_out.contains("no way to root")) m_error = t("bb10.root.no");
+    /* (The phone's installer has the home screen close what it is to replace, and that did not answer: an app that hangs as it is closed. Nothing but a restart helps.) */
+    else if (!ok && m_error.contains("system/navigator/control")) {
+        QVariantMap a;
+        QString name = m_lastDone.isEmpty() || s.what != "import" ? s.arg : m_lastDone;
+        name = app(name).value("label").toString().isEmpty() ? name : app(name).value("label").toString();
+        a["app"] = name;
+        m_error = tf("bb10.install.hangs", a);
+    }
     reload();
     if (again) {
         m_homeAgain << s.arg;

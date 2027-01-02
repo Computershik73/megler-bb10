@@ -96,6 +96,17 @@ Page {
             // What a letter of the phone's keys is (app/bb10/input.c, player_key_norm), and Vietnamese by Telex (app/bb10/telex.h).
             Header { title: megler.t("bb10.typing") }
             DropDown {
+                // (Not said: BlackBerry's, but where Vietnamese is typed by Megler; app/bb10/method.c, player_method_begin.)
+                id: input
+                property string cur: megler.setting("megler.input") != "" ? megler.setting("megler.input") : (vietnamese.cur == "telex" ? "megler" : "phone")
+                title: megler.t("bb10.typing.input")
+                options: [
+                    Option { text: megler.t("bb10.typing.input.phone"); description: megler.t("bb10.typing.input.phone.detail"); value: "phone"; selected: input.cur == value },
+                    Option { text: megler.t("bb10.typing.input.megler"); description: megler.t("bb10.typing.input.megler.detail"); value: "megler"; selected: input.cur == value }
+                ]
+                onSelectedValueChanged: if (page.ready && selectedValue) megler.setSetting("megler.input", selectedValue)
+            }
+            DropDown {
                 id: letters
                 property string cur: megler.setting("megler.letters")
                 visible: megler.phoneHasKeys()
@@ -116,7 +127,11 @@ Page {
                     Option { text: megler.t("bb10.typing.vietnamese.off"); value: "off"; selected: vietnamese.cur == value },
                     Option { text: "Telex"; description: megler.t("bb10.typing.vietnamese.telex.detail"); value: "telex"; selected: vietnamese.cur == value }
                 ]
-                onSelectedValueChanged: if (page.ready && selectedValue) megler.setSetting("megler.vietnamese", selectedValue)
+                onSelectedValueChanged: if (page.ready && selectedValue) {
+                    megler.setSetting("megler.vietnamese", selectedValue);
+                    // (Telex is Megler's own typing.)
+                    if (selectedValue == "telex" && megler.setting("megler.input") == "phone") megler.setSetting("megler.input", "megler");
+                }
             }
             Label { text: megler.t("bb10.typing.footer"); multiline: true; textStyle.base: SystemDefaults.TextStyles.SubtitleText }
 

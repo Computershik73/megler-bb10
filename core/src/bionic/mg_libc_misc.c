@@ -12,6 +12,9 @@
 #include "../dvm/mg_dvm_internal.h"
 #include "../artvm/mg_artvm.h"
 
+#if defined(__QNXNTO__)
+#include <sys/storage.h>
+#endif
 #include <stdio.h>
 
 #include "mg_fd.h"
@@ -1101,6 +1104,40 @@ static gssize g_process_vm_readv(int pid, const g_vm_iovec *local, gulong nl, co
 static gssize g_process_vm_writev(int pid, const g_vm_iovec *local, gulong nl, const g_vm_iovec *remote, gulong nr, gulong flags);
 /* (The processes' calls, below.) */
 static int g_kill(int pid, int sig);
+/*
+ * Messenger's libbloks_gpu_query.so looks at the graphics processor in a copy of the process, so that a driver that ends it ends the copy alone. On BlackBerry 10 nothing comes of it: each of the four
+ * it makes in a start leaves with 123 as it begins (a Leap). And the copy can stand: on a Passport, in an app just installed, it took 155 s once and more than five minutes the next time, all of the app
+ * waiting, and the phone could not close it. So it is told that there is none to be had, which every app has to reckon with (EAGAIN). The flag gpu-query-copy: it is made.
+ */
+static bool copy_for_nothing(const void *caller)
+{
+#if defined(__QNXNTO__)
+    /* (Who called, and those before it: a function's last call leaves no address of its own, and the library asks through another's wrapper.) */
+    const mg_addr *at = (const mg_addr *)__builtin_frame_address(0);
+    const char *lib = NULL;
+    char who[200] = "";
+    size_t n = 0;
+    int i;
+    bool its = false;
+    /* (Up to the thread's own data, which is at its stack's top.) */
+    const mg_addr *const top = (const mg_addr *)__tls();
+    for (i = -1; i < 400 && (i < 0 || at + i < top) && !its; i++) {
+        const void *base = NULL, *sym = NULL, *const a = i < 0 ? caller : (const void *)at[i];
+        lib = NULL;
+        mg_ld_dladdr(a, &lib, &sym, &base);
+        if (!lib) continue;
+        its = strstr(lib, "libbloks_gpu_query.so") != NULL;
+        if (n + 60 < sizeof(who) && (!n || !strstr(who, lib))) n += (size_t)snprintf(who + n, sizeof(who) - n, "%s%.40s+0x%x", n ? ", " : "", lib, (unsigned)((mg_addr)a - (mg_addr)base));
+    }
+    mg_info("clone: a copy of the process is asked for by %s", who[0] ? who : "nobody that is known");
+    if (!its || mg_flag("gpu-query-copy")) return false;
+    mg_note_once("clone: no copy of the process is made for libbloks_gpu_query.so, which leaves it at once (EAGAIN; the flag gpu-query-copy: it is made)");
+    return true;
+#else
+    (void)caller;
+    return false;
+#endif
+}
 static int g_fork(void);
 static int g_vfork(void);
 static int g_wait4(int pid, int *status, int options, void *rusage);
@@ -1367,6 +1404,10 @@ static long g_syscall(long nr, long a, long b, long c, long d, long e, long f)
                     return -1;
                 }
                 if (b) mg_note_once("syscall(clone, flags 0x%lx, stack 0x%lx): the child goes on on its copy of the caller's stack", a, b);
+                if (copy_for_nothing(t_syscall_site ? (const void *)t_syscall_site : SYSCALL_CALLER())) {
+                    mg_set_errno(GE_AGAIN);
+                    return -1;
+                }
                 return mg_proc_fork((u32)a, (void *)(mg_addr)c, (void *)(mg_addr)e, "clone");
             default:
                 if (mg_proc_pid() != 4242) {
@@ -3978,12 +4019,17 @@ static int g_waitid(int idtype, int id, void *info, int options)
 static int g_clone(int (*fn)(void *), void *stack, int flags, void *arg, void *ptid, void *tls, void *ctid)
 {
     int pid;
+    const void *const caller = __builtin_return_address(0);
     MG_VFORK_CALL();
     (void)stack;
     (void)tls;
     if (flags & 0x100) {
         mg_note_once("clone(CLONE_VM, flags 0x%x): a thread made so is not had here (ENOSYS)", (unsigned)flags);
         mg_set_errno(GE_NOSYS);
+        return -1;
+    }
+    if (copy_for_nothing(caller)) {
+        mg_set_errno(GE_AGAIN);
         return -1;
     }
     pid = mg_proc_fork((u32)flags, ptid, ctid, "clone");

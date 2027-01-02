@@ -67,17 +67,25 @@ typedef struct imf_field {
     void *most_offset;
 } imf_field;
 
-/* The library's: imf_client_init, ictrl_open_session, ictrl_close_session, ictrl_dispatch_event. */
+/* Where a key comes from, in imf_key.source: BlackBerry's apps say 1 of the keyboard on the screen ("BLACKBERRY VKB") and 2 of any other (libbbcascades.so.1, QnxInputControl::dispatchKeyEvent). */
+enum { IMF_SOURCE_SCREEN = 1, IMF_SOURCE_KEYS = 2 };
+/* A language of the phone's keyboards: two letters and two of a country, each pair one number, and the layout. ictrl_get_locales gives those its user has chosen, as many as it says. */
+typedef struct imf_language { uint16_t language, country; char *variant; } imf_language;
+
+/* The library's: imf_client_init, ictrl_open_session, ictrl_close_session, ictrl_dispatch_event; and, not in every one, ictrl_get_locales and ictrl_set_locale. */
 typedef struct imf_library {
     int32_t (*init)(void);
     const imf_session *(*open)(imf_field *);
     void (*close)(imf_session *);
     int32_t (*dispatch)(imf_event *);
+    imf_language *(*languages)(uint32_t *n);
+    int32_t (*language_set)(const imf_language *);
 } imf_library;
 
 typedef char imf_check_event[sizeof(imf_event) == 28 && offsetof(imf_focus, style) == 32 && sizeof(imf_focus) == 56 ? 1 : -1];
 typedef char imf_check_key[offsetof(imf_key, character) == 28 && offsetof(imf_key, sequence) == 40 && offsetof(imf_key, time) == 48 && offsetof(imf_key, source) == 64 && sizeof(imf_key) == 72 ? 1 : -1];
 #if UINTPTR_MAX == UINT32_MAX
+typedef char imf_check_language[sizeof(imf_language) == 8 ? 1 : -1];
 typedef char imf_check_field[sizeof(imf_field) == 104 && offsetof(imf_field, compose) == 72 && sizeof(imf_text) == 16 ? 1 : -1];
 #endif
 

@@ -98,8 +98,12 @@ public final class MicroG {
      * Store's "Sign in" opened that app's settings instead. Disabled activities, and launcher intents (GmsCore's own app), are not.
      * An intent that names no package is GmsCore's when its action is not Android's own and this app has no activity for it:
      * GmsCore's sign-in finds its next screen so (PRE_ADD_ACCOUNT).
+     *
+     * `defaultOnly`: only one whose filter has the category DEFAULT, as an activity is started; who asks the package manager says it by a flag. That screen's filter has none, and asked for as if it were
+     * started it was not there: nobody could sign in to Google anew with 0.1.0.95 and 0.1.0.96 ("There was a problem communicating with Google servers", a second after the button).
      */
-    public static Manifest.Component activity(Intent i) {
+    public static Manifest.Component activity(Intent i) { return activity(i, true); }
+    public static Manifest.Component activity(Intent i, boolean defaultOnly) {
         // (What tells an intent is none of GmsCore's first: every activity an app starts is asked of here.)
         if (i == null || PhoneApps.isLauncherIntent(i)) return null;
         String pkg = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
@@ -111,7 +115,7 @@ public final class MicroG {
         if (g == null) return null;
         java.util.ArrayList<Manifest.Component> on = new java.util.ArrayList<>();
         for (Manifest.Component c : g.activities()) if (enabled(c)) on.add(c);
-        return Manifest.resolveIn(on, i, true);
+        return Manifest.resolveIn(on, i, defaultOnly);
     }
     /* Whether one of GmsCore's components is enabled: as GmsCore set it while it ran (PackageManager.setComponentEnabledSetting,
        which the app's package manager keeps), else as its manifest says. GmsCore enables a module's activities when it sets
@@ -566,6 +570,14 @@ public final class MicroG {
             }
         }
         return best;
+    }
+    /*
+     * For who asks through `from`: what is not exported is theirs alone, and their code often asks through the app's context, in whose process it runs. Word's sign-in stood so: Google's "one tap" was
+     * asked, asked its own GmsInternalApiService through that, and was told there is none ("Auth.Api.Identity.Internal.API is not available on this device"). (The stack is read where it matters alone.)
+     */
+    private Entry find(Context from, Intent i) {
+        Entry e = find(i, from != null && GooglePackages.GMS.equals(from.getPackageName()));
+        return e != null || find(i, true) == null || byApp(from) ? e : find(i, true);
     }
     public static ServiceInfo resolve(Intent i) {
         if (!mayBeGms(i)) return null;
@@ -1268,7 +1280,7 @@ public final class MicroG {
         if (!mayBeGms(intent)) return false;
         // (The app's own binding of Google Play services' location API settles Google Location Accuracy: megler.LocationAccuracy.)
         LocationAccuracy.bound(from, intent.getAction());
-        MicroG g = get(); Entry e = g == null ? null : g.find(intent, GooglePackages.GMS.equals(from.getPackageName()));
+        MicroG g = get(); Entry e = g == null ? null : g.find(from, intent);
         if (e == null) {
             // a binding meant for Google Play services that none of its services takes: said, as the caller often says only that
             // it could not bind (its authenticator: "Unable to bind to auth delegate service")
@@ -1435,7 +1447,7 @@ public final class MicroG {
     }
     public static ComponentName start(Context from, Intent intent) {
         if (!mayBeGms(intent)) return null;
-        MicroG g = get(); Entry e = g == null ? null : g.find(intent, GooglePackages.GMS.equals(from.getPackageName()));
+        MicroG g = get(); Entry e = g == null ? null : g.find(from, intent);
         if (e == null || icingRefused(intent, e.info.name)) return null;
         countStart(intent, e.info.name);
         asked("starts", askedName(intent, e.info.name), byApp(from));

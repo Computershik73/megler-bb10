@@ -442,6 +442,11 @@ public class Main extends Activity {
                     // Then an activity of Google Play services', which runs here (their stand-in's Lockup says what it read and
                     // who it is told started it: started for a result, as Outlook starts their sign-in activity), and one whose
                     // onCreate fails (Broken), which the app outlives, this one resumed after.
+                    // (And which of theirs the package manager names for an action alone, as GmsCore's sign-in finds its next screen: one without the category DEFAULT too, but where that is asked for.)
+                    final Intent next = new Intent("megler.test.gmsown.NEXT");
+                    final java.util.List<android.content.pm.ResolveInfo> all = getPackageManager().queryIntentActivities(next, 0);
+                    Log.i("GmsHostTest", "next screen " + (all.isEmpty() ? "none" : all.get(0).activityInfo.packageName + "/" + all.get(0).activityInfo.name) + ", by default "
+                        + getPackageManager().queryIntentActivities(next, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY).size());
                     startActivityForResult(new Intent("megler.test.gmsown.LOCKUP").setPackage("com.google.android.gms"), 46);
                     startActivity(new Intent("megler.test.gmsown.BROKEN").setPackage("com.google.android.gms"));
                 }

@@ -2914,8 +2914,15 @@ int t_trap_hook(void)
     if (sigaction(4, &act, &old)) return -1;
     memcpy(saved, code, 4);
     if (mprotect(page, 4096, 7)) return -2;
-    if (at & 1) memcpy(code, &thumb_trap, 2);
-    else memcpy(code, &arm_trap, 4);
+    trap_calls = 0;
+    if (at & 1) {
+        /* (Met before the page is made not writable again, as another thread may: the handler's already.) */
+        void *libc = dlopen("libc.so", 0);
+        int (*flush)(long, long, long) = dlsym(libc, "cacheflush");
+        memcpy(code, &thumb_trap, 2);
+        flush((long)code, (long)(code + 2), 0);
+        if (fn(5) != 105 || trap_calls != 1) result = -9;
+    } else memcpy(code, &arm_trap, 4);
     if (mprotect(page, 4096, 5)) return -3;
     trap_calls = 0;
     if (fn(1) != 101 || trap_calls != 1) result = -4;

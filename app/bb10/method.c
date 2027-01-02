@@ -1,9 +1,11 @@
 /*
  * Megler on BlackBerry 10: a Java app's text fields served by the phone's own input method, as those of BlackBerry's apps are -- words
  * suggested and corrected, capitals at the start of a sentence, Sym, a Passport's row, Chinese and Japanese, the languages its user has.
- * On phones without keys of their own (it was tried on a Leap), but for those whose user has Megler's own Vietnamese typing (telex.h), which it would take the place of. Of the
- * flags in Megler's shared folder input-method asks for it on any phone, no-input-method leaves it out. Where it is not used, or without the library, or once the service has
+ * On every phone, but for those whose user has Megler's own Vietnamese typing (telex.h), which it would take the place of, or has chosen Megler's typing (the setting input). Of the
+ * flags in Megler's shared folder input-method asks for it whatever is set, no-input-method leaves it out. Where it is not used, or without the library, or once the service has
  * failed, keys are typed as keyboard.c types them.
+ *
+ * On a phone with keys it is what makes another language's letters of them (Alt and Enter change the language), and shows a held letter's others. It tells such keys by where they come from (key_source).
  *
  * What is typed comes as before, by Screen's keyboard events; here it goes to the input method first, which calls back with what
  * the field is to do (imf.h): compose, commit, take away -- megler_text_edit -- and asks what is round the cursor. A key it has no use for it
@@ -40,9 +42,9 @@ extern void *__real_malloc(size_t n);
 #define THEIR_MALLOC(n) malloc(n)
 #endif
 
-enum { Q_FIELD = 1, Q_NONE, Q_KEY, Q_MOVED };
+enum { Q_FIELD = 1, Q_NONE, Q_KEY, Q_MOVED, Q_LANGUAGE };
 typedef struct m_item {
-    int what, sym, cap, flags, mods, sequence;
+    int what, sym, cap, flags, mods, sequence, source;
     uint64_t style;
 } m_item;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -160,6 +162,13 @@ static imf_text *their_text(const uint32_t *c, int n)
     return t;
 }
 
+static bool put(const m_item *q);
+
+/*
+ * Alt and Enter: the next of the phone's typing languages. BlackBerry's own apps have a list for it on the screen; where the method sends the keys back instead, they are not a new line (language_next).
+ */
+static bool alt_enter(int c, int mods) { return (c == KEYCODE_RETURN || c == '\r' || c == '\n') && (mods & (KEYMOD_ALT | KEYMOD_ALTGR)) && player_has_keys(); }
+
 /* A key typed as itself: one the method has no use for, or that waited for a method that did not come. */
 static void plain_key(int sym, int cap, int flags, int mods)
 {
@@ -172,6 +181,12 @@ static void plain_key(int sym, int cap, int flags, int mods)
     char s[8];
     size_t i;
     if (!(flags & KEY_DOWN)) return;
+    if (alt_enter(c, mods)) {
+        static const m_item q = { .what = Q_LANGUAGE };
+        /* (Given up, the lock is held, and there is nobody to ask.) */
+        if (!g_off && !(flags & KEY_REPEAT)) put(&q);
+        return;
+    }
     for (i = 0; i < sizeof(edits) / sizeof(edits[0]); i++)
         if (edits[i].sym == c) {
             megler_text_key(edits[i].key);
@@ -303,6 +318,8 @@ static bool library_there(void)
         *(void **)&g_lib.open = dlsym(lib, "ictrl_open_session");
         *(void **)&g_lib.close = dlsym(lib, "ictrl_close_session");
         *(void **)&g_lib.dispatch = dlsym(lib, "ictrl_dispatch_event");
+        *(void **)&g_lib.languages = dlsym(lib, "ictrl_get_locales");
+        *(void **)&g_lib.language_set = dlsym(lib, "ictrl_set_locale");
     }
     if (!g_lib.init || !g_lib.open || !g_lib.close || !g_lib.dispatch) {
         const char *why = lib ? "a function is missing" : dlerror();
@@ -355,6 +372,38 @@ static void session_begin(uint64_t style)
     if (r) session_end();
 }
 
+static bool same_language(const imf_language *a, const imf_language *b)
+{
+    return a->language == b->language && a->country == b->country && !strcmp(a->variant ? a->variant : "", b->variant ? b->variant : "");
+}
+
+/*
+ * The next of the languages the phone's user types in. Which of the library's list is the one in use is not said: the first, if the one set last has come there, as the phone's own list on the screen has
+ * it, and the second is the one before it; else the list keeps its order, and it is the one that was set.
+ */
+static void language_next(void)
+{
+    static imf_language last;
+    static long when;
+    const long now = now_ms();
+    imf_language *all;
+    uint32_t n = 0, i, next = 1;
+    int32_t r;
+    /* (Held, the keys come again and again.) */
+    if (when && now - when < 400) return;
+    when = now;
+    if (!g_lib.languages || !g_lib.language_set || !(all = g_lib.languages(&n)) || n < 2 || n > 64) {
+        player_log("method: no other typing language to change to (%u)", (unsigned)n);
+        return;
+    }
+    if (last.language && !same_language(&all[0], &last))
+        for (i = 1; i < n; i++) if (same_language(&all[i], &last)) next = (i + 1) % n;
+    last = all[next];
+    r = g_lib.language_set(&last);
+    player_log("method: the typing language changed, to number %u of %u (%d)", (unsigned)next + 1, (unsigned)n, (int)r);
+    /* (The list is left to the library: whose memory it is is not known. Some bytes for each change.) */
+}
+
 static void key_give(const m_item *q)
 {
     const int c = q->flags & (KEY_SYM_VALID | KEY_SYM_VALID_EX) ? q->sym : q->cap;
@@ -385,6 +434,7 @@ static void key_give(const m_item *q)
         k.key = (uint32_t)q->cap;
         k.meta = q->mods;
         k.sequence = q->sequence;
+        k.source = (uint32_t)q->source;
         if (!(q->flags & KEY_DOWN) && c >= 0x20 && c < 0xF000 && !q->mods) {
             pthread_mutex_lock(&g_lock);
             if (g_nout == (int)(sizeof(g_out) / sizeof(g_out[0]))) memmove(&g_out[0], &g_out[1], (size_t)--g_nout * sizeof(g_out[0]));
@@ -432,6 +482,7 @@ static void *m_main(void *arg)
         case Q_NONE: session_end(); break;
         case Q_KEY: key_give(&q); break;
         case Q_MOVED: caret_say(); break;
+        case Q_LANGUAGE: language_next(); break;
         }
         pthread_mutex_lock(&g_lock);
         g_since = 0;
@@ -490,10 +541,16 @@ void player_method_begin(void)
     pthread_t t;
     pthread_attr_t a;
     const char *why = "the flag input-method";
+    char v[16];
     if (access(FLAGS_DIR "no-input-method", F_OK) == 0) return;
     if (access(FLAGS_DIR "input-method", F_OK) != 0) {
-        if (player_has_keys() || player_telex_wanted()) return;
-        why = "a phone without keys";
+        if (!player_setting(NULL, "input", v, sizeof(v))) v[0] = 0;
+        if (!strcmp(v, "megler")) {
+            player_log("method: text fields are typed by Megler, as it is set");
+            return;
+        }
+        if (strcmp(v, "phone") && player_telex_wanted()) return;
+        why = !strcmp(v, "phone") ? "as it is set" : player_has_keys() ? "a phone with keys" : "a phone without keys";
     }
     pthread_attr_init(&a);
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
@@ -569,6 +626,27 @@ void player_method_none(void)
 /* Whether the field's keys are the method's: it shows what Shift and Alt are at, and types Vietnamese, by itself. */
 bool player_method_on(void) { return g_field && !g_off; }
 
+/*
+ * Where a key comes from: the phone's own keys (or a Bluetooth keyboard's), or the keyboard on the screen, which a phone with keys has too, for symbols. The method does more for the first: a held letter's
+ * others, another language's letters. On a phone without keys nothing is said, as it was when it was tried there.
+ */
+static int key_source(screen_event_t sev)
+{
+    static void *known;
+    static int source;
+    void *device = NULL;
+    char id[120] = "";
+    if (!player_has_keys()) return 0;
+    if (screen_get_event_property_pv(sev, SCREEN_PROPERTY_DEVICE, &device) != 0 || !device) return IMF_SOURCE_KEYS;
+    if (device == known) return source;
+    if (screen_get_device_property_cv((screen_device_t)device, SCREEN_PROPERTY_ID_STRING, sizeof(id) - 1, id) != 0) id[0] = 0;
+    if (!strstr(id, "VKB") && screen_get_device_property_cv((screen_device_t)device, SCREEN_PROPERTY_PRODUCT, sizeof(id) - 1, id) != 0) id[0] = 0;
+    known = device;
+    source = strstr(id, "VKB") ? IMF_SOURCE_SCREEN : IMF_SOURCE_KEYS;
+    player_log("method: keys come from %s", source == IMF_SOURCE_SCREEN ? "the keyboard on the screen" : "the phone's own");
+    return source;
+}
+
 /* A key of Screen's for the field: the method's. False: keyboard.c's. */
 bool player_method_key(screen_event_t sev)
 {
@@ -587,7 +665,7 @@ bool player_method_key(screen_event_t sev)
     screen_get_event_property_iv(sev, SCREEN_PROPERTY_KEY_MODIFIERS, &q.mods);
     if (screen_get_event_property_iv(sev, SCREEN_PROPERTY_SEQUENCE_ID, &q.sequence) != 0) q.sequence = 0;
     if (q.mods & KEYMOD_CTRL) return false;
-    q.sym = player_key_norm(q.sym, q.cap);
+    q.sym = player_key_told(q.sym, q.cap);
     c = q.flags & (KEY_SYM_VALID | KEY_SYM_VALID_EX) && q.sym != -1 ? q.sym : q.cap;
     if (c == KEYCODE_KP_ENTER) q.sym = c = KEYCODE_RETURN;
     /* (The keys that are no text are the app's, but for those a method reads letters by: Shift, Alt and Sym.) */
@@ -596,5 +674,6 @@ bool player_method_key(screen_event_t sev)
         return false;
     if (q.sym == -1) q.flags &= ~(KEY_SYM_VALID | KEY_SYM_VALID_EX), q.sym = 0;
     if (q.flags & KEY_DOWN) player_keys_pressed();
+    q.source = key_source(sev);
     return put(&q);
 }

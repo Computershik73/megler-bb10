@@ -60,14 +60,16 @@ static int letter(int c)
  * A key's symbol, whole: a Q10 tells of some keys that are no text by their low byte alone (Shift 0xE1 for 0xF0E1, Alt 0xE9, Sym 0xD3, Delete 0xFF), with the same on the cap, or
  * nothing. A letter of that number (0xE9) has a cap of its own there; on a phone without keys, whose keyboards are the one on the screen and a Bluetooth one, it is always a letter.
  */
-int player_key_norm(int sym, int cap)
+int player_key_told(int sym, int cap)
 {
     if (sym >= 0x80 && sym < 0x100 && (cap == 0 || cap == sym) && player_has_keys())
         switch (sym) {
         case 0xE1: case 0xE2: case 0xE3: case 0xE4: case 0xE9: case 0xEA: case 0xD3: case 0xFF: return 0xF000 + sym;
         }
-    return letter(sym);
+    return sym;
 }
+/* And with the letters in the places its user has them in. (Not for the phone's own input method, which puts them there itself: method.c.) */
+int player_key_norm(int sym, int cap) { return letter(player_key_told(sym, cap)); }
 
 /* Android's KEYCODE_* of a key by what is on its cap; 0: none. */
 static int android_key(int cap)

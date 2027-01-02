@@ -48,6 +48,13 @@ final class Notices {
     private static Notification.Builder one(Context c, String channel, String title, String text) {
         return new Notification.Builder(c, channel).setSmallIcon(android.R.drawable.ic_dialog_email).setShowWhen(false).setContentTitle(title).setContentText(text);
     }
+    /* (Notification.CallStyle is newer than the library this is built against.) */
+    private static Notification.Style comesIn(PendingIntent decline, PendingIntent answer) {
+        try {
+            return (Notification.Style) Class.forName("android.app.Notification$CallStyle").getMethod("forIncomingCall", Person.class, PendingIntent.class, PendingIntent.class)
+                .invoke(null, new Person.Builder().setName("Caller").build(), decline, answer);
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
     private static String kept(NotificationManager m) {
         TreeSet<Integer> ids = new TreeSet<>();
         for (StatusBarNotification s : m.getActiveNotifications()) ids.add(s.getId());
@@ -117,7 +124,10 @@ final class Notices {
         m.notify(18, once.build());
         m.notify(18, once.setContentText("two").build());
         m.notify(18, once.build());
-        Animations.is(bad, "kept at once", "[1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18]", kept(m));
+        // A call that comes in, told by its style alone: its buttons are the system's, Decline first and Answer last, with the app's own between.
+        m.notify(21, one(a, "notices-talk", "", "").setContentText(null).setSubText("button 0").setOngoing(true).setStyle(comesIn(told(a, "declined"), page))
+            .addAction(new Notification.Action.Builder(null, "Message", told(a, "message")).build()).build());
+        Animations.is(bad, "kept at once", "[1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 21]", kept(m));
         for (StatusBarNotification s : m.getActiveNotifications()) if (s.getId() == 1) Animations.is(bad, "the posted one's title", "Anna", s.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE));
         Animations.is(bad, "allowed", true, m.areNotificationsEnabled());
 
@@ -125,13 +135,13 @@ final class Notices {
         final long give = System.nanoTime() + 60000000000L;
         h.postDelayed(new Runnable() {
             @Override public void run() {
-                if (sHeard.size() < 5 && System.nanoTime() < give) { h.postDelayed(this, 50); return; }
-                Animations.is(bad, "what the user did", "[away, content, done, replied Hello there 0, timeout]", new TreeSet<>(sHeard));
-                Animations.is(bad, "kept after that", "[1, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 18]", kept(m));
+                if (sHeard.size() < 6 && System.nanoTime() < give) { h.postDelayed(this, 50); return; }
+                Animations.is(bad, "what the user did", "[away, content, declined, done, replied Hello there 0, timeout]", new TreeSet<>(sHeard));
+                Animations.is(bad, "kept after that", "[1, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 18, 21]", kept(m));
                 // The summary takes its messages along; another's tag is another notification.
                 m.cancel(12);
                 m.cancel("tag", 5);
-                Animations.is(bad, "kept without the group", "[1, 4, 5, 6, 7, 8, 9, 15, 16, 18]", kept(m));
+                Animations.is(bad, "kept without the group", "[1, 4, 5, 6, 7, 8, 9, 15, 16, 18, 21]", kept(m));
                 m.cancelAll();
                 Animations.is(bad, "kept at the end", "[]", kept(m));
                 a.unregisterReceiver(heard);

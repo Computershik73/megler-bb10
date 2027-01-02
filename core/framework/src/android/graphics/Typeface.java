@@ -108,14 +108,21 @@ public class Typeface {
 
     public static Typeface create(String family, int style) { return create(named(family), style); }
     /*
-     * A family of the phone's by its name, one object for each as on Android, where apps and TextView compare them: the default for the names of its
-     * sans serif, for none, and for one that Android's fonts.xml has not.
+     * A family by its name, one object for each as on Android, where apps and TextView compare them: the default for none, and for the
+     * names of the generic families. Where the phone gives its own fonts by their names (megler_host_font.family, BlackBerry 10) any other is
+     * asked of the shell, which has the default for one it has no font of; elsewhere the names are those of Android's fonts.xml.
      */
+    private static final class Names { static final boolean HOST = megler.Native.fontsNamed(); }
     private static Typeface named(String family) {
-        if (family == null) return DEFAULT;
+        if (family == null || family.isEmpty()) return DEFAULT;
         switch (family) {
-        case "serif": case "times": case "times new roman": case "palatino": case "georgia": case "baskerville": case "goudy": case "fantasy": case "ITC Stone Serif": return SERIF;
-        case "monospace": case "sans-serif-monospace": return MONOSPACE;
+        case "sans-serif": return DEFAULT;
+        case "serif": return SERIF;
+        case "monospace": return MONOSPACE;
+        }
+        if (!Names.HOST) switch (family) {
+        case "times": case "times new roman": case "palatino": case "georgia": case "baskerville": case "goudy": case "fantasy": case "ITC Stone Serif": return SERIF;
+        case "sans-serif-monospace": return MONOSPACE;
         case "sans-serif-thin": case "sans-serif-light": case "sans-serif-medium": case "sans-serif-black": case "sans-serif-condensed": case "sans-serif-condensed-light":
         case "sans-serif-condensed-medium": case "sans-serif-smallcaps": case "serif-bold": case "serif-monospace": case "courier": case "courier new": case "monaco": case "casual":
         case "cursive": case "source-sans-pro": case "source-sans-pro-semi-bold": break;
